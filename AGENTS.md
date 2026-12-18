@@ -89,6 +89,22 @@ never an execution path.
   query answer carries columns, rows, counts and the execution id -- never SQL, a
   plan or a schema.
 
+## Benchmark harness
+
+- `benchmark/` is a developer tool, not a request path: it drives the normal
+  generator, validator and executor, and judges answers by execution accuracy
+  (normalized result multiset), not SQL text.
+- Gold SQL executes only through the read-only reference connection
+  (`ReadOnlySQLiteConnection`, a SQLite `mode=ro` URI). The model execution path
+  still executes only validated plans: never route a gold statement through
+  `PlanExecutor`, and never give the reference connection a write path.
+- Datasets are typed data (`BenchmarkDataset` with schema, seed and cases); a new
+  one is a value plus one `DatasetRegistry` entry. The experiment record is
+  stable JSON and must stay reproducible (dataset hash, code version, model
+  bindings, repeats, seed, temperature, timestamp).
+- No model is hardcoded: `--models` names catalog ids, and the chat service is
+  built from the `LLM_CENTER_*` environment by the CLI only.
+
 
 ## Code style
 
