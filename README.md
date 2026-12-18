@@ -32,7 +32,8 @@ The P0 slice:
 - connection and query services, sync and async (`services/`);
 - the agentplane REST/MCP surfaces and the manifest (`app/`).
 
-The benchmark harness and the Web playground come in later slices.
+The benchmark harness (`benchmark/`) is part of this slice; the Web playground
+comes in a later one.
 
 ## Layout
 
@@ -43,6 +44,7 @@ src/rhosocial/nlq/
 ├── generation/         question + schema -> validated plan (llm-center)
 ├── storage/            activerecord records, schema, migrations, credential cipher
 ├── services/           connection and query services (sync and async twins)
+├── benchmark/          model comparison: datasets, reference answers, runner, report
 └── app/                agentplane ActionSpecs, REST/MCP mounting, manifest
 ```
 
@@ -103,6 +105,60 @@ generated.attempts  # 1, or 2 after one repair round
   point the deployment at a read-only role and set the engine's statement
   timeout on the connection (PostgreSQL:
   `options={"statement_timeout": "30000"}`).
+
+## Benchmark harness
+
+The benchmark answers the project's second question -- *how strong is the NL2SQL
+algorithm, and how much do models differ?* -- by running the same generation,
+validation and execution path as the service against a bundled SQLite dataset and
+judging answers by **execution accuracy (EX)**: the executed plan's normalized
+result multiset is compared with the gold statement's answer (row order ignored,
+numbers and temporal values canonicalized), never the SQL text.
+
+```powershell
+# The chat service is built from the LLM_CENTER_* environment, exactly as the
+# llm-center lightweight CLI does it (provider URL, key, price, capabilities).
+$env:LLM_CENTER_PROVIDER_BASE_URL='https://api.example/v1'
+$env:LLM_CENTER_PROVIDER_API_KEY='...'
+$env:LLM_CENTER_SAMPLING='temperature'   # only if the model accepts temperature
+.\.venv3.14\Scripts\python.exe -m rhosocial.nlq.benchmark run `
+    --dataset bundled --models model-a,model-b --repeats 3 --out results
+```
+
+- `run` writes `experiment.json` (the stable machine record: dataset hash, code
+  version, model bindings, repeats, seed, every outcome and aggregate) and
+  `report.md` into `--out`.
+- `report --record results/experiment.json` re-renders the Markdown report.
+- `list` prints the bundled dataset and its cases.
+
+`--models` is the whole model list; no model is hardcoded. Every id must exist in
+the llm-center catalog built from the environment (one descriptor per id, sharing
+the configured provider, price table and capability flags). Temperature 0 and the
+seed are only sent when the model declares support for them, and every request
+carries a bounded deadline and output-token budget.
+
+### Reading the report
+
+| Field | Meaning |
+|---|---|
+| EX | execution accuracy, the primary metric |
+| 95% CI (Wilson) | score interval of the EX proportion; repeats are pooled as independent trials |
+| AST match | the generated plan equals the case's reference plan after normalization (diagnostic only) |
+| Error taxonomy | `generation_failed`, `provider_error`, `execution_error`, `unsupported`, `timeout`, `wrong_result` |
+| Avg attempts / latency / cost | means over the recorded outcomes; cost is the sum of the served calls' `Decimal` cost at the captured price version |
+
+The record is reproducible: the dataset content hash, code version, model
+bindings, repeats, seed, temperature and timestamp are all in it.
+
+### Adding a dataset
+
+A dataset is typed data, not a file format: construct a
+`rhosocial.nlq.benchmark.contracts.BenchmarkDataset` with `schema_sql` and
+`seed_sql` statement tuples and `BenchmarkCase` values (id, question, gold SQL,
+difficulty, tags and an optional `reference_plan` for AST match), then register
+its name in `DatasetRegistry`. `DatasetLoader` materializes it into a temporary
+SQLite database through the activerecord backend and introspects the schema back,
+so gold SQL and plans must agree with the same schema the service sees.
 
 ## Service layer
 
