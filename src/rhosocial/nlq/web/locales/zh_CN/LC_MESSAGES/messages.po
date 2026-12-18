@@ -1,0 +1,289 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: rhosocial-nlq\n"
+"Language: zh_CN\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+msgid "Main navigation"
+msgstr "主导航"
+
+msgid "Overview"
+msgstr "概览"
+
+msgid "Playground"
+msgstr "演练场"
+
+msgid "Executions"
+msgstr "执行记录"
+
+msgid "Admin"
+msgstr "管理"
+
+msgid "Language"
+msgstr "语言"
+
+msgid "Apply"
+msgstr "应用"
+
+msgid "Sign out"
+msgstr "退出登录"
+
+msgid "Sign in"
+msgstr "登录"
+
+msgid "The request failed"
+msgstr "请求失败"
+
+msgid "NLQ portal"
+msgstr "NLQ 门户"
+
+msgid "Ask one question in natural language and read the typed result. The model never sees a database and never produces executable SQL."
+msgstr "用自然语言提出一个问题并查看类型化结果。模型看不到数据库，也不会产出可执行的 SQL。"
+
+msgid "Signed in as"
+msgstr "当前登录身份"
+
+msgid "Issuer"
+msgstr "签发者"
+
+msgid "Subject"
+msgstr "主体"
+
+msgid "Principal type"
+msgstr "主体类型"
+
+msgid "Scopes"
+msgstr "权限范围"
+
+msgid "No scope"
+msgstr "无权限范围"
+
+msgid "One question, one answer."
+msgstr "一问一答。"
+
+msgid "Your execution metadata."
+msgstr "你的执行元数据。"
+
+msgid "Connections and every principal's executions."
+msgstr "连接与所有主体的执行记录。"
+
+msgid "Query playground"
+msgstr "查询演练场"
+
+msgid "One question, one answer. No conversation, tools, MCP or skills: the question goes through the same query service the REST surface uses."
+msgstr "一问一答。没有对话循环、工具、MCP 或技能：问题走与 REST 接口相同的查询服务。"
+
+msgid "Connection"
+msgstr "连接"
+
+msgid "Named query (optional)"
+msgstr "具名查询（可选）"
+
+msgid "Model (optional)"
+msgstr "模型（可选）"
+
+msgid "Question"
+msgstr "问题"
+
+msgid "Run query"
+msgstr "运行查询"
+
+msgid "Result"
+msgstr "结果"
+
+msgid "Execution"
+msgstr "执行"
+
+msgid "Rows"
+msgstr "行数"
+
+msgid "Truncated"
+msgstr "已截断"
+
+msgid "yes"
+msgstr "是"
+
+msgid "no"
+msgstr "否"
+
+msgid "No rows returned."
+msgstr "没有返回行。"
+
+msgid "The result was cut at the row cap; narrow the question to see the rest."
+msgstr "结果在行数上限处被截断；收窄问题即可看到其余部分。"
+
+msgid "All executions"
+msgstr "全部执行记录"
+
+msgid "Your executions"
+msgstr "你的执行记录"
+
+msgid "Metadata only: result rows are never retained."
+msgstr "仅元数据：结果行不会留存。"
+
+msgid "Id"
+msgstr "编号"
+
+msgid "Principal"
+msgstr "主体"
+
+msgid "Status"
+msgstr "状态"
+
+msgid "Model"
+msgstr "模型"
+
+msgid "Latency"
+msgstr "延迟"
+
+msgid "Cost"
+msgstr "成本"
+
+msgid "Created"
+msgstr "创建时间"
+
+msgid "Showing"
+msgstr "显示"
+
+msgid "No execution yet."
+msgstr "尚无执行记录。"
+
+msgid "Pagination"
+msgstr "分页"
+
+msgid "Previous"
+msgstr "上一页"
+
+msgid "Next"
+msgstr "下一页"
+
+msgid "Back to executions"
+msgstr "返回执行记录"
+
+msgid "Connection id"
+msgstr "连接编号"
+
+msgid "Query id"
+msgstr "查询编号"
+
+msgid "Provider"
+msgstr "提供方"
+
+msgid "Upstream model"
+msgstr "上游模型"
+
+msgid "Revision"
+msgstr "修订版本"
+
+msgid "Price version"
+msgstr "价格版本"
+
+msgid "Input tokens"
+msgstr "输入 token 数"
+
+msgid "Output tokens"
+msgstr "输出 token 数"
+
+msgid "Error code"
+msgstr "错误码"
+
+msgid "Plan hash"
+msgstr "计划哈希"
+
+msgid "Result hash"
+msgstr "结果哈希"
+
+msgid "Idempotency key"
+msgstr "幂等键"
+
+msgid "Result rows are not retained; this page shows metadata only."
+msgstr "结果行不会留存；本页只显示元数据。"
+
+msgid "Connections"
+msgstr "连接"
+
+msgid "Registered connection: %(name)s"
+msgstr "已注册连接：%(name)s"
+
+msgid "The credential is write-only: it is sealed on registration and never shown again."
+msgstr "凭据是只写的：注册时即被封存，之后不会再显示。"
+
+msgid "Register a connection"
+msgstr "注册连接"
+
+msgid "Name"
+msgstr "名称"
+
+msgid "Backend"
+msgstr "后端"
+
+msgid "Host"
+msgstr "主机"
+
+msgid "Port"
+msgstr "端口"
+
+msgid "Database"
+msgstr "数据库"
+
+msgid "Schema"
+msgstr "模式"
+
+msgid "User name"
+msgstr "用户名"
+
+msgid "Password"
+msgstr "密码"
+
+msgid "Max rows"
+msgstr "最大行数"
+
+msgid "Timeout seconds"
+msgstr "超时秒数"
+
+msgid "Register"
+msgstr "注册"
+
+msgid "Stored connections"
+msgstr "已存储连接"
+
+msgid "Address"
+msgstr "地址"
+
+msgid "Credential"
+msgstr "凭据"
+
+msgid "Read only"
+msgstr "只读"
+
+msgid "Enabled"
+msgstr "已启用"
+
+msgid "No stored connection yet."
+msgstr "尚无已存储连接。"
+
+msgid "Back to the portal"
+msgstr "返回门户"
+
+msgid "The Web identity provider is not configured."
+msgstr "尚未配置 Web 身份提供方。"
+
+msgid "The login could not be completed. Start again."
+msgstr "登录未能完成，请重新开始。"
+
+msgid "This page requires the scope: %(scope)s."
+msgstr "此页面需要权限范围：%(scope)s。"
+
+msgid "Step-up authentication is required for this operation."
+msgstr "此操作需要再次验证身份。"
+
+msgid "Sign in again"
+msgstr "重新登录"
+
+msgid "The form token is missing or does not match this session."
+msgstr "表单令牌缺失或与会话不匹配。"
+
+msgid "The identity provider could not complete the login."
+msgstr "身份提供方未能完成登录。"

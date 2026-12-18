@@ -1,0 +1,90 @@
+{% extends "base.html" %}
+{% block title %}{{ _("Connections") }} · {{ app_name }}{% endblock %}
+{% block content %}
+<h1>{{ _("Connections") }}</h1>
+{% if registered %}
+<p class="notice" role="status">{{ _("Registered connection: %(name)s", name=registered) }}</p>
+{% endif %}
+<p class="muted">{{ _("The credential is write-only: it is sealed on registration and never shown again.") }}</p>
+
+<form class="card form" method="post" action="/admin/connections">
+  <h2>{{ _("Register a connection") }}</h2>
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <div class="field-row">
+    <label for="name">{{ _("Name") }}</label>
+    <input id="name" name="name" type="text" required value="{{ form.name }}">
+    <label for="backend">{{ _("Backend") }}</label>
+    <select id="backend" name="backend">
+      <option value="sqlite" {% if form.backend == 'sqlite' %}selected{% endif %}>SQLite</option>
+      <option value="postgresql" {% if form.backend == 'postgresql' %}selected{% endif %}>PostgreSQL</option>
+    </select>
+  </div>
+  <div class="field-row">
+    <label for="host">{{ _("Host") }}</label>
+    <input id="host" name="host" type="text" value="{{ form.host }}">
+    <label for="port">{{ _("Port") }}</label>
+    <input id="port" name="port" type="number" min="1" max="65535" value="{{ form.port if form.port is not none else '' }}">
+  </div>
+  <div class="field-row">
+    <label for="database">{{ _("Database") }}</label>
+    <input id="database" name="database" type="text" value="{{ form.database }}">
+    <label for="schema">{{ _("Schema") }}</label>
+    <input id="schema" name="schema_name" type="text" value="{{ form.schema_name }}">
+  </div>
+  <div class="field-row">
+    <label for="username">{{ _("User name") }}</label>
+    <input id="username" name="username" type="text" autocomplete="off">
+    <label for="password">{{ _("Password") }}</label>
+    <input id="password" name="password" type="password" autocomplete="new-password">
+  </div>
+  <div class="field-row">
+    <label for="max_rows">{{ _("Max rows") }}</label>
+    <input id="max_rows" name="max_rows" type="number" min="1" max="100000" value="{{ form.max_rows }}">
+    <label for="timeout_seconds">{{ _("Timeout seconds") }}</label>
+    <input id="timeout_seconds" name="timeout_seconds" type="number" min="1" max="3600" value="{{ form.timeout_seconds }}">
+  </div>
+  <button type="submit">{{ _("Register") }}</button>
+</form>
+
+{% if listing %}
+<h2>{{ _("Stored connections") }}</h2>
+{% if listing.connections %}
+<table class="data">
+  <thead>
+    <tr>
+      <th>{{ _("Name") }}</th>
+      <th>{{ _("Backend") }}</th>
+      <th>{{ _("Address") }}</th>
+      <th>{{ _("Credential") }}</th>
+      <th>{{ _("Read only") }}</th>
+      <th>{{ _("Enabled") }}</th>
+      <th>{{ _("Created") }}</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for connection in listing.connections %}
+    <tr>
+      <td>{{ connection.name }}</td>
+      <td>{{ connection.backend }}</td>
+      <td>{% if connection.settings.host %}{{ connection.settings.host }}{% if connection.settings.port %}:{{ connection.settings.port }}{% endif %} / {% endif %}{{ connection.settings.database }}{% if connection.settings.schema_name %} ({{ connection.settings.schema_name }}){% endif %}</td>
+      <td><code>{{ connection.credential_fingerprint[:16] }}…</code> <span class="badge">{{ connection.credential_version }}</span></td>
+      <td>{{ _("yes") if connection.read_only else _("no") }}</td>
+      <td>{{ _("yes") if connection.enabled else _("no") }}</td>
+      <td>{{ connection.created_at.strftime('%Y-%m-%d %H:%M:%S') if connection.created_at else '' }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+<p class="muted">{{ _("Showing") }} {{ listing.connections | length }} / {{ listing.total }}</p>
+{% else %}
+<p class="muted">{{ _("No stored connection yet.") }}</p>
+{% endif %}
+{% endif %}
+
+{% if pagination and (pagination.previous_href or pagination.next_href) %}
+<nav class="pagination" aria-label="{{ _('Pagination') }}">
+  {% if pagination.previous_href %}<a class="button" href="{{ pagination.previous_href }}">{{ _("Previous") }}</a>{% endif %}
+  {% if pagination.next_href %}<a class="button" href="{{ pagination.next_href }}">{{ _("Next") }}</a>{% endif %}
+</nav>
+{% endif %}
+{% endblock %}

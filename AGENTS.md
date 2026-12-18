@@ -83,11 +83,28 @@ never an execution path.
   `QueryService`/`AsyncQueryService`) with identical method names. The protocol
   surfaces are async-only: `nlq.query` (REST + MCP `nlq_query`, `nlq.query:invoke`),
   `nlq.connections.list` / `nlq.connections.register` (`nlq.connections:admin`) and
-  `nlq.executions.get` (`nlq.executions:read`). Agentplane errors are mapped in the
-  app layer (`NlqErrorMapper`), never in the services.
+  `nlq.executions.get` (`nlq.executions:read`). `list_executions` serves the Web
+  listings (one principal's rows, or all of them for the admin page). Agentplane
+  errors are mapped in the app layer (`NlqErrorMapper`), never in the services.
 - An execution row is immutable: its record refuses to save once it has an id. The
   query answer carries columns, rows, counts and the execution id -- never SQL, a
   plan or a schema.
+
+## Web surface
+
+- `web/` is the optional Web adapter over the same services (`NLQ_WEB_ENABLED`,
+  default off): server-rendered Jinja pages mounted on the FastAPI app, OIDC
+  code + PKCE login against Keycloak, one HMAC-signed HttpOnly session cookie and
+  CSRF on every POST. It never calls the REST surface over HTTP and changes
+  nothing for REST/MCP when off. `/health` stays the REST readiness alias.
+- The playground is one question and one answer -- no chat loop, tools, MCP or
+  skills -- and calls `AsyncQueryService.query` with the session principal.
+- Pages authorize on the server: anonymous goes to `/login`, a missing scope
+  renders the 403 page. `/admin/connections` needs `nlq.connections:admin` (the
+  credential write also needs a fresh `auth_time`), `/admin/executions` needs
+  `nlq.executions:read`, and another principal's execution detail needs it too.
+- The registration credential field is write-only and never echoed; the
+  execution detail page shows metadata only, never result rows.
 
 
 ## Code style

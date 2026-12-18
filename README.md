@@ -30,9 +30,12 @@ The P0 slice:
 - connection, named-query and execution storage over activerecord, with the
   credential sealed by AES-256-GCM (`storage/`);
 - connection and query services, sync and async (`services/`);
-- the agentplane REST/MCP surfaces and the manifest (`app/`).
+- the agentplane REST/MCP surfaces and the manifest (`app/`);
+- the optional Web surface: OIDC login, signed session cookie, CSRF-checked
+  forms, six-language pages, the one-question playground and the
+  administration pages (`web/`).
 
-The benchmark harness and the Web playground come in later slices.
+The benchmark harness comes in a later slice.
 
 ## Layout
 
@@ -43,7 +46,8 @@ src/rhosocial/nlq/
 ├── generation/         question + schema -> validated plan (llm-center)
 ├── storage/            activerecord records, schema, migrations, credential cipher
 ├── services/           connection and query services (sync and async twins)
-└── app/                agentplane ActionSpecs, REST/MCP mounting, manifest
+├── app/                agentplane ActionSpecs, REST/MCP mounting, manifest
+└── web/                optional Web surface: session, OIDC, CSRF, i18n, routes
 ```
 
 ## Usage
@@ -171,6 +175,13 @@ fall back to another connection.
 | `NLQ_KEYCLOAK_JWKS_URI` | JWKS endpoint of the issuer |
 | `NLQ_PUBLIC_BASE_URL` | public base URL used by the manifest entry points |
 | `NLQ_NAME`, `NLQ_DOCS_ENABLED` | display name and FastAPI docs switch |
+| `NLQ_WEB_ENABLED` | mount the optional Web surface (default off) |
+| `NLQ_WEB_SESSION_KEY` | HMAC key of the signed session cookie (required when Web is on) |
+| `NLQ_WEB_SESSION_MAX_AGE_SECONDS` | session lifetime, 300..86400 (default 28800) |
+| `NLQ_WEB_STEP_UP_SECONDS` | freshness window of `auth_time` for credential writes (default 300) |
+| `NLQ_WEB_CLIENT_ID`, `NLQ_WEB_CLIENT_SECRET` | OIDC client of the Web login (default `nlq-web`) |
+| `NLQ_WEB_REDIRECT_URI` | registered redirect URI; defaults to `<NLQ_PUBLIC_BASE_URL>/callback` |
+| `NLQ_WEB_ISSUER` | OIDC issuer of the Web login; falls back to `NLQ_KEYCLOAK_ISSUER` |
 
 ### Protocol surfaces
 
@@ -192,6 +203,42 @@ no rows (result rows are not retained) and never calls the model again.
 `NlqApp.fastapi()` is the REST factory (actions, `/livez`, `/readyz`, manifest
 at `/.well-known/agent-app.json`); `NlqApp.mcp_server()` mounts the MCP tools.
 The manifest and its doctor are checked by `NlqApp.doctor()`.
+
+### Web surface
+
+`NLQ_WEB_ENABLED` mounts an optional server-rendered Web surface (FastAPI +
+Jinja) on the same application. It is off by default, and REST/MCP behave
+exactly as before when it is off. The pages read the same services
+in-process; they never call the REST surface over HTTP.
+
+| Page | Scope | Content |
+|---|---|---|
+| `/` | any session | overview: principal, scopes, links |
+| `/query` | `nlq.query:invoke` | playground: one question, one answer |
+| `/executions` | any session | the caller's own execution metadata |
+| `/executions/{id}` | own row, or `nlq.executions:read` | one execution, metadata only |
+| `/admin/connections` | `nlq.connections:admin` | stored connections + registration form |
+| `/admin/executions` | `nlq.executions:read` | every principal's execution metadata |
+| `/login`, `/callback`, `/logout` | -- | OIDC login, CSRF-checked logout |
+| `/health` | -- | the REST readiness alias (the Web surface does not shadow it) |
+
+- Login is the OIDC authorization-code flow with PKCE against Keycloak; the ID
+  token is verified locally against the issuer's JWKS and then dropped. No
+  access token is kept or forwarded.
+- The session is one HMAC-SHA256-signed cookie under
+  `NLQ_WEB_SESSION_KEY` (HttpOnly, `SameSite=Lax`, `Secure` under an https
+  public base URL, bounded max age). It carries the principal key, scopes,
+  issue and authentication times, the CSRF token and the language; there is no
+  server-side session store. Every POST is CSRF-checked.
+- Six UN working languages are shipped as Babel `.po` catalogs (`en`,
+  `zh_CN`, `ar`, `fr`, `ru`, `es`); Chinese is Simplified only and Arabic pages
+  render `dir="rtl"`.
+- The playground is one question and one answer: no chat loop, no tools, no
+  MCP, no skills. A form submission calls `AsyncQueryService.query` with the
+  session principal and renders columns, rows, the truncation flag and the
+  execution id. Registering a connection accepts the credential as a
+  write-only field and never echoes it; it needs a fresh authentication
+  (`NLQ_WEB_STEP_UP_SECONDS`).
 
 ### PostgreSQL service walkthrough
 

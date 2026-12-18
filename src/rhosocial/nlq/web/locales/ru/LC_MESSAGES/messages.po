@@ -1,0 +1,91 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: rhosocial-nlq\n"
+"Language: ru\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+msgid "Main navigation"
+msgstr "Основная навигация"
+
+msgid "Overview"
+msgstr "Обзор"
+
+msgid "Playground"
+msgstr "Песочница"
+
+msgid "Executions"
+msgstr "Выполнения"
+
+msgid "Admin"
+msgstr "Администрирование"
+
+msgid "Language"
+msgstr "Язык"
+
+msgid "Apply"
+msgstr "Применить"
+
+msgid "Sign out"
+msgstr "Выйти"
+
+msgid "Sign in"
+msgstr "Войти"
+
+msgid "Query playground"
+msgstr "Песочница запросов"
+
+msgid "Connection"
+msgstr "Подключение"
+
+msgid "Question"
+msgstr "Вопрос"
+
+msgid "Run query"
+msgstr "Выполнить запрос"
+
+msgid "Result"
+msgstr "Результат"
+
+msgid "Execution"
+msgstr "Выполнение"
+
+msgid "Rows"
+msgstr "Строки"
+
+msgid "Status"
+msgstr "Статус"
+
+msgid "Latency"
+msgstr "Задержка"
+
+msgid "Cost"
+msgstr "Стоимость"
+
+msgid "Created"
+msgstr "Создано"
+
+msgid "Previous"
+msgstr "Назад"
+
+msgid "Next"
+msgstr "Далее"
+
+msgid "Connections"
+msgstr "Подключения"
+
+msgid "Name"
+msgstr "Имя"
+
+msgid "Backend"
+msgstr "Движок"
+
+msgid "Password"
+msgstr "Пароль"
+
+msgid "Register"
+msgstr "Зарегистрировать"
+
+msgid "Back to the portal"
+msgstr "Вернуться на портал"

@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% block title %}{{ _("Playground") }} · {{ app_name }}{% endblock %}
+{% block content %}
+<h1>{{ _("Query playground") }}</h1>
+<p class="muted">{{ _("One question, one answer. No conversation, tools, MCP or skills: the question goes through the same query service the REST surface uses.") }}</p>
+
+<form class="card form" method="post" action="/query">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <div class="field-row">
+    <label for="connection">{{ _("Connection") }}</label>
+    <input id="connection" name="connection" type="text" value="{{ form.connection }}" placeholder="warehouse">
+    <label for="query">{{ _("Named query (optional)") }}</label>
+    <input id="query" name="query" type="text" value="{{ form.query }}">
+  </div>
+  <div class="field-row">
+    <label for="model">{{ _("Model (optional)") }}</label>
+    <input id="model" name="model" type="text" value="{{ form.model }}">
+  </div>
+  <label for="question">{{ _("Question") }}</label>
+  <textarea id="question" name="question" rows="4" required>{{ form.question }}</textarea>
+  <button type="submit">{{ _("Run query") }}</button>
+</form>
+
+{% if answer %}
+<section class="card">
+  <h2>{{ _("Result") }}</h2>
+  <dl class="metadata">
+    <dt>{{ _("Execution") }}</dt><dd>#{{ answer.execution_id }}</dd>
+    <dt>{{ _("Rows") }}</dt><dd>{{ answer.row_count }}</dd>
+    <dt>{{ _("Truncated") }}</dt><dd>{{ _("yes") if answer.truncated else _("no") }}</dd>
+  </dl>
+  {% if answer.rows %}
+  <table class="data">
+    <thead>
+      <tr>{% for column in answer.columns %}<th>{{ column }}</th>{% endfor %}</tr>
+    </thead>
+    <tbody>
+      {% for row in answer.rows %}
+      <tr>{% for column in answer.columns %}<td>{{ row[column] }}</td>{% endfor %}</tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="muted">{{ _("No rows returned.") }}</p>
+  {% endif %}
+  {% if answer.truncated %}
+  <p class="muted">{{ _("The result was cut at the row cap; narrow the question to see the rest.") }}</p>
+  {% endif %}
+</section>
+{% endif %}
+{% endblock %}

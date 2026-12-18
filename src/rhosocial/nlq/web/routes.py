@@ -1,0 +1,940 @@
+# src/rhosocial/nlq/web/routes.py
+
+"""The NLQ Web surface: developer portal, playground and administration.
+
+Every page is server-rendered from a Jinja template and reads through the
+application's own services in-process -- a page never calls the REST surface
+over HTTP. Authorization is enforced here, on the server: each page declares
+the scope it needs, a developer only ever sees their own executions, and the
+administration pages need the administration scopes.
+
+The surface is optional (``NLQ_WEB_ENABLED``) and mounted on the same FastAPI
+application as REST; it changes nothing for REST or MCP when disabled. The
+agentplane REST shell already serves ``/health`` (a readiness alias beside
+``/livez`` and ``/readyz``), so the Web surface does not register a second
+handler at that path and never changes its payload.
+
+The playground is deliberately one question and one answer: no chat loop, no
+tools, no MCP, no skills. One form submission calls ``AsyncQueryService.query``
+with the session's principal and renders the typed result (columns, rows, the
+truncation flag and the execution id).
+"""
+
+from __future__ import annotations
+
+import hmac
+import logging
+import secrets
+from pathlib import Path
+from typing import Any, cast
+from urllib.parse import quote
+
+from fastapi import FastAPI, Query, Request
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from fastapi.staticfiles import StaticFiles
+from jinja2 import Environment
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError, field_validator
+from rhosocial.agentplane.shell.web.base import Page, environment, render_page
+
+from ..app.config import NlqConfig
+from ..app.scopes import NlqScopes
+from ..contracts.connection import (
+    BackendName,
+    ConnectionCredential,
+    ConnectionList,
+    ConnectionRegistration,
+    ConnectionSettings,
+)
+from ..contracts.errors import (
+    ConnectionDisabledError,
+    ConnectionNotFoundError,
+    CredentialCipherUnavailableError,
+    DuplicateConnectionError,
+    DuplicateNamedQueryError,
+    ExecutionNotFoundError,
+    IdempotentReplayFailedError,
+    InvalidConnectionSettingsError,
+    InvalidQueryDefinitionError,
+    NamedQueryDisabledError,
+    NamedQueryNotFoundError,
+    NlqError,
+    QueryGenerationFailedError,
+    StorageUnavailableError,
+    TargetUnavailableError,
+)
+from ..contracts.execution import ExecutionView
+from ..contracts.query import QueryAnswer, QueryRequest
+from ..services.connections_async import AsyncConnectionService
+from ..services.queries_async import AsyncQueryService
+from .csrf import CsrfProtector, CsrfRejectedError
+from .i18n import WebI18n
+from .identity import IdentityError, IdentityProvider, LoginTransaction, Pkce, WebIdentity
+from .session import Clock, SessionCodec, SessionCookie, SignedCookie, SystemClock, WebSession
+
+logger = logging.getLogger(__name__)
+
+
+class LoginRequiredError(Exception):
+    """The visitor has no session; send them to the identity provider."""
+
+    def __init__(self, next_path: str) -> None:
+        super().__init__(next_path)
+        self.next_path = next_path
+
+
+class ForbiddenPageError(Exception):
+    """The session exists but lacks the scope of this page."""
+
+    def __init__(self, required: str) -> None:
+        super().__init__(required)
+        self.required = required
+
+
+class StepUpRequiredError(Exception):
+    """A sensitive operation needs a fresh authentication (``auth_time`` too old)."""
+
+    def __init__(self, next_path: str) -> None:
+        super().__init__(next_path)
+        self.next_path = next_path
+
+
+class PageError(BaseModel):
+    """A safe error shown inside a page: a code and a human message."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    code: str
+    message: str
+
+
+class PageErrorMapping:
+    """The HTTP status a rendered page gives one NLQ refusal."""
+
+    #: Most specific first; the first matching source wins.
+    STATUS: tuple[tuple[type[NlqError], int], ...] = (
+        (ConnectionNotFoundError, 404),
+        (NamedQueryNotFoundError, 404),
+        (ExecutionNotFoundError, 404),
+        (DuplicateConnectionError, 409),
+        (DuplicateNamedQueryError, 409),
+        (ConnectionDisabledError, 409),
+        (NamedQueryDisabledError, 409),
+        (IdempotentReplayFailedError, 409),
+        (CredentialCipherUnavailableError, 503),
+        (TargetUnavailableError, 503),
+        (StorageUnavailableError, 503),
+        (QueryGenerationFailedError, 422),
+        (InvalidConnectionSettingsError, 422),
+        (InvalidQueryDefinitionError, 422),
+    )
+
+    @classmethod
+    def status(cls, exc: NlqError) -> int:
+        """The status for *exc*; an unmapped refusal is a generic 400."""
+        for source, status in cls.STATUS:
+            if isinstance(exc, source):
+                return status
+        return 400
+
+
+class QueryForm(BaseModel):
+    """What the playground form last submitted, echoed back."""
+
+    model_config = ConfigDict(extra="ignore", frozen=True)
+
+    question: str = ""
+    connection: str = ""
+    query: str = ""
+    model: str = ""
+
+    def request(self) -> QueryRequest:
+        """The typed request; its own validators decide what is acceptable."""
+        return QueryRequest(
+            question=self.question,
+            connection=self.connection.strip() or None,
+            query=self.query.strip() or None,
+            model=self.model.strip() or None,
+        )
+
+
+class ConnectionForm(BaseModel):
+    """The connection-registration form, without any secret field.
+
+    The credential is read from the raw form in the handler and handed
+    straight to the service: it never becomes part of this model, the template
+    context or a rendered page.
+    """
+
+    model_config = ConfigDict(extra="ignore", frozen=True)
+
+    name: str = ""
+    backend: BackendName = "sqlite"
+    host: str = ""
+    port: int | None = None
+    database: str = ""
+    schema_name: str = ""
+    max_rows: int = Field(default=1_000, ge=1, le=100_000)
+    timeout_seconds: int = Field(default=30, ge=1, le=3_600)
+
+    @field_validator("port", mode="before")
+    @classmethod
+    def blank_port(cls, value: Any) -> Any:
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
+
+    def registration(self, *, username: str, password: str) -> ConnectionRegistration:
+        """The typed registration the connection service accepts."""
+        return ConnectionRegistration(
+            name=self.name.strip(),
+            backend=self.backend,
+            settings=ConnectionSettings(
+                host=self.host.strip(),
+                port=self.port,
+                database=self.database.strip(),
+                schema_name=self.schema_name.strip() or None,
+            ),
+            credential=ConnectionCredential(username=username, password=SecretStr(password)),
+            max_rows=self.max_rows,
+            timeout_seconds=self.timeout_seconds,
+        )
+
+
+class Pagination(BaseModel):
+    """Prev/next links of one offset page."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    limit: int
+    offset: int
+    total: int
+    previous_href: str | None = None
+    next_href: str | None = None
+
+    @classmethod
+    def of(cls, *, path: str, limit: int, offset: int, total: int) -> Pagination:
+        previous = f"{path}?limit={limit}&offset={max(0, offset - limit)}" if offset > 0 else None
+        following = (
+            f"{path}?limit={limit}&offset={offset + limit}" if offset + limit < total else None
+        )
+        return cls(
+            limit=limit,
+            offset=offset,
+            total=total,
+            previous_href=previous,
+            next_href=following,
+        )
+
+
+class WebTemplates:
+    """Per-language Jinja environments over the real template directory.
+
+    One environment per catalog, built once: installing translations mutates
+    the environment, so sharing one across languages would race. Autoescaping
+    is always on for HTML -- every user-supplied value is escaped.
+    """
+
+    def __init__(self, i18n: WebI18n, directory: Path | None = None) -> None:
+        self._i18n = i18n
+        self._directory = directory or Path(__file__).resolve().parent / "templates"
+        self._environments: dict[str, Environment] = {}
+
+    @property
+    def directory(self) -> Path:
+        return self._directory
+
+    def environment(self, tag: str) -> Environment:
+        code = self._i18n.catalog(tag)
+        existing = self._environments.get(code)
+        if existing is not None:
+            return existing
+        created = cast(Environment, environment(self._directory))
+        cast(Any, created).install_gettext_translations(self._i18n.translations(tag), newstyle=True)
+        self._environments[code] = created
+        return created
+
+    def render(
+        self,
+        tag: str,
+        template: str,
+        *,
+        status: int = 200,
+        headers: dict[str, str] | None = None,
+        **context: Any,
+    ) -> Page:
+        return render_page(
+            self.environment(tag),
+            template,
+            status=status,
+            headers=headers,
+            **context,
+        )
+
+
+class WebRoutes:
+    """All Web endpoints of NLQ, mounted on the shared FastAPI app."""
+
+    LOGIN_COOKIE = "NLQ_WEB_LOGIN"
+    LOGIN_MAX_AGE_SECONDS = 600
+    LANGUAGE_MAX_AGE_SECONDS = 31_536_000
+    STATIC_PREFIX = "/static/web"
+    CONTENT_SECURITY_POLICY = (
+        "default-src 'self'; style-src 'self'; img-src 'self' data:; "
+        "form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+    )
+    ADMIN_SCOPES = frozenset({NlqScopes.CONNECTIONS_ADMIN, NlqScopes.EXECUTIONS_READ})
+
+    def __init__(
+        self,
+        *,
+        config: NlqConfig,
+        identity: IdentityProvider | None,
+        connections: AsyncConnectionService | None = None,
+        queries: AsyncQueryService | None = None,
+        i18n: WebI18n | None = None,
+        templates: WebTemplates | None = None,
+        clock: Clock | None = None,
+    ) -> None:
+        self._config = config
+        self._identity = identity
+        self._connections = connections
+        self._queries = queries
+        self._clock = clock or SystemClock()
+        self._i18n = i18n or WebI18n.discover()
+        self._templates = templates or WebTemplates(self._i18n)
+        self._session_codec = SessionCodec(
+            config.web_session_key,
+            max_age_seconds=config.web_session_max_age_seconds,
+            clock=self._clock,
+        )
+        self._session_cookie = SessionCookie(
+            self._session_codec,
+            secure=SessionCookie.secure_for(config.public_base_url),
+        )
+        self._login_signer = SignedCookie(config.web_session_key, clock=self._clock)
+
+    # ---- assembly ----------------------------------------------------------
+
+    def mount(self, app: FastAPI) -> None:
+        """Register the static directory, the pages and the page-level handlers."""
+        app.mount(
+            self.STATIC_PREFIX,
+            StaticFiles(directory=str(self.static_directory())),
+            name="nlq-web-static",
+        )
+        routes: tuple[tuple[str, Any, list[str]], ...] = (
+            ("/login", self.login, ["GET"]),
+            ("/callback", self.callback, ["GET"]),
+            ("/logout", self.logout, ["POST"]),
+            ("/language", self.language, ["GET"]),
+            ("/", self.index, ["GET"]),
+            ("/query", self.query_page, ["GET"]),
+            ("/query", self.query_submit, ["POST"]),
+            ("/executions", self.executions, ["GET"]),
+            ("/executions/{execution_id}", self.execution_detail, ["GET"]),
+            ("/admin/connections", self.admin_connections, ["GET"]),
+            ("/admin/connections", self.admin_register, ["POST"]),
+            ("/admin/executions", self.admin_executions, ["GET"]),
+        )
+        for path, endpoint, methods in routes:
+            app.add_api_route(path, endpoint, methods=methods, include_in_schema=False)
+        app.add_exception_handler(LoginRequiredError, self.login_required)
+        app.add_exception_handler(ForbiddenPageError, self.forbidden)
+        app.add_exception_handler(StepUpRequiredError, self.step_up_required)
+        app.add_exception_handler(CsrfRejectedError, self.csrf_rejected)
+        app.add_exception_handler(IdentityError, self.identity_error)
+        app.add_exception_handler(NlqError, self.nlq_error)
+
+    @staticmethod
+    def static_directory() -> Path:
+        return Path(__file__).resolve().parent / "static"
+
+    # ---- login flow --------------------------------------------------------
+
+    async def login(
+        self,
+        request: Request,
+        next_path: str = Query(default="/", alias="next"),
+        max_age: int | None = None,
+    ) -> Response:
+        """Start the OIDC code flow (``max_age=0`` forces a step-up login)."""
+        if self._identity is None:
+            return self.error_page(
+                request,
+                status=503,
+                code="service_unavailable",
+                message=self.translate(request, "The Web identity provider is not configured."),
+            )
+        transaction = LoginTransaction(
+            state=secrets.token_urlsafe(24),
+            nonce=secrets.token_urlsafe(24),
+            verifier=Pkce.generate().verifier,
+            next_path=self.safe_next(next_path),
+            language=self.language_tag(request),
+        )
+        url = await self._identity.authorization_url(
+            state=transaction.state,
+            nonce=transaction.nonce,
+            code_challenge=Pkce(transaction.verifier).challenge,
+            max_age=None if max_age is None else max(0, min(max_age, 86_400)),
+        )
+        response = RedirectResponse(url, status_code=303)
+        response.headers.append(
+            "set-cookie",
+            self.cookie(
+                self.LOGIN_COOKIE,
+                self._login_signer.sign(transaction.model_dump_json().encode("utf-8")),
+                max_age=self.LOGIN_MAX_AGE_SECONDS,
+            ),
+        )
+        return response
+
+    async def callback(
+        self,
+        request: Request,
+        code: str = "",
+        state: str = "",
+        error: str = "",
+    ) -> Response:
+        """Verify the login transaction, exchange the code, open the session."""
+        transaction = self.login_transaction(request)
+        if transaction is None:
+            return self.error_page(
+                request,
+                status=400,
+                code="invalid_login",
+                message=self.translate(request, "The login could not be completed. Start again."),
+            )
+        if error or not code or not hmac.compare_digest(state, transaction.state):
+            response = self.error_page(
+                request,
+                status=400,
+                code="invalid_login",
+                message=self.translate(request, "The login could not be completed. Start again."),
+            )
+            response.headers.append("set-cookie", self.clear_cookie(self.LOGIN_COOKIE))
+            return response
+        if self._identity is None:
+            return self.error_page(
+                request,
+                status=503,
+                code="service_unavailable",
+                message=self.translate(request, "The Web identity provider is not configured."),
+            )
+        identity = await self._identity.exchange(
+            code=code,
+            verifier=transaction.verifier,
+            nonce=transaction.nonce,
+        )
+        session = self.new_session(identity, language=self.language_tag(request))
+        response = RedirectResponse(transaction.next_path, status_code=303)
+        response.headers.append("set-cookie", self._session_cookie.set_header(session))
+        response.headers.append(
+            "set-cookie",
+            self.cookie(
+                WebI18n.LANGUAGE_COOKIE,
+                session.language,
+                max_age=self.LANGUAGE_MAX_AGE_SECONDS,
+                http_only=False,
+            ),
+        )
+        response.headers.append("set-cookie", self.clear_cookie(self.LOGIN_COOKIE))
+        return response
+
+    async def logout(self, request: Request) -> Response:
+        """Close the session; every state-changing request checks CSRF first."""
+        session = self.session(request)
+        form = await request.form()
+        CsrfProtector.require(
+            session,
+            form_token=self.form_value(form, CsrfProtector.FIELD),
+            header_token=request.headers.get(CsrfProtector.HEADER),
+        )
+        response = RedirectResponse("/", status_code=303)
+        response.headers.append("set-cookie", self._session_cookie.clear_header())
+        return response
+
+    async def language(
+        self,
+        lang: str = "en",
+        next_path: str = Query(default="/", alias="next"),
+    ) -> Response:
+        """Persist an interface-language choice and return to the same page."""
+        tag = self._i18n.match(lang) or "en"
+        response = RedirectResponse(self.safe_next(next_path), status_code=303)
+        response.headers.append(
+            "set-cookie",
+            self.cookie(
+                WebI18n.LANGUAGE_COOKIE,
+                tag,
+                max_age=self.LANGUAGE_MAX_AGE_SECONDS,
+                http_only=False,
+            ),
+        )
+        return response
+
+    def new_session(self, identity: WebIdentity, *, language: str) -> WebSession:
+        now = self._clock.now()
+        return WebSession(
+            principal=identity.principal_key(),
+            scopes=identity.scopes,
+            issued_at=now,
+            auth_time=identity.auth_time,
+            csrf_token=CsrfProtector.issue(),
+            language=language,
+        )
+
+    def login_transaction(self, request: Request) -> LoginTransaction | None:
+        raw = self._login_signer.verify(
+            request.cookies.get(self.LOGIN_COOKIE),
+            max_age_seconds=self.LOGIN_MAX_AGE_SECONDS,
+        )
+        if raw is None:
+            return None
+        try:
+            return LoginTransaction.model_validate_json(raw)
+        except ValueError:
+            return None
+
+    # ---- developer pages ---------------------------------------------------
+
+    async def index(self, request: Request) -> Response:
+        session = self.require_session(self.session(request), next_path=request.url.path)
+        return self.render(request, "index.html", session=session)
+
+    async def query_page(self, request: Request) -> Response:
+        session = self.require_scope(
+            self.session(request), NlqScopes.QUERY_INVOKE, next_path=request.url.path
+        )
+        return self.query_screen(request, session)
+
+    async def query_submit(self, request: Request) -> Response:
+        """One question in, one typed answer out -- never a chat loop."""
+        session = self.require_scope(
+            self.session(request), NlqScopes.QUERY_INVOKE, next_path="/query"
+        )
+        form = await request.form()
+        CsrfProtector.require(
+            session,
+            form_token=self.form_value(form, CsrfProtector.FIELD),
+            header_token=request.headers.get(CsrfProtector.HEADER),
+        )
+        try:
+            submitted = QueryForm.model_validate(dict(form))
+        except ValidationError as exc:
+            return self.query_screen(
+                request,
+                session,
+                form=QueryForm(),
+                error=PageError(code="invalid_request", message=self.validation_message(exc)),
+            )
+        try:
+            query_request = submitted.request()
+        except ValidationError as exc:
+            return self.query_screen(
+                request,
+                session,
+                form=submitted,
+                error=PageError(code="invalid_request", message=self.validation_message(exc)),
+            )
+        try:
+            answer = await self.require_queries().query(query_request, session.principal)
+        except NlqError as exc:
+            return self.query_screen(
+                request,
+                session,
+                form=submitted,
+                error=PageError(code=exc.code, message=exc.message),
+            )
+        return self.query_screen(request, session, form=submitted, answer=answer)
+
+    def query_screen(
+        self,
+        request: Request,
+        session: WebSession,
+        *,
+        form: QueryForm | None = None,
+        answer: QueryAnswer | None = None,
+        error: PageError | None = None,
+    ) -> Response:
+        return self.render(
+            request,
+            "query.html",
+            session=session,
+            form=form or QueryForm(),
+            answer=answer,
+            error=error,
+        )
+
+    async def executions(
+        self,
+        request: Request,
+        limit: int = Query(default=50, ge=1, le=200),
+        offset: int = Query(default=0, ge=0),
+    ) -> Response:
+        """The caller's own execution rows, newest first."""
+        session = self.require_session(self.session(request), next_path=request.url.path)
+        page = await self.require_queries().list_executions(
+            principal=session.principal, limit=limit, offset=offset
+        )
+        return self.render(
+            request,
+            "executions.html",
+            session=session,
+            page=page,
+            pagination=Pagination.of(
+                path="/executions", limit=limit, offset=offset, total=page.total
+            ),
+            admin_view=False,
+        )
+
+    async def execution_detail(self, request: Request, execution_id: int) -> Response:
+        """One execution's metadata; another principal's needs the read scope."""
+        session = self.require_session(self.session(request), next_path=request.url.path)
+        view = await self.require_queries().get_execution(execution_id)
+        if not session.has_scope(NlqScopes.EXECUTIONS_READ) and not self.owns(session, view):
+            raise ForbiddenPageError(NlqScopes.EXECUTIONS_READ)
+        return self.render(
+            request,
+            "execution_detail.html",
+            session=session,
+            execution=view,
+        )
+
+    @staticmethod
+    def owns(session: WebSession, execution: ExecutionView) -> bool:
+        """Whether the execution belongs to the session's own principal."""
+        return execution.principal.same_identity(session.principal)
+
+    # ---- administration ----------------------------------------------------
+
+    async def admin_connections(
+        self,
+        request: Request,
+        limit: int = Query(default=50, ge=1, le=200),
+        offset: int = Query(default=0, ge=0),
+        registered: str = Query(default=""),
+    ) -> Response:
+        """List stored connections and offer the registration form."""
+        session = self.require_scope(
+            self.session(request), NlqScopes.CONNECTIONS_ADMIN, next_path=request.url.path
+        )
+        listing = await self.require_connections().list(limit=limit, offset=offset)
+        return self.connections_screen(
+            request,
+            session,
+            listing=listing,
+            pagination=Pagination.of(
+                path="/admin/connections", limit=limit, offset=offset, total=listing.total
+            ),
+            registered=registered,
+        )
+
+    async def admin_register(self, request: Request) -> Response:
+        """Register one connection; the credential is accepted, never echoed."""
+        session = self.require_scope(
+            self.session(request), NlqScopes.CONNECTIONS_ADMIN, next_path="/admin/connections"
+        )
+        form = await request.form()
+        CsrfProtector.require(
+            session,
+            form_token=self.form_value(form, CsrfProtector.FIELD),
+            header_token=request.headers.get(CsrfProtector.HEADER),
+        )
+        self.require_fresh(session, next_path="/admin/connections")
+        try:
+            submitted = ConnectionForm.model_validate(dict(form))
+        except ValidationError as exc:
+            return self.connections_screen(
+                request,
+                session,
+                error=PageError(code="invalid_request", message=self.validation_message(exc)),
+            )
+        try:
+            registration = submitted.registration(
+                username=self.form_value(form, "username") or "",
+                password=self.form_value(form, "password") or "",
+            )
+            view = await self.require_connections().register(registration)
+        except ValidationError as exc:
+            return self.connections_screen(
+                request,
+                session,
+                error=PageError(code="invalid_request", message=self.validation_message(exc)),
+                form=submitted,
+            )
+        except NlqError as exc:
+            return self.connections_screen(
+                request,
+                session,
+                error=PageError(code=exc.code, message=exc.message),
+                form=submitted,
+            )
+        return RedirectResponse(
+            f"/admin/connections?registered={quote(view.name, safe='')}", status_code=303
+        )
+
+    async def admin_executions(
+        self,
+        request: Request,
+        limit: int = Query(default=50, ge=1, le=200),
+        offset: int = Query(default=0, ge=0),
+    ) -> Response:
+        """Every principal's execution rows; needs the execution read scope."""
+        session = self.require_scope(
+            self.session(request), NlqScopes.EXECUTIONS_READ, next_path=request.url.path
+        )
+        page = await self.require_queries().list_executions(limit=limit, offset=offset)
+        return self.render(
+            request,
+            "executions.html",
+            session=session,
+            page=page,
+            pagination=Pagination.of(
+                path="/admin/executions", limit=limit, offset=offset, total=page.total
+            ),
+            admin_view=True,
+        )
+
+    def connections_screen(
+        self,
+        request: Request,
+        session: WebSession,
+        *,
+        listing: ConnectionList | None = None,
+        pagination: Pagination | None = None,
+        form: ConnectionForm | None = None,
+        registered: str = "",
+        error: PageError | None = None,
+    ) -> Response:
+        return self.render(
+            request,
+            "admin_connections.html",
+            session=session,
+            listing=listing,
+            pagination=pagination,
+            form=form or ConnectionForm(),
+            registered=registered,
+            error=error,
+        )
+
+    # ---- rendering ---------------------------------------------------------
+
+    def render(
+        self,
+        request: Request,
+        template: str,
+        *,
+        status: int = 200,
+        session: WebSession | None = None,
+        error: PageError | None = None,
+        action_href: str | None = None,
+        action_label: str | None = None,
+        path: str | None = None,
+        **context: Any,
+    ) -> Response:
+        """Render one real template with the language of this request."""
+        tag = self.language_tag(request)
+        attributes = self._i18n.html(tag)
+        page = self._templates.render(
+            tag,
+            template,
+            status=status,
+            headers={
+                "Cache-Control": "no-store",
+                "Content-Security-Policy": self.CONTENT_SECURITY_POLICY,
+            },
+            app_name=self._config.name,
+            lang=attributes["lang"],
+            direction=attributes["dir"],
+            languages=self._i18n.languages(),
+            session=session,
+            csrf_token=session.csrf_token if session is not None else "",
+            path=path or request.url.path,
+            static_prefix=self.STATIC_PREFIX,
+            admin_scopes=self.ADMIN_SCOPES,
+            query_scope=NlqScopes.QUERY_INVOKE,
+            executions_scope=NlqScopes.EXECUTIONS_READ,
+            error=error,
+            action_href=action_href,
+            action_label=action_label,
+            **context,
+        )
+        return HTMLResponse(
+            page.body,
+            status_code=page.status,
+            headers=dict(page.headers),
+            media_type=page.content_type,
+        )
+
+    def error_page(
+        self,
+        request: Request,
+        *,
+        status: int,
+        code: str,
+        message: str,
+        session: WebSession | None = None,
+        action_href: str | None = None,
+        action_label: str | None = None,
+    ) -> Response:
+        return self.render(
+            request,
+            "error.html",
+            status=status,
+            session=session if session is not None else self.session(request),
+            code=code,
+            message=message,
+            action_href=action_href,
+            action_label=action_label,
+        )
+
+    # ---- page-level handlers ----------------------------------------------
+
+    async def login_required(self, request: Request, exc: Exception) -> Response:
+        assert isinstance(exc, LoginRequiredError)
+        return RedirectResponse(
+            f"/login?next={quote(exc.next_path, safe='')}",
+            status_code=303,
+        )
+
+    async def forbidden(self, request: Request, exc: Exception) -> Response:
+        assert isinstance(exc, ForbiddenPageError)
+        return self.error_page(
+            request,
+            status=403,
+            code="forbidden",
+            message=self.translate(
+                request,
+                "This page requires the scope: %(scope)s.",
+                scope=exc.required,
+            ),
+        )
+
+    async def step_up_required(self, request: Request, exc: Exception) -> Response:
+        assert isinstance(exc, StepUpRequiredError)
+        return self.error_page(
+            request,
+            status=403,
+            code="step_up_required",
+            message=self.translate(
+                request, "Step-up authentication is required for this operation."
+            ),
+            action_href=f"/login?max_age=0&next={quote(exc.next_path, safe='')}",
+            action_label=self.translate(request, "Sign in again"),
+        )
+
+    async def csrf_rejected(self, request: Request, exc: Exception) -> Response:
+        assert isinstance(exc, CsrfRejectedError)
+        return self.error_page(
+            request,
+            status=403,
+            code="csrf_rejected",
+            message=self.translate(
+                request,
+                "The form token is missing or does not match this session.",
+            ),
+        )
+
+    async def identity_error(self, request: Request, exc: Exception) -> Response:
+        assert isinstance(exc, IdentityError)
+        logger.warning("web login failed: %s", exc)
+        return self.error_page(
+            request,
+            status=502,
+            code="identity_error",
+            message=self.translate(request, "The identity provider could not complete the login."),
+        )
+
+    async def nlq_error(self, request: Request, exc: Exception) -> Response:
+        assert isinstance(exc, NlqError)
+        return self.error_page(
+            request,
+            status=PageErrorMapping.status(exc),
+            code=exc.code,
+            message=exc.message,
+        )
+
+    # ---- request helpers ---------------------------------------------------
+
+    def session(self, request: Request) -> WebSession | None:
+        return self._session_codec.verify(request.cookies.get(SessionCookie.NAME))
+
+    def language_tag(self, request: Request) -> str:
+        return self._i18n.resolve(
+            cookie=request.cookies.get(WebI18n.LANGUAGE_COOKIE),
+            accept_language=request.headers.get("accept-language"),
+        )
+
+    def translate(self, request: Request, msgid: str, **params: Any) -> str:
+        """Translate one interface string into the request's language."""
+        text = self._i18n.translations(self.language_tag(request)).gettext(msgid)
+        return text % params if params else text
+
+    def require_queries(self) -> AsyncQueryService:
+        if self._queries is None:
+            raise StorageUnavailableError("query storage is not configured")
+        return self._queries
+
+    def require_connections(self) -> AsyncConnectionService:
+        if self._connections is None:
+            raise StorageUnavailableError("connection storage is not configured")
+        return self._connections
+
+    def require_session(self, session: WebSession | None, *, next_path: str) -> WebSession:
+        if session is None:
+            raise LoginRequiredError(next_path)
+        return session
+
+    def require_scope(
+        self,
+        session: WebSession | None,
+        scope: str,
+        *,
+        next_path: str,
+    ) -> WebSession:
+        resolved = self.require_session(session, next_path=next_path)
+        if not resolved.has_scope(scope):
+            raise ForbiddenPageError(scope)
+        return resolved
+
+    def require_fresh(self, session: WebSession, *, next_path: str) -> None:
+        """Refuse an operation whose authentication is older than the window."""
+        if not session.is_fresh(self._clock.now(), self._config.web_step_up_seconds):
+            raise StepUpRequiredError(next_path)
+
+    def cookie(self, name: str, value: str, *, max_age: int, http_only: bool = True) -> str:
+        parts = [f"{name}={value}", "Path=/", "SameSite=Lax", f"Max-Age={max_age}"]
+        if http_only:
+            parts.append("HttpOnly")
+        if SessionCookie.secure_for(self._config.public_base_url):
+            parts.append("Secure")
+        return "; ".join(parts)
+
+    def clear_cookie(self, name: str) -> str:
+        return self.cookie(name, "", max_age=0)
+
+    @staticmethod
+    def form_value(form: Any, name: str) -> str | None:
+        value = form.get(name)
+        return None if value is None else str(value)
+
+    @staticmethod
+    def validation_message(exc: ValidationError) -> str:
+        """The first field error, rendered without echoing the submitted value."""
+        first = exc.errors()[0]
+        location = ".".join(str(part) for part in first.get("loc", ()))
+        message = str(first.get("msg", "invalid input"))
+        return f"{location}: {message}" if location else message
+
+    @staticmethod
+    def safe_next(value: str | None) -> str:
+        """Only a local absolute path is a valid post-login target."""
+        if (
+            not value
+            or not value.startswith("/")
+            or value.startswith("//")
+            or value.startswith("/\\")
+        ):
+            return "/"
+        return value[:500]
