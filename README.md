@@ -241,8 +241,8 @@ field. Documentation spells them as "industry term (our name)".
 | semantic layer | semantic catalog | Entities, dimensions, measures and their mapping to physical columns |
 | entity / dimension / measure | entity / attribute / measure | The semantic objects a request can name |
 | logical plan (IR) | `QueryPlan` | The closed, read-only AST the model produces |
-| data source | connection | A registered database connection (backend + config + credential) |
-| saved query | named query | A stored, authorizable query definition |
+| connection (named connection) | `connection` | A registered database connection; inherited from rhosocial-activerecord's named connections |
+| named query | `named query` | A stored, authorizable query definition; inherited from rhosocial-activerecord |
 | main agent loop (orchestrator) | main dialogue loop | The harness that talks to the user |
 | query sub-agent | NLQ internal model | The model that turns a clarified request into a plan |
 | clarify -> execute | `prepare` -> `query` | The two-stage request pipeline |
