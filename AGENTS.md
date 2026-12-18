@@ -55,8 +55,39 @@ never an execution path.
   `NLQ_TEST_POSTGRES_*` variables are documented in the README.
 - Sibling distributions are declared by name only; the working versions are installed
   from their local paths in editable mode (never pinned to unpublished PyPI versions).
-  `rhosocial.llm_center` ships no `py.typed`, so mypy skips its imports through an
-  override.
+  `rhosocial.llm_center` and `rhosocial.agentplane` (and the `mcp` SDK) ship no
+  `py.typed`, so mypy skips their imports through overrides; `rhosocial.activerecord`
+  is followed with `follow_imports = "skip"` because its models are assembled by
+  metaclasses and mixins, which strict mode would report as its MRO details rather
+  than our mistakes.
+
+## Service layer
+
+- Storage is activerecord over the `nlq` schema (SQLite in tests, PostgreSQL in
+  deployment): `nlq_connections`, `nlq_queries`, `nlq_introspection`, `nlq_executions`
+  and `nlq_schema_migrations`. Every table has a sync and an async record twin over
+  the same table name, sharing their field declarations; the tracks never import
+  each other. Provision with `NlqStorageModule.provision()` or the versioned
+  migrators, never ad-hoc DDL in a request path.
+- `NLQ_MASTER_KEY` is a `SecretStr`; stored credentials are AES-256-GCM envelopes
+  bound by AAD to the connection name. Plaintext credentials never reach the
+  database, a log or a response -- `ConnectionView` carries only the fingerprint and
+  envelope version.
+- A stored connection is always read-only (`read_only` accepts only `True`), and the
+  services refuse a row that is disabled or not read-only. There is no fallback to
+  another connection.
+- Target connections are opened for one operation: PostgreSQL sessions run with
+  `default_transaction_read_only=on` and a server-side `statement_timeout` from the
+  connection's `timeout_seconds`; SQLite relies on the structural read-only plan AST.
+- Services are paired (`ConnectionService`/`AsyncConnectionService`,
+  `QueryService`/`AsyncQueryService`) with identical method names. The protocol
+  surfaces are async-only: `nlq.query` (REST + MCP `nlq_query`, `nlq.query:invoke`),
+  `nlq.connections.list` / `nlq.connections.register` (`nlq.connections:admin`) and
+  `nlq.executions.get` (`nlq.executions:read`). Agentplane errors are mapped in the
+  app layer (`NlqErrorMapper`), never in the services.
+- An execution row is immutable: its record refuses to save once it has an id. The
+  query answer carries columns, rows, counts and the execution id -- never SQL, a
+  plan or a schema.
 
 
 ## Code style

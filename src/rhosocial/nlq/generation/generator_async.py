@@ -2,17 +2,18 @@
 
 """The asynchronous twin of :mod:`rhosocial.nlq.generation.generator`.
 
-Same contract and method names; only ``AsyncChatService.complete`` is awaited.
-It never imports the synchronous generator -- both build on the shared prompt
-and parsing modules.
+Same contract, same method names; only ``AsyncChatService.complete`` is
+awaited. It never imports the synchronous generator -- both build on the
+shared prompt, parsing and facts modules.
 """
 
 from __future__ import annotations
 
-from rhosocial.llm_center.contracts.models import ChatRequest, Message, TextPart
+from rhosocial.llm_center.contracts.models import ChatRequest, ChatResponse, Message, TextPart
 from rhosocial.llm_center.services.async_ import AsyncChatService
 
 from ..contracts.schema import SchemaSnapshot
+from .facts import GenerationFactsCollector
 from .parsing import GeneratedPlan, PlanAttemptParser, PlanGenerationError, PlanResponseParser
 from .prompt import PlanPromptBuilder
 
@@ -44,19 +45,30 @@ class AsyncPlanGenerator:
     async def generate(self, question: str, schema: SchemaSnapshot) -> GeneratedPlan:
         """Generate, validate, and repair at most once; then give up typed."""
         attempt = PlanAttemptParser(schema, self._responses)
-        answer = await self.ask(self._prompts.initial_prompt(question, schema))
+        response = await self.complete(self._prompts.initial_prompt(question, schema))
+        answer = self.answer_text(response)
         plan, issues = attempt.parse(answer)
         if plan is not None:
-            return GeneratedPlan(plan=plan, attempts=1, repaired=False)
+            return GeneratedPlan(
+                plan=plan,
+                attempts=1,
+                repaired=False,
+                facts=GenerationFactsCollector.collect(response),
+            )
         repair = self._prompts.repair_prompt(question, schema, answer, issues)
-        answer = await self.ask(repair)
-        plan, issues = attempt.parse(answer)
+        response = await self.complete(repair)
+        plan, issues = attempt.parse(self.answer_text(response))
         if plan is not None:
-            return GeneratedPlan(plan=plan, attempts=2, repaired=True)
+            return GeneratedPlan(
+                plan=plan,
+                attempts=2,
+                repaired=True,
+                facts=GenerationFactsCollector.collect(response),
+            )
         raise PlanGenerationError(issues)
 
-    async def ask(self, prompt: str) -> str:
-        """One chat call, returning the concatenated text of the answer."""
+    async def complete(self, prompt: str) -> ChatResponse:
+        """One chat call, returning the full typed response."""
         request = ChatRequest(
             messages=(
                 Message(
@@ -68,5 +80,13 @@ class AsyncPlanGenerator:
             model=self._model,
             max_output_tokens=self._max_output_tokens,
         )
-        response = await self._chat.complete(request)
+        return await self._chat.complete(request)
+
+    async def ask(self, prompt: str) -> str:
+        """One chat call, returning the concatenated text of the answer."""
+        return self.answer_text(await self.complete(prompt))
+
+    @staticmethod
+    def answer_text(response: ChatResponse) -> str:
+        """The model's visible text, joined across content parts."""
         return "".join(part.text for part in response.message.content)

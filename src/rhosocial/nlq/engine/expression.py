@@ -99,7 +99,8 @@ class MaterializedPlan:
         with this same pair, never through string composition.
         """
         try:
-            return self._statement.to_sql()
+            rendered: tuple[str, tuple[Any, ...]] = self._statement.to_sql()
+            return rendered
         except UnsupportedFeatureError as error:
             raise UnsupportedPlanFeatureError(
                 path="statement",

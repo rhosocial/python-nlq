@@ -1,9 +1,40 @@
-# src/rhosocial/nlq/contracts/__init__.py
+﻿# src/rhosocial/nlq/contracts/__init__.py
 
 """Typed contracts of the query service."""
 
 from __future__ import annotations
 
+from .connection import (
+    BackendName,
+    ConnectionCredential,
+    ConnectionIntrospectionInput,
+    ConnectionList,
+    ConnectionListInput,
+    ConnectionNameInput,
+    ConnectionRegistration,
+    ConnectionSettings,
+    ConnectionTestResult,
+    ConnectionView,
+)
+from .errors import (
+    ConnectionDisabledError,
+    ConnectionNotFoundError,
+    CredentialCipherUnavailableError,
+    DuplicateConnectionError,
+    DuplicateNamedQueryError,
+    ExecutionNotFoundError,
+    IdempotentReplayFailedError,
+    InvalidConnectionSettingsError,
+    InvalidQueryDefinitionError,
+    NamedQueryDisabledError,
+    NamedQueryNotFoundError,
+    NlqError,
+    QueryGenerationFailedError,
+    StorageUnavailableError,
+    TargetUnavailableError,
+)
+from .execution import ExecutionQuery, ExecutionStatus, ExecutionView
+from .inputs import NlqInput
 from .plan import (
     Aggregate,
     ColumnRef,
@@ -17,25 +48,73 @@ from .plan import (
     Scalar,
     Selection,
 )
+from .principal import PrincipalKey, PrincipalType
+from .query import (
+    NamedQueryList,
+    NamedQueryRegistration,
+    NamedQueryView,
+    QueryAnswer,
+    QueryDefinition,
+    QueryDefinitionKind,
+    QueryRequest,
+)
 from .result import JsonSafety, QueryResult
 from .schema import ColumnKind, ColumnSchema, SchemaSnapshot, TableSchema
 
 __all__ = [
     "Aggregate",
+    "BackendName",
     "ColumnKind",
     "ColumnRef",
     "ColumnSchema",
     "Comparison",
     "ComparisonOperator",
+    "ConnectionCredential",
+    "ConnectionDisabledError",
+    "ConnectionIntrospectionInput",
+    "ConnectionList",
+    "ConnectionListInput",
+    "ConnectionNameInput",
+    "ConnectionNotFoundError",
+    "ConnectionRegistration",
+    "ConnectionSettings",
+    "ConnectionTestResult",
+    "ConnectionView",
+    "CredentialCipherUnavailableError",
     "Direction",
+    "DuplicateConnectionError",
+    "DuplicateNamedQueryError",
+    "ExecutionNotFoundError",
+    "ExecutionQuery",
+    "ExecutionStatus",
+    "ExecutionView",
+    "IdempotentReplayFailedError",
+    "InvalidConnectionSettingsError",
+    "InvalidQueryDefinitionError",
     "Join",
     "JoinKind",
     "JsonSafety",
+    "NamedQueryDisabledError",
+    "NamedQueryList",
+    "NamedQueryNotFoundError",
+    "NamedQueryRegistration",
+    "NamedQueryView",
+    "NlqError",
+    "NlqInput",
     "Ordering",
+    "PrincipalKey",
+    "PrincipalType",
+    "QueryAnswer",
+    "QueryDefinition",
+    "QueryDefinitionKind",
+    "QueryGenerationFailedError",
     "QueryPlan",
+    "QueryRequest",
     "QueryResult",
     "Scalar",
     "SchemaSnapshot",
     "Selection",
+    "StorageUnavailableError",
     "TableSchema",
+    "TargetUnavailableError",
 ]

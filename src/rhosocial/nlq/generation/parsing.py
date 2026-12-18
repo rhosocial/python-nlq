@@ -12,6 +12,7 @@ generator can hand it back to the model for one repair round.
 from __future__ import annotations
 
 import json
+from decimal import Decimal
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -25,14 +26,33 @@ class PlanResponseError(Exception):
     """The answer carried no parseable JSON plan object."""
 
 
+class GenerationFacts(BaseModel):
+    """What the serving LLM call cost, and which binding served it."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    model_id: str = ""
+    provider: str = ""
+    upstream_model: str = ""
+    revision: str = ""
+    price_version: str = ""
+    input_tokens: int = Field(default=0, ge=0)
+    output_tokens: int = Field(default=0, ge=0)
+    cost_amount: Decimal = Field(default=Decimal("0"), ge=0)
+    cost_currency: str = "USD"
+
+
 class GeneratedPlan(BaseModel):
-    """A plan that passed validation, and how it was obtained."""
+    """A plan that passed validation, how it was obtained and what it cost."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     plan: QueryPlan
     attempts: int = Field(ge=1, le=2)
     repaired: bool = False
+    #: The serving call's binding, price version, usage and cost. Recorded
+    #: with the execution; never part of the answer.
+    facts: GenerationFacts = Field(default_factory=GenerationFacts)
 
 
 class PlanGenerationError(Exception):

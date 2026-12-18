@@ -16,7 +16,7 @@ parameters, and executes them on a read-only connection.
 
 ## Status
 
-The P0 runtime core:
+The P0 slice:
 
 - the typed query-plan AST (`contracts/plan.py`), the schema snapshot it is
   validated against (`contracts/schema.py`) and the typed result
@@ -26,18 +26,24 @@ The P0 runtime core:
 - plan materialization and execution, sync and async (`engine/expression.py`,
   `engine/executor.py`, `engine/executor_async.py`);
 - plan generation through llm-center with one repair round
-  (`generation/`).
+  (`generation/`);
+- connection, named-query and execution storage over activerecord, with the
+  credential sealed by AES-256-GCM (`storage/`);
+- connection and query services, sync and async (`services/`);
+- the agentplane REST/MCP surfaces and the manifest (`app/`).
 
-Connections management, the REST/MCP surface, execution records and the
-benchmark harness come in later slices.
+The benchmark harness and the Web playground come in later slices.
 
 ## Layout
 
 ```
 src/rhosocial/nlq/
-├── contracts/          typed query plan, schema snapshot, query result
+├── contracts/          typed plans, schemas, results, connections, executions
 ├── engine/             validation, introspection, expression building, execution
-└── generation/         question + schema -> validated plan (llm-center)
+├── generation/         question + schema -> validated plan (llm-center)
+├── storage/            activerecord records, schema, migrations, credential cipher
+├── services/           connection and query services (sync and async twins)
+└── app/                agentplane ActionSpecs, REST/MCP mounting, manifest
 ```
 
 ## Usage
@@ -97,6 +103,110 @@ generated.attempts  # 1, or 2 after one repair round
   point the deployment at a read-only role and set the engine's statement
   timeout on the connection (PostgreSQL:
   `options={"statement_timeout": "30000"}`).
+
+## Service layer
+
+`ConnectionService` / `AsyncConnectionService` manage named target
+connections; `QueryService` / `AsyncQueryService` answer questions over them.
+Both tracks expose the same method names and never import each other.
+
+```python
+from pydantic import SecretStr
+from rhosocial.nlq.contracts.connection import (
+    ConnectionCredential,
+    ConnectionRegistration,
+    ConnectionSettings,
+)
+from rhosocial.nlq.contracts.query import QueryRequest
+from rhosocial.nlq.contracts.principal import PrincipalKey
+from rhosocial.nlq.services.connections import ConnectionService
+from rhosocial.nlq.services.queries import QueryService
+from rhosocial.nlq.storage.cipher import CredentialCipher
+
+cipher = CredentialCipher(SecretStr("a-master-key-of-at-least-32-characters"))
+connections = ConnectionService(storage, cipher)
+connections.register(
+    ConnectionRegistration(
+        name="billing",
+        backend="postgresql",
+        settings=ConnectionSettings(host="db.internal", database="billing", schema="public"),
+        credential=ConnectionCredential(username="readonly", password="..."),
+    )
+)
+
+queries = QueryService(connections, chat_service, storage)
+answer = queries.query(
+    QueryRequest(question="Which plan sold best last month?", connection="billing"),
+    PrincipalKey(issuer="https://id.example", subject="user-1"),
+)
+answer.columns, answer.rows, answer.row_count, answer.execution_id
+```
+
+### Storage
+
+Tables live in the `nlq` PostgreSQL schema (SQLite in tests) and are created by
+`NlqStorageModule.provision()` or the versioned `NlqMigrator` /
+`AsyncNlqMigrator`:
+
+| Table | Contents |
+|---|---|
+| `nlq_connections` | named connection: backend, address JSON, sealed credential, read-only flag, row/time limits, enabled |
+| `nlq_queries` | named query: connection, definition JSON (a validated plan or an `admin_sql` statement), creator, enabled |
+| `nlq_introspection` | cached schema snapshot per connection: fingerprint, schema JSON, captured time (TTL + explicit invalidation) |
+| `nlq_executions` | one immutable row per execution: principal, plan and hashes, model binding, price version, usage, cost, latency, rows, status, error code, idempotency key |
+| `nlq_schema_migrations` | applied migration versions |
+
+`NLQ_MASTER_KEY` seals credentials with AES-256-GCM; the plaintext never
+reaches the database, a log or a response. Registration forces `read_only`,
+and the services refuse a row that is disabled or not read-only -- they never
+fall back to another connection.
+
+### Environment
+
+| Variable | Meaning |
+|---|---|
+| `NLQ_MASTER_KEY` | master key for stored credentials (at least 32 characters) |
+| `NLQ_KEYCLOAK_ISSUER` | token issuer; without it the app resolves no principal |
+| `NLQ_KEYCLOAK_AUDIENCE` | expected audience, default `nlq` |
+| `NLQ_KEYCLOAK_JWKS_URI` | JWKS endpoint of the issuer |
+| `NLQ_PUBLIC_BASE_URL` | public base URL used by the manifest entry points |
+| `NLQ_NAME`, `NLQ_DOCS_ENABLED` | display name and FastAPI docs switch |
+
+### Protocol surfaces
+
+Four agentplane actions (`app/application.py`), declared with their scopes:
+
+| Action | REST | MCP tool | Scope |
+|---|---|---|---|
+| `nlq.query` | `POST /v1/query` | `nlq_query` | `nlq.query:invoke` |
+| `nlq.connections.list` | `GET /v1/admin/connections` | -- | `nlq.connections:admin` |
+| `nlq.connections.register` | `POST /v1/admin/connections` | -- | `nlq.connections:admin` |
+| `nlq.executions.get` | `GET /v1/admin/executions/{execution_id}` | -- | `nlq.executions:read` |
+
+`POST /v1/query` takes `{"question": ..., "connection" | "query": ..., "model": ...,
+"idempotency_key": ...}` and answers `{"execution_id", "columns", "rows",
+"row_count", "truncated", "replayed"}` -- never SQL, a plan or a schema. A
+repeated idempotency key returns the recorded execution (`replayed: true`) with
+no rows (result rows are not retained) and never calls the model again.
+
+`NlqApp.fastapi()` is the REST factory (actions, `/livez`, `/readyz`, manifest
+at `/.well-known/agent-app.json`); `NlqApp.mcp_server()` mounts the MCP tools.
+The manifest and its doctor are checked by `NlqApp.doctor()`.
+
+### PostgreSQL service walkthrough
+
+The opt-in end-to-end test registers a PostgreSQL connection from the
+`NLQ_TEST_POSTGRES_*` variables, introspects it, runs one natural-language
+count plan through the services and reads the recorded execution back. It is
+read-only: the session runs with `default_transaction_read_only=on`, the plan
+can only build SELECTs and the test issues no DDL or DML.
+
+```powershell
+$env:NLQ_TEST_POSTGRES_HOST='...'; $env:NLQ_TEST_POSTGRES_NAME='...'
+$env:NLQ_TEST_POSTGRES_USER='...'; $env:NLQ_TEST_POSTGRES_PASSWORD='...'
+$env:NLQ_TEST_POSTGRES_SSLROOTCERT='...'
+.\.venv3.14\Scripts\python.exe -m pytest tests/test_postgres_service_walkthrough.py -q
+```
 
 ## PostgreSQL walkthrough
 

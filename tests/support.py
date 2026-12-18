@@ -1,17 +1,40 @@
 # tests/support.py
 
-"""Shared fakes and fixtures for the unit tests (no database, no network)."""
+"""Shared fakes and fixtures for the unit tests (no network, SQLite only)."""
 
 from __future__ import annotations
 
+import json
+from collections.abc import AsyncIterator, Iterator
+from decimal import Decimal
+from pathlib import Path
 from typing import Any
 
 from rhosocial.activerecord.backend.impl.sqlite.dialect import SQLiteDialect
 from rhosocial.activerecord.backend.options import ExecutionOptions
 from rhosocial.activerecord.backend.result import QueryResult as BackendResult
+from rhosocial.llm_center.contracts.catalog import ModelCatalog
+from rhosocial.llm_center.contracts.models import (
+    AssistantMessage,
+    ModelCapabilities,
+    ModelDescriptor,
+    ModelPrice,
+    TextPart,
+)
+from rhosocial.llm_center.providers.base import (
+    ProviderCall,
+    ProviderDelta,
+    ProviderReply,
+)
+from rhosocial.llm_center.services.async_ import AsyncChatService
+from rhosocial.llm_center.services.chat import ChatService
 
 from rhosocial.nlq.contracts.plan import QueryPlan
+from rhosocial.nlq.contracts.principal import PrincipalKey
 from rhosocial.nlq.contracts.schema import ColumnSchema, SchemaSnapshot, TableSchema
+
+#: The principal every service test acts as.
+PRINCIPAL = PrincipalKey(issuer="https://id.example", subject="user-1")
 
 
 def sqlite_dialect() -> SQLiteDialect:
@@ -122,3 +145,126 @@ class FakeClock:
         current = self._now
         self._now += self.step
         return current
+
+
+# ---- the LLM center, faked ---------------------------------------------------
+
+
+def model_descriptor() -> ModelDescriptor:
+    """One catalog model with a known price version and capabilities."""
+    return ModelDescriptor(
+        id="fake-model",
+        provider="fake",
+        upstream_model="fake-upstream",
+        revision="1",
+        capabilities=ModelCapabilities(context_window=100_000, max_output_tokens=8_192),
+        price=ModelPrice(
+            version="price-v1",
+            currency="USD",
+            input_per_million=Decimal("1"),
+            output_per_million=Decimal("2"),
+        ),
+    )
+
+
+class FakeProvider:
+    """A synchronous chat provider replaying scripted answers."""
+
+    def __init__(self, answers: list[str]) -> None:
+        self.answers = list(answers)
+        self.calls: list[ProviderCall] = []
+
+    def complete(self, call: ProviderCall) -> ProviderReply:
+        self.calls.append(call)
+        text = self.answers.pop(0)
+        return ProviderReply(
+            message=AssistantMessage(content=(TextPart(text=text),)),
+            finish_reason="stop",
+        )
+
+    def stream(self, call: ProviderCall) -> Iterator[ProviderDelta]:
+        raise NotImplementedError("the plan generator never streams")
+
+
+class FakeAsyncProvider:
+    """The asynchronous twin replaying the same script."""
+
+    def __init__(self, answers: list[str]) -> None:
+        self.answers = list(answers)
+        self.calls: list[ProviderCall] = []
+
+    async def complete(self, call: ProviderCall) -> ProviderReply:
+        self.calls.append(call)
+        text = self.answers.pop(0)
+        return ProviderReply(
+            message=AssistantMessage(content=(TextPart(text=text),)),
+            finish_reason="stop",
+        )
+
+    def stream(self, call: ProviderCall) -> AsyncIterator[ProviderDelta]:
+        raise NotImplementedError("the plan generator never streams")
+
+
+def sync_chat_service(
+    provider: FakeProvider, descriptor: ModelDescriptor | None = None
+) -> ChatService:
+    """A chat service over one fake model and provider."""
+    return ChatService(ModelCatalog(((descriptor or model_descriptor()),)), provider)
+
+
+def async_chat_service(
+    provider: FakeAsyncProvider, descriptor: ModelDescriptor | None = None
+) -> AsyncChatService:
+    """The asynchronous twin of :func:`sync_chat_service`."""
+    return AsyncChatService(ModelCatalog(((descriptor or model_descriptor()),)), provider)
+
+
+def user_text(call: ProviderCall) -> str:
+    """The concatenated text of the last user message of one provider call."""
+    message = call.request.messages[-1]
+    return "".join(part.text for part in message.content)
+
+
+def valid_plan_answer() -> str:
+    """A model answer carrying one plan valid over :func:`sample_schema`."""
+    return json.dumps(
+        {
+            "table": "orders",
+            "selects": [{"column": {"table": "orders", "column": "id"}}],
+            "limit": 10,
+        }
+    )
+
+
+def invalid_plan_answer() -> str:
+    """A model answer naming a column the sample schema does not have."""
+    return json.dumps(
+        {
+            "table": "orders",
+            "selects": [{"column": {"table": "orders", "column": "nope"}}],
+        }
+    )
+
+
+def create_target_database(path: Path) -> str:
+    """A small SQLite database the query service can introspect and read."""
+    import sqlite3
+
+    connection = sqlite3.connect(path)
+    try:
+        connection.executescript("""
+            CREATE TABLE orders (
+                id INTEGER PRIMARY KEY,
+                customer TEXT NOT NULL,
+                total NUMERIC NOT NULL,
+                status TEXT
+            );
+            INSERT INTO orders (id, customer, total, status) VALUES
+                (1, 'alice', 10.5, 'paid'),
+                (2, 'bob', 3.25, 'open'),
+                (3, 'carol', 7.0, 'paid');
+            """)
+        connection.commit()
+    finally:
+        connection.close()
+    return str(path)
