@@ -13,12 +13,14 @@ from rhosocial.agentplane.errors import (
     AgentplaneError,
     DuplicateObject,
     NotFound,
+    RateLimited,
     ServiceUnavailable,
     StateConflict,
     ValidationError,
 )
 
 from ..contracts.errors import (
+    BackendDriverUnavailableError,
     ConnectionDisabledError,
     ConnectionNotFoundError,
     CredentialCipherUnavailableError,
@@ -28,10 +30,13 @@ from ..contracts.errors import (
     IdempotentReplayFailedError,
     InvalidConnectionSettingsError,
     InvalidQueryDefinitionError,
+    JobContentUnavailableError,
+    JobNotFoundError,
     NamedQueryDisabledError,
     NamedQueryNotFoundError,
     NlqError,
     QueryGenerationFailedError,
+    QuotaExceededError,
     StorageUnavailableError,
     TargetUnavailableError,
 )
@@ -45,12 +50,16 @@ class NlqErrorMapper:
         (ConnectionNotFoundError, NotFound),
         (NamedQueryNotFoundError, NotFound),
         (ExecutionNotFoundError, NotFound),
+        (JobNotFoundError, NotFound),
         (DuplicateConnectionError, DuplicateObject),
         (DuplicateNamedQueryError, DuplicateObject),
         (ConnectionDisabledError, StateConflict),
         (NamedQueryDisabledError, StateConflict),
         (IdempotentReplayFailedError, StateConflict),
+        (JobContentUnavailableError, StateConflict),
+        (QuotaExceededError, RateLimited),
         (CredentialCipherUnavailableError, ServiceUnavailable),
+        (BackendDriverUnavailableError, ServiceUnavailable),
         (TargetUnavailableError, ServiceUnavailable),
         (StorageUnavailableError, ServiceUnavailable),
         (QueryGenerationFailedError, ValidationError),
@@ -63,7 +72,11 @@ class NlqErrorMapper:
         """The framework error a shell should render for *exc*."""
         for source, target in cls.MAPPING:
             if isinstance(exc, source):
-                return target(exc.message, details=exc.details)
+                return target(
+                    exc.message,
+                    details=exc.details,
+                    retry_after=getattr(exc, "retry_after_seconds", None),
+                )
         return AgentplaneError(
             exc.message,
             details={**exc.details, "nlq_code": exc.code},

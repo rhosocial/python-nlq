@@ -23,6 +23,7 @@ from rhosocial.agentplane.registry import (
 )
 
 from .. import __version__
+from ..contracts.connection import BACKEND_NAMES
 from .config import NlqConfig
 from .scopes import NlqScopes
 
@@ -73,6 +74,10 @@ class NlqManifest:
             NlqScopes.QUERY_INVOKE: "Ask natural-language questions and receive results",
             NlqScopes.CONNECTIONS_ADMIN: "Manage stored database connections",
             NlqScopes.EXECUTIONS_READ: "Read execution metadata",
+            NlqScopes.JOBS_SUBMIT: "Submit asynchronous query jobs",
+            NlqScopes.JOBS_READ: "Read the state of one's own jobs",
+            NlqScopes.JOBS_CANCEL: "Cancel one's own jobs",
+            NlqScopes.JOBS_ADMIN: "Read and cancel any principal's jobs",
         }
 
     @classmethod
@@ -145,7 +150,12 @@ class NlqManifest:
                 },
                 "connections": {
                     "credential_storage": "aes-256-gcm",
-                    "backends": ["sqlite", "postgresql"],
+                    "backends": list(BACKEND_NAMES),
+                },
+                "jobs": {
+                    "execution": "asynchronous",
+                    "quota": "per-principal concurrency, optional daily cap",
+                    "question_retention": "sealed or omitted by policy",
                 },
             },
         )

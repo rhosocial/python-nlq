@@ -13,12 +13,17 @@ import hashlib
 import json
 from typing import Any
 
+from pydantic import BaseModel, ConfigDict
+
 from ..contracts.connection import ConnectionView
+from ..contracts.errors import CredentialCipherUnavailableError, JobContentUnavailableError
 from ..contracts.execution import ExecutionView
+from ..contracts.job import JobView
 from ..contracts.principal import PrincipalKey
 from ..contracts.query import NamedQueryView, QueryAnswer, QueryDefinition
 from ..contracts.result import QueryResult
 from ..contracts.schema import SchemaSnapshot
+from ..storage.cipher import CredentialCipher
 
 
 class PayloadDigest:
@@ -160,3 +165,101 @@ class QueryAnswerFactory:
             row_count=int(record.row_count),
             replayed=True,
         )
+
+
+class JobMapping:
+    """Project a stored job row onto its public view (never the question)."""
+
+    @classmethod
+    def view(cls, record: Any) -> JobView:
+        return JobView(
+            id=int(record.id or 0),
+            state=record.state,
+            principal=PrincipalKey(
+                issuer=record.principal_issuer,
+                subject=record.principal_subject,
+                principal_type=record.principal_type,
+            ),
+            connection_id=int(record.connection_id),
+            model_hint=record.model_hint,
+            execution_id=record.execution_id,
+            estimated_rows=record.estimated_rows,
+            estimated_cost=record.estimated_cost,
+            error_code=record.error_code,
+            created_at=getattr(record, "created_at", None),
+            started_at=getattr(record, "started_at", None),
+            finished_at=getattr(record, "finished_at", None),
+        )
+
+
+class JobContentPolicy(BaseModel):
+    """Whether a job's question may be retained at all.
+
+    The question is needed to run the job later; ``retain_question=False``
+    stores only its fingerprint, and a runner refuses such a job with
+    ``job_content_unavailable`` instead of guessing what was asked.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    retain_question: bool = True
+
+
+class JobContentSealer:
+    """Seal and reveal job questions with the deployment credential cipher.
+
+    The AES-GCM AAD binds an envelope to the owning principal (the same
+    mechanism that binds a credential to its connection name), so a sealed
+    question cannot be moved between principals' rows.
+    """
+
+    AAD_PREFIX = "nlq-job"
+
+    def __init__(
+        self,
+        cipher: CredentialCipher | None,
+        policy: JobContentPolicy | None = None,
+    ) -> None:
+        self._cipher = cipher
+        self._policy = policy if policy is not None else JobContentPolicy()
+
+    @property
+    def cipher(self) -> CredentialCipher | None:
+        return self._cipher
+
+    @property
+    def policy(self) -> JobContentPolicy:
+        return self._policy
+
+    @classmethod
+    def aad(cls, principal: PrincipalKey) -> str:
+        return (
+            f"{cls.AAD_PREFIX}:{principal.issuer}:{principal.subject}:"
+            f"{principal.principal_type}"
+        )
+
+    @classmethod
+    def fingerprint(cls, question: str) -> str:
+        return PayloadDigest.digest({"question": question})
+
+    def seal(self, question: str, principal: PrincipalKey) -> str:
+        """The storable envelope, or ``""`` when the policy omits the content."""
+        if not self._policy.retain_question:
+            return ""
+        if self._cipher is None:
+            raise CredentialCipherUnavailableError(
+                "no master key is configured; a job question cannot be sealed"
+            )
+        return self._cipher.encrypt(question, connection_name=self.aad(principal))
+
+    def reveal(self, token: str, principal: PrincipalKey) -> str:
+        """The plaintext question of one job, fail-closed when unavailable."""
+        if not token:
+            raise JobContentUnavailableError(
+                "the job question was not retained under the content policy"
+            )
+        if self._cipher is None:
+            raise CredentialCipherUnavailableError(
+                "no master key is configured; a job question cannot be read"
+            )
+        return self._cipher.decrypt(token, connection_name=self.aad(principal))

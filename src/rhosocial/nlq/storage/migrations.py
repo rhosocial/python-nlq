@@ -37,6 +37,10 @@ class NlqMigrations:
             version=1,
             name="connections, named queries, introspection cache and executions",
         ),
+        NlqMigration(
+            version=2,
+            name="asynchronous query jobs and per-principal job limits",
+        ),
     )
 
     @classmethod

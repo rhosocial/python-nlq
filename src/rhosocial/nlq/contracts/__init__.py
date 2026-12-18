@@ -17,6 +17,7 @@ from .connection import (
     ConnectionView,
 )
 from .errors import (
+    BackendDriverUnavailableError,
     ConnectionDisabledError,
     ConnectionNotFoundError,
     CredentialCipherUnavailableError,
@@ -26,15 +27,19 @@ from .errors import (
     IdempotentReplayFailedError,
     InvalidConnectionSettingsError,
     InvalidQueryDefinitionError,
+    JobContentUnavailableError,
+    JobNotFoundError,
     NamedQueryDisabledError,
     NamedQueryNotFoundError,
     NlqError,
     QueryGenerationFailedError,
+    QuotaExceededError,
     StorageUnavailableError,
     TargetUnavailableError,
 )
 from .execution import ExecutionQuery, ExecutionStatus, ExecutionView
 from .inputs import NlqInput
+from .job import JobLimits, JobQuery, JobState, JobSubmission, JobView
 from .plan import (
     Aggregate,
     ColumnRef,
@@ -63,6 +68,7 @@ from .schema import ColumnKind, ColumnSchema, SchemaSnapshot, TableSchema
 
 __all__ = [
     "Aggregate",
+    "BackendDriverUnavailableError",
     "BackendName",
     "ColumnKind",
     "ColumnRef",
@@ -93,6 +99,13 @@ __all__ = [
     "InvalidQueryDefinitionError",
     "Join",
     "JoinKind",
+    "JobContentUnavailableError",
+    "JobLimits",
+    "JobNotFoundError",
+    "JobQuery",
+    "JobState",
+    "JobSubmission",
+    "JobView",
     "JsonSafety",
     "NamedQueryDisabledError",
     "NamedQueryList",
@@ -111,6 +124,7 @@ __all__ = [
     "QueryPlan",
     "QueryRequest",
     "QueryResult",
+    "QuotaExceededError",
     "Scalar",
     "SchemaSnapshot",
     "Selection",

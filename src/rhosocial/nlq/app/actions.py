@@ -21,10 +21,13 @@ from ..contracts.connection import (
     ConnectionView,
 )
 from ..contracts.execution import ExecutionQuery, ExecutionView
+from ..contracts.job import JobQuery, JobSubmission, JobView
 from ..contracts.principal import PrincipalKey
 from ..contracts.query import QueryAnswer, QueryRequest
 from ..services.connections_async import AsyncConnectionService
+from ..services.jobs_async import AsyncJobService
 from ..services.queries_async import AsyncQueryService
+from .scopes import NlqScopes
 
 
 class StorageBackedAction(AsyncAction):
@@ -34,9 +37,11 @@ class StorageBackedAction(AsyncAction):
         self,
         connections: AsyncConnectionService | None = None,
         queries: AsyncQueryService | None = None,
+        jobs: AsyncJobService | None = None,
     ) -> None:
         self._connections = connections
         self._queries = queries
+        self._jobs = jobs
 
     def require_connections(self) -> AsyncConnectionService:
         if self._connections is None:
@@ -47,6 +52,11 @@ class StorageBackedAction(AsyncAction):
         if self._queries is None:
             raise ServiceUnavailable("query storage is not configured")
         return self._queries
+
+    def require_jobs(self) -> AsyncJobService:
+        if self._jobs is None:
+            raise ServiceUnavailable("job storage is not configured")
+        return self._jobs
 
 
 class QueryInvokeAction(StorageBackedAction):
@@ -83,3 +93,38 @@ class ExecutionsGetAction(StorageBackedAction):
         ctx.require_identity()
         query = ExecutionQuery.coerce(ctx.input)
         return await self.require_queries().get_execution(query.execution_id)
+
+
+class JobsSubmitAction(StorageBackedAction):
+    """Queue one question for background execution."""
+
+    async def run(self, ctx: ActionContext) -> JobView:
+        identity = ctx.require_identity()
+        submission = JobSubmission.coerce(ctx.input)
+        return await self.require_jobs().submit(submission, PrincipalKey.from_identity(identity))
+
+
+class JobsStatusAction(StorageBackedAction):
+    """Read one job the caller owns (or any job for an administrator)."""
+
+    async def run(self, ctx: ActionContext) -> JobView:
+        identity = ctx.require_identity()
+        query = JobQuery.coerce(ctx.input)
+        return await self.require_jobs().status(
+            query.job_id,
+            PrincipalKey.from_identity(identity),
+            is_admin=identity.has_scope(NlqScopes.JOBS_ADMIN),
+        )
+
+
+class JobsCancelAction(StorageBackedAction):
+    """Cancel one job the caller owns (or any job for an administrator)."""
+
+    async def run(self, ctx: ActionContext) -> JobView:
+        identity = ctx.require_identity()
+        query = JobQuery.coerce(ctx.input)
+        return await self.require_jobs().cancel(
+            query.job_id,
+            PrincipalKey.from_identity(identity),
+            is_admin=identity.has_scope(NlqScopes.JOBS_ADMIN),
+        )
