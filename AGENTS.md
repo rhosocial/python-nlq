@@ -94,6 +94,10 @@ never an execution path.
 
 - Path comment first line; line width 100; LF; `from __future__ import annotations`;
   Python 3.10-compatible typing.
+- Terminology: documentation uses "industry term (our name)" (semantic layer, entity /
+  dimension / measure, logical plan, data source, saved query, main agent loop, query
+  sub-agent, clarify -> execute). `ResourceLink` (model-readable) and `DelegatedLink`
+  (human-only, model-opaque) are never the same type or name.
 - Typed I/O at every boundary (Pydantic), validation inside the models.
 - Fully object-oriented: no module-level free functions, no global mutable state.
 - Sync/async parity for I/O classes with identical public method names; tracks never

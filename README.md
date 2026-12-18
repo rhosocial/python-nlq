@@ -231,6 +231,28 @@ $env:NLQ_TEST_POSTGRES_SSLROOTCERT='...'
 .\.venv3.14\Scripts\python.exe -m pytest tests/test_postgres_walkthrough.py -q
 ```
 
+## Terminology
+
+The project uses precise internal names and maps them to the mainstream terms of the
+field. Documentation spells them as "industry term (our name)".
+
+| Industry term | Our name | Meaning |
+|---|---|---|
+| semantic layer | semantic catalog | Entities, dimensions, measures and their mapping to physical columns |
+| entity / dimension / measure | entity / attribute / measure | The semantic objects a request can name |
+| logical plan (IR) | `QueryPlan` | The closed, read-only AST the model produces |
+| data source | connection | A registered database connection (backend + config + credential) |
+| saved query | named query | A stored, authorizable query definition |
+| main agent loop (orchestrator) | main dialogue loop | The harness that talks to the user |
+| query sub-agent | NLQ internal model | The model that turns a clarified request into a plan |
+| clarify -> execute | `prepare` -> `query` | The two-stage request pipeline |
+
+`ResourceLink` and `DelegatedLink` are deliberately different concepts:
+
+- **MCP ResourceLink**: a model-readable handle; the model may dereference it.
+- **DelegatedLink**: a one-time, short-lived capability URL for a human; its content is
+  deliberately kept out of the model context (injection and context-budget defence).
+
 ## Development
 
 Sibling projects are **not** published with the versions this checkout needs, so
