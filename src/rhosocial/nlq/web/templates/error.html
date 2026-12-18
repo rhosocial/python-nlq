@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}{{ code }} · {{ app_name }}{% endblock %}
+{% block content %}
+<section class="card error" role="alert">
+  <h1>{{ code }}</h1>
+  <p>{{ message }}</p>
+  {% if action_href %}
+  <p><a class="button" href="{{ action_href }}">{{ action_label }}</a></p>
+  {% endif %}
+  <p><a href="/">{{ _("Back to the portal") }}</a></p>
+</section>
+{% endblock %}

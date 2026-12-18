@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}{{ _("Executions") }} · {{ app_name }}{% endblock %}
+{% block content %}
+<h1>{% if admin_view %}{{ _("All executions") }}{% else %}{{ _("Your executions") }}{% endif %}</h1>
+<p class="muted">{{ _("Metadata only: result rows are never retained.") }}</p>
+
+{% if page.executions %}
+<table class="data">
+  <thead>
+    <tr>
+      <th>{{ _("Id") }}</th>
+      {% if admin_view %}<th>{{ _("Principal") }}</th>{% endif %}
+      <th>{{ _("Status") }}</th>
+      <th>{{ _("Rows") }}</th>
+      <th>{{ _("Model") }}</th>
+      <th>{{ _("Latency") }}</th>
+      <th>{{ _("Cost") }}</th>
+      <th>{{ _("Created") }}</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for execution in page.executions %}
+    <tr>
+      <td><a href="/executions/{{ execution.id }}">#{{ execution.id }}</a></td>
+      {% if admin_view %}<td>{{ execution.principal.subject }} <span class="badge">{{ execution.principal.principal_type }}</span></td>{% endif %}
+      <td><span class="badge status-{{ execution.status }}">{{ execution.status }}</span></td>
+      <td>{{ execution.row_count }}</td>
+      <td>{{ execution.model_id }}</td>
+      <td>{{ execution.latency_ms }} ms</td>
+      <td>{{ execution.cost_amount }} {{ execution.cost_currency }}</td>
+      <td>{{ execution.created_at.strftime('%Y-%m-%d %H:%M:%S') if execution.created_at else '' }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+<p class="muted">{{ _("Showing") }} {{ page.executions | length }} / {{ page.total }}</p>
+{% else %}
+<p class="muted">{{ _("No execution yet.") }}</p>
+{% endif %}
+
+{% if pagination and (pagination.previous_href or pagination.next_href) %}
+<nav class="pagination" aria-label="{{ _('Pagination') }}">
+  {% if pagination.previous_href %}<a class="button" href="{{ pagination.previous_href }}">{{ _("Previous") }}</a>{% endif %}
+  {% if pagination.next_href %}<a class="button" href="{{ pagination.next_href }}">{{ _("Next") }}</a>{% endif %}
+</nav>
+{% endif %}
+{% endblock %}

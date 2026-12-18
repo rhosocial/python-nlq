@@ -37,7 +37,7 @@ from ..contracts.errors import (
     StorageUnavailableError,
     TargetUnavailableError,
 )
-from ..contracts.execution import ExecutionView
+from ..contracts.execution import ExecutionList, ExecutionView
 from ..contracts.plan import QueryPlan
 from ..contracts.principal import PrincipalKey
 from ..contracts.query import (
@@ -111,6 +111,43 @@ class QueryService:
         """One execution row as metadata only; unknown ids are a refusal."""
         record = self.execution_record(execution_id)
         return ExecutionMapping.view(record)
+
+    def list_executions(
+        self,
+        *,
+        principal: PrincipalKey | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> ExecutionList:
+        """One page of execution metadata, newest first; one principal or all."""
+        try:
+            with self._storage.connection():
+                filters: list[Any] = []
+                if principal is not None:
+                    filters = [
+                        NlqExecutionRecord.c.principal_issuer == principal.issuer,
+                        NlqExecutionRecord.c.principal_subject == principal.subject,
+                        NlqExecutionRecord.c.principal_type == principal.principal_type,
+                    ]
+                counting = NlqExecutionRecord.query()
+                for condition in filters:
+                    counting = counting.where(condition)
+                total = int(counting.count())
+                listing = NlqExecutionRecord.query()
+                for condition in filters:
+                    listing = listing.where(condition)
+                records = (
+                    listing.order_by((NlqExecutionRecord.c.id, "DESC"))
+                    .limit(limit)
+                    .offset(offset)
+                    .all()
+                )
+        except Exception as exc:  # noqa: BLE001
+            raise self.unavailable(exc) from exc
+        return ExecutionList(
+            executions=tuple(ExecutionMapping.view(record) for record in records),
+            total=total,
+        )
 
     def register_query(
         self, registration: NamedQueryRegistration, principal: PrincipalKey

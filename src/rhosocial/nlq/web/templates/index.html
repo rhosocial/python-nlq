@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% block title %}{{ _("Overview") }} · {{ app_name }}{% endblock %}
+{% block content %}
+<h1>{{ _("NLQ portal") }}</h1>
+<p class="muted">{{ _("Ask one question in natural language and read the typed result. The model never sees a database and never produces executable SQL.") }}</p>
+
+<section class="card">
+  <h2>{{ _("Signed in as") }}</h2>
+  <dl class="metadata">
+    <dt>{{ _("Issuer") }}</dt><dd>{{ session.principal.issuer }}</dd>
+    <dt>{{ _("Subject") }}</dt><dd>{{ session.principal.subject }}</dd>
+    <dt>{{ _("Principal type") }}</dt><dd>{{ session.principal.principal_type }}</dd>
+  </dl>
+  <h3>{{ _("Scopes") }}</h3>
+  <p>
+    {% for scope in session.scopes | sort %}<span class="badge">{{ scope }}</span> {% else %}<span class="muted">{{ _("No scope") }}</span>{% endfor %}
+  </p>
+</section>
+
+<section class="tiles">
+  {% if session.has_scope(query_scope) %}
+  <a class="card tile" href="/query">
+    <h2>{{ _("Playground") }}</h2>
+    <p>{{ _("One question, one answer.") }}</p>
+  </a>
+  {% endif %}
+  <a class="card tile" href="/executions">
+    <h2>{{ _("Executions") }}</h2>
+    <p>{{ _("Your execution metadata.") }}</p>
+  </a>
+  {% if session.has_any_scope(admin_scopes) %}
+  <a class="card tile" href="/admin/connections">
+    <h2>{{ _("Admin") }}</h2>
+    <p>{{ _("Connections and every principal's executions.") }}</p>
+  </a>
+  {% endif %}
+  {% if session.has_scope(executions_scope) %}
+  <a class="card tile" href="/admin/executions">
+    <h2>{{ _("All executions") }}</h2>
+    <p>{{ _("Every principal's execution metadata.") }}</p>
+  </a>
+  {% endif %}
+</section>
+{% endblock %}

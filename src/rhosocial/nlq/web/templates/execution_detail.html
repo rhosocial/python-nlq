@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block title %}{{ _("Execution") }} #{{ execution.id }} · {{ app_name }}{% endblock %}
+{% block content %}
+<h1>{{ _("Execution") }} #{{ execution.id }}</h1>
+<p><a href="/executions">{{ _("Back to executions") }}</a></p>
+
+<section class="card">
+  <dl class="metadata">
+    <dt>{{ _("Status") }}</dt><dd><span class="badge status-{{ execution.status }}">{{ execution.status }}</span></dd>
+    <dt>{{ _("Principal") }}</dt><dd>{{ execution.principal.subject }} ({{ execution.principal.principal_type }})</dd>
+    <dt>{{ _("Issuer") }}</dt><dd>{{ execution.principal.issuer }}</dd>
+    <dt>{{ _("Connection id") }}</dt><dd>{{ execution.connection_id }}</dd>
+    <dt>{{ _("Query id") }}</dt><dd>{{ execution.query_id if execution.query_id is not none else '' }}</dd>
+    <dt>{{ _("Model") }}</dt><dd>{{ execution.model_id }}</dd>
+    <dt>{{ _("Provider") }}</dt><dd>{{ execution.provider }}</dd>
+    <dt>{{ _("Upstream model") }}</dt><dd>{{ execution.upstream_model }}</dd>
+    <dt>{{ _("Revision") }}</dt><dd>{{ execution.revision }}</dd>
+    <dt>{{ _("Price version") }}</dt><dd>{{ execution.price_version }}</dd>
+    <dt>{{ _("Input tokens") }}</dt><dd>{{ execution.input_tokens }}</dd>
+    <dt>{{ _("Output tokens") }}</dt><dd>{{ execution.output_tokens }}</dd>
+    <dt>{{ _("Cost") }}</dt><dd>{{ execution.cost_amount }} {{ execution.cost_currency }}</dd>
+    <dt>{{ _("Latency") }}</dt><dd>{{ execution.latency_ms }} ms</dd>
+    <dt>{{ _("Rows") }}</dt><dd>{{ execution.row_count }}</dd>
+    <dt>{{ _("Error code") }}</dt><dd>{{ execution.error_code }}</dd>
+    <dt>{{ _("Plan hash") }}</dt><dd><code>{{ execution.plan_hash }}</code></dd>
+    <dt>{{ _("Result hash") }}</dt><dd><code>{{ execution.result_hash }}</code></dd>
+    <dt>{{ _("Idempotency key") }}</dt><dd>{{ execution.idempotency_key or '' }}</dd>
+    <dt>{{ _("Created") }}</dt><dd>{{ execution.created_at.strftime('%Y-%m-%d %H:%M:%S') if execution.created_at else '' }}</dd>
+  </dl>
+  <p class="muted">{{ _("Result rows are not retained; this page shows metadata only.") }}</p>
+</section>
+{% endblock %}

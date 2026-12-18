@@ -1,0 +1,91 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: rhosocial-nlq\n"
+"Language: fr\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+msgid "Main navigation"
+msgstr "Navigation principale"
+
+msgid "Overview"
+msgstr "Vue d'ensemble"
+
+msgid "Playground"
+msgstr "Terrain de jeu"
+
+msgid "Executions"
+msgstr "Exécutions"
+
+msgid "Admin"
+msgstr "Administration"
+
+msgid "Language"
+msgstr "Langue"
+
+msgid "Apply"
+msgstr "Appliquer"
+
+msgid "Sign out"
+msgstr "Se déconnecter"
+
+msgid "Sign in"
+msgstr "Se connecter"
+
+msgid "Query playground"
+msgstr "Terrain de jeu des requêtes"
+
+msgid "Connection"
+msgstr "Connexion"
+
+msgid "Question"
+msgstr "Question"
+
+msgid "Run query"
+msgstr "Exécuter la requête"
+
+msgid "Result"
+msgstr "Résultat"
+
+msgid "Execution"
+msgstr "Exécution"
+
+msgid "Rows"
+msgstr "Lignes"
+
+msgid "Status"
+msgstr "Statut"
+
+msgid "Latency"
+msgstr "Latence"
+
+msgid "Cost"
+msgstr "Coût"
+
+msgid "Created"
+msgstr "Créé"
+
+msgid "Previous"
+msgstr "Précédent"
+
+msgid "Next"
+msgstr "Suivant"
+
+msgid "Connections"
+msgstr "Connexions"
+
+msgid "Name"
+msgstr "Nom"
+
+msgid "Backend"
+msgstr "Moteur"
+
+msgid "Password"
+msgstr "Mot de passe"
+
+msgid "Register"
+msgstr "Enregistrer"
+
+msgid "Back to the portal"
+msgstr "Retour au portail"

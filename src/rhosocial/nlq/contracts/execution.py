@@ -60,3 +60,12 @@ class ExecutionQuery(NlqInput):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     execution_id: int = Field(ge=1)
+
+
+class ExecutionList(BaseModel):
+    """One page of execution metadata, newest first."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    executions: tuple[ExecutionView, ...] = ()
+    total: int = Field(default=0, ge=0)

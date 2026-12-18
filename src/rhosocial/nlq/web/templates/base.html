@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="{{ lang }}" dir="{{ direction }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}{{ app_name }}{% endblock %}</title>
+  <link rel="stylesheet" href="{{ static_prefix }}/app.css">
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="/">{{ app_name }}</a>
+  <nav class="nav" aria-label="{{ _('Main navigation') }}">
+    {% if session %}
+      <a href="/" {% if path == "/" %}class="active"{% endif %}>{{ _("Overview") }}</a>
+      {% if session.has_scope(query_scope) %}
+        <a href="/query" {% if path == "/query" %}class="active"{% endif %}>{{ _("Playground") }}</a>
+      {% endif %}
+      <a href="/executions" {% if path.startswith("/executions") %}class="active"{% endif %}>{{ _("Executions") }}</a>
+      {% if session.has_any_scope(admin_scopes) %}
+        <a href="/admin/connections" {% if path.startswith("/admin") %}class="active"{% endif %}>{{ _("Admin") }}</a>
+      {% endif %}
+    {% endif %}
+  </nav>
+  <div class="topbar-tools">
+    <form class="language" method="get" action="/language">
+      <input type="hidden" name="next" value="{{ path }}">
+      <label class="sr-only" for="language-select">{{ _("Language") }}</label>
+      <select id="language-select" name="lang">
+        {% for tag, name in languages %}
+          <option value="{{ tag }}" {% if tag == lang %}selected{% endif %}>{{ name }}</option>
+        {% endfor %}
+      </select>
+      <button type="submit" class="link-button">{{ _("Apply") }}</button>
+    </form>
+    {% if session %}
+      <form method="post" action="/logout" class="inline">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <button type="submit" class="link-button">{{ _("Sign out") }}</button>
+      </form>
+    {% else %}
+      <a class="button" href="/login?next={{ path | urlencode }}">{{ _("Sign in") }}</a>
+    {% endif %}
+  </div>
+</header>
+<main class="page">
+  {% if error %}
+  <section class="card error" role="alert">
+    <h2>{{ _("The request failed") }}</h2>
+    <p><code>{{ error.code }}</code> {{ error.message }}</p>
+  </section>
+  {% endif %}
+  {% block content %}{% endblock %}
+</main>
+<footer class="footer">
+  <span>{{ app_name }}</span>
+</footer>
+</body>
+</html>

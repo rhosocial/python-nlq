@@ -88,6 +88,7 @@ class NlqApp:
         connections: AsyncConnectionService | None = None,
         queries: AsyncQueryService | None = None,
         storage: AsyncNlqStorageModule | None = None,
+        web_identity: Any = None,
     ) -> None:
         self._config = config
         self._application = application
@@ -95,6 +96,7 @@ class NlqApp:
         self._connections = connections
         self._queries = queries
         self._storage = storage
+        self._web_identity = web_identity
         self._schema_state: tuple[str, ...] | None = None
         self._manifest = NlqManifest.build(
             config,
@@ -126,6 +128,10 @@ class NlqApp:
         return self._storage
 
     @property
+    def web_identity(self) -> Any:
+        return self._web_identity
+
+    @property
     def manifest(self) -> AppManifest:
         return self._manifest
 
@@ -150,6 +156,7 @@ class NlqApp:
         queries: AsyncQueryService | None = None,
         resolver: Any = None,
         storage: AsyncNlqStorageModule | None = None,
+        web_identity: Any = None,
     ) -> NlqApp:
         """Assemble the application; services may be absent for manifest-only use."""
         settings = config or NlqConfig.from_env()
@@ -185,6 +192,7 @@ class NlqApp:
             connections=connections,
             queries=queries,
             storage=storage,
+            web_identity=web_identity,
         )
 
     # ---- action specs -------------------------------------------------------
@@ -280,7 +288,40 @@ class NlqApp:
             methods=["GET"],
             include_in_schema=False,
         )
+        self.mount_web(app)
         return app
+
+    def mount_web(self, app: FastAPI) -> None:
+        """Mount the optional Web surface (portal, playground, administration).
+
+        Disabled by default: when ``NLQ_WEB_ENABLED`` is off nothing is added
+        and REST/MCP behave exactly as before. The pages read the same
+        services in-process and never call the REST surface over HTTP.
+        """
+        if not self._config.web_enabled:
+            return
+        from ..web.identity import KeycloakIdentityProvider
+        from ..web.routes import WebRoutes
+
+        identity: Any = None
+        redirect_uri = self._config.web_redirect_uri_value()
+        issuer = self._config.web_issuer_value()
+        if self._web_identity is not None:
+            identity = self._web_identity
+        elif issuer and redirect_uri:
+            identity = KeycloakIdentityProvider(
+                issuer=issuer,
+                client_id=self._config.web_client_id,
+                client_secret=self._config.web_client_secret,
+                redirect_uri=redirect_uri,
+            )
+        routes = WebRoutes(
+            config=self._config,
+            identity=identity,
+            connections=self._connections,
+            queries=self._queries,
+        )
+        routes.mount(app)
 
     def mount_mcp(self, server: Any) -> None:
         """Register every MCP-bound action as a tool on the given MCP server."""

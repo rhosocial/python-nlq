@@ -107,6 +107,8 @@ class NlqManifest:
                 "mcp": f"{base}/mcp",
                 "manifest": f"{base}{cls.PATH}",
             }
+            if config.web_enabled:
+                entry_points["web"] = f"{base}/"
             health = {
                 "live": f"{base}/livez",
                 "ready": f"{base}/readyz",
@@ -115,6 +117,8 @@ class NlqManifest:
             surfaces = cls.surfaces(specs)
         else:
             surfaces = ("mcp", "rest")
+        if config.web_enabled:
+            surfaces = tuple(sorted({*surfaces, "web"}))
         return AppManifest(
             app_id=NlqScopes.APP_ID,
             name=config.name,
@@ -164,7 +168,7 @@ class ManifestDoctor:
                 cls.app_id_check(manifest),
                 cls.permission_check(manifest),
                 cls.action_scope_check(manifest, spec_list),
-                cls.surface_check(manifest, spec_list),
+                cls.surface_check(config, manifest, spec_list),
                 cls.entry_point_check(config, manifest),
                 cls.language_check(manifest),
             )
@@ -203,9 +207,15 @@ class ManifestDoctor:
         )
 
     @staticmethod
-    def surface_check(manifest: AppManifest, specs: tuple[ActionSpec, ...]) -> DoctorCheck:
+    def surface_check(
+        config: NlqConfig,
+        manifest: AppManifest,
+        specs: tuple[ActionSpec, ...],
+    ) -> DoctorCheck:
         declared = set(manifest.capabilities.get("surfaces", ()))
         expected = set(NlqManifest.surfaces(specs))
+        if config.web_enabled:
+            expected.add("web")
         ok = declared == expected
         return DoctorCheck(
             name="surfaces",
