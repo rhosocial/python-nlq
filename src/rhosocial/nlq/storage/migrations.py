@@ -17,16 +17,34 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any
 
+from rhosocial.activerecord.backend.expression.objects import Table
+from rhosocial.activerecord.backend.expression.statements.ddl_alter import (
+    AddColumnAction,
+    AlterTableStatement,
+)
+from rhosocial.activerecord.backend.options import ExecutionOptions
+from rhosocial.activerecord.backend.schema import StatementType
+
 from .records import AsyncNlqSchemaMigrationRecord, NlqSchemaMigrationRecord
 from .schema import SCHEMA, AsyncNlqSchema, NlqSchema, NlqTables
+
+#: One column a migration adds to an existing table: ``(table, column)``.
+AddedColumn = tuple[str, str]
 
 
 @dataclass(frozen=True)
 class NlqMigration:
-    """One append-only schema step."""
+    """One append-only schema step.
+
+    ``add_columns`` names the columns a step adds to a table that already
+    exists; the migrator renders them from the model declaration through the
+    backend dialect, so the DDL is never hand-written. A fresh database gets
+    them from ``create_table`` and the step finds them already present.
+    """
 
     version: int
     name: str
+    add_columns: tuple[AddedColumn, ...] = ()
 
 
 class NlqMigrations:
@@ -44,6 +62,11 @@ class NlqMigrations:
         NlqMigration(
             version=3,
             name="semantic catalog: entities, fields, relations and review audit",
+        ),
+        NlqMigration(
+            version=4,
+            name="execution loop trace: rounds and trace columns",
+            add_columns=(("nlq_executions", "rounds"), ("nlq_executions", "trace")),
         ),
     )
 
@@ -105,13 +128,32 @@ class NlqMigrator:
         return tuple(applied_now)
 
     def apply(self, migration: NlqMigration) -> None:
-        """Provision the step's tables (if absent) and indexes."""
+        """Provision the step's tables (if absent), columns and indexes."""
         for model in NlqTables.MODELS:
             if not self._backend.introspector.table_exists(model.table_name(), schema=self._schema):
                 model.create_table(backend=self._backend)
         self._backend.introspector.clear_cache()
+        self.add_columns(migration)
         NlqSchema.create_indexes(self._backend)
         self._backend.introspector.clear_cache()
+
+    def add_columns(self, migration: NlqMigration) -> None:
+        """Add the columns a step introduces to tables that already exist."""
+        for table, column in migration.add_columns:
+            if self._backend.introspector.column_exists(table, column, schema=self._schema):
+                continue
+            model = NlqTables.model_for(table, async_track=False)
+            create = model.create_table_statement(backend=self._backend)
+            definition = next(entry for entry in create.columns if entry.name == column)
+            statement = AlterTableStatement(
+                self._backend.dialect,
+                table=Table(self._backend.dialect, table),
+                actions=[AddColumnAction(self._backend.dialect, column=definition)],
+            )
+            sql, params = statement.to_sql()
+            self._backend.execute(
+                sql, params, options=ExecutionOptions(stmt_type=StatementType.DDL)
+            )
 
 
 class AsyncNlqMigrator:
@@ -166,7 +208,7 @@ class AsyncNlqMigrator:
         return tuple(applied_now)
 
     async def apply(self, migration: NlqMigration) -> None:
-        """Provision the step's tables (if absent) and indexes."""
+        """Provision the step's tables (if absent), columns and indexes."""
         for model in NlqTables.ASYNC_MODELS:
             exists = await self._backend.introspector.table_exists(
                 model.table_name(), schema=self._schema
@@ -174,5 +216,27 @@ class AsyncNlqMigrator:
             if not exists:
                 await model.create_table(backend=self._backend)
         self._backend.introspector.clear_cache()
+        await self.add_columns(migration)
         await AsyncNlqSchema.create_indexes(self._backend)
         self._backend.introspector.clear_cache()
+
+    async def add_columns(self, migration: NlqMigration) -> None:
+        """Add the columns a step introduces to tables that already exist."""
+        for table, column in migration.add_columns:
+            exists = await self._backend.introspector.column_exists(
+                table, column, schema=self._schema
+            )
+            if exists:
+                continue
+            model = NlqTables.model_for(table, async_track=True)
+            create = model.create_table_statement(backend=self._backend)
+            definition = next(entry for entry in create.columns if entry.name == column)
+            statement = AlterTableStatement(
+                self._backend.dialect,
+                table=Table(self._backend.dialect, table),
+                actions=[AddColumnAction(self._backend.dialect, column=definition)],
+            )
+            sql, params = statement.to_sql()
+            await self._backend.execute(
+                sql, params, options=ExecutionOptions(stmt_type=StatementType.DDL)
+            )

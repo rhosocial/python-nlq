@@ -18,6 +18,7 @@ from rhosocial.nlq.app.manifest import ManifestDoctor, NlqManifest
 from rhosocial.nlq.app.scopes import NlqScopes
 from rhosocial.nlq.contracts.job import JobLimits
 from rhosocial.nlq.contracts.principal import PrincipalKey
+from rhosocial.nlq.contracts.query import QueryRequest
 from rhosocial.nlq.services.connections_async import AsyncConnectionService
 from rhosocial.nlq.services.jobs_async import AsyncJobService
 from rhosocial.nlq.services.queries_async import AsyncQueryService
@@ -265,6 +266,7 @@ async def test_mcp_registers_the_query_tool(
     tools = server._tool_manager._tools
     assert set(tools) == {
         "nlq_query",
+        "nlq_clarify",
         "nlq_jobs_submit",
         "nlq_jobs_status",
         "nlq_jobs_cancel",
@@ -393,3 +395,60 @@ async def test_over_quota_is_a_429_with_retry_after(
     assert second.status_code == 429
     assert second.headers.get("retry-after")
     assert second.json()["error"]["code"] == "rate_limited"
+
+
+async def test_clarify_and_draft_query_surfaces(
+    client: tuple[httpx.AsyncClient, NlqApp],
+    target_database: str,
+) -> None:
+    http, _ = client
+    await register_connection(http, target_database)
+    suggested = await http.post(
+        "/v1/admin/semantics/suggest",
+        json={"connection": "warehouse"},
+        headers=bearer("token-full"),
+    )
+    assert suggested.status_code == 200, suggested.text
+    version = suggested.json()["version"]
+    for entity in suggested.json()["entities"]:
+        approved = await http.post(
+            "/v1/admin/semantics/review",
+            json={
+                "connection": "warehouse",
+                "version": version,
+                "entity": entity["name"],
+                "decision": "approve",
+            },
+            headers=bearer("token-full"),
+        )
+        assert approved.status_code == 200, approved.text
+    activated = await http.post(
+        "/v1/admin/semantics/activate",
+        json={"connection": "warehouse", "version": version},
+        headers=bearer("token-full"),
+    )
+    assert activated.status_code == 200, activated.text
+
+    body = {"connection": "warehouse", "draft": {"entity": "order", "fields": [{"name": "status"}]}}
+    refused = await http.post("/v1/clarify", json=body, headers=bearer("token-none"))
+    assert refused.status_code == 403
+    clarified = await http.post("/v1/clarify", json=body, headers=bearer("token-query"))
+    assert clarified.status_code == 200, clarified.text
+    payload = clarified.json()
+    assert payload["ready"] is True
+    assert payload["resolved"]["entity"] == "order"
+    assert "orders" not in clarified.text
+    assert "trace" not in clarified.text
+
+    both = dict(body, question="list orders")
+    with pytest.raises(ValueError):
+        QueryRequest.model_validate(both)
+
+    queried = await http.post(
+        "/v1/query",
+        json=dict(body, idempotency_key="app-draft"),
+        headers=bearer("token-query"),
+    )
+    assert queried.status_code == 200, queried.text
+    assert queried.json()["row_count"] == 3
+    assert "trace" not in queried.text

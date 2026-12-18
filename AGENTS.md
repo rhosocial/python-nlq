@@ -92,8 +92,11 @@ never an execution path.
   connection's `timeout_seconds`; SQLite relies on the structural read-only plan AST.
 - Services are paired (`ConnectionService`/`AsyncConnectionService`,
   `QueryService`/`AsyncQueryService`, `JobService`/`AsyncJobService`,
-  `SemanticService`/`AsyncSemanticService`) with identical method names. The protocol
-  surfaces are async-only: `nlq.query` (REST + MCP `nlq_query`, `nlq.query:invoke`),
+  `SemanticService`/`AsyncSemanticService`, plus `ClarificationService`/
+  `AsyncClarificationService` and `QueryLoop`/`AsyncQueryLoop`) with identical
+  method names. The protocol surfaces are async-only: `nlq.query` (REST + MCP
+  `nlq_query`, `nlq.query:invoke`), `nlq.clarify` (REST + MCP `nlq_clarify`, same
+  `nlq.query:invoke` scope),
   `nlq.connections.list` / `nlq.connections.register` (`nlq.connections:admin`),
   `nlq.executions.get` (`nlq.executions:read`), `nlq.jobs.submit` / `nlq.jobs.status` /
   `nlq.jobs.cancel` (`nlq.jobs:*`, with `nlq.jobs:admin` for cross-principal
@@ -109,6 +112,20 @@ never an execution path.
   reviewed, active or rejected row; publication is one active version per connection,
   re-checked against the schema; `resolve` runs one bounded `SELECT DISTINCT` built
   from activerecord expressions and matches caller text in Python, never in SQL.
+- The two-stage pipeline is clarify -> query. `ClarificationService` assesses a
+  `QueryDraft` against the active catalog (filtered for the caller) and the schema
+  snapshot, deterministically: unknown entity/field `unsupported`, no field
+  `missing`, a several-label enum value `ambiguous` through the same bounded
+  `resolve` lookup, inverted time range / conflicting equalities / disallowed
+  operator / aggregate on a dimension `conflicts`, defaults `assumptions`; ready
+  is exactly the absence of the first four. An assessment issue never names a
+  physical table or column. A ready draft runs through `QueryLoop`: plan (the
+  existing generator), validate, execute read-only (the existing executor),
+  observe and repair -- at most three rounds, bounded by the run deadline and an
+  optional token/cost budget, re-validating before every execution, never raw
+  SQL and never a write. An empty result is repaired while rounds remain and
+  answered empty when they run out; exhaustion is a `CannotAnswer`. The round
+  count and the internal trace go on the execution row only.
 - A job's quota is checked and its row inserted in one transaction: over the
   concurrency (or daily) limit is `quota_exceeded` with a retry hint, and an
   unreadable quota is a storage failure answered fail-closed -- never "assume there
@@ -156,7 +173,7 @@ never an execution path.
 - Path comment first line; line width 100; LF; `from __future__ import annotations`;
   Python 3.10-compatible typing.
 - Terminology: documentation uses "industry term (our name)" (semantic layer, entity /
-  dimension / measure, logical plan, main agent loop, query sub-agent, clarify -> execute).
+  dimension / measure, logical plan, main agent loop, query sub-agent, clarify -> query).
   `connection` and `named query` keep their rhosocial-activerecord names. `ResourceLink`
   (model-readable) and `DelegatedLink` (human-only, model-opaque) are never the same type
   or name.

@@ -26,6 +26,7 @@ from rhosocial.activerecord.backend.options import ExecutionOptions
 from rhosocial.activerecord.backend.schema import StatementType
 from rhosocial.llm_center.services.chat import ChatService
 
+from ..contracts.clarification import ClarifyInput, DraftAssessment, QueryDraft, QueryLoopTrace
 from ..contracts.errors import (
     DuplicateNamedQueryError,
     ExecutionNotFoundError,
@@ -50,17 +51,25 @@ from ..contracts.query import (
 )
 from ..contracts.result import QueryResult
 from ..contracts.schema import SchemaSnapshot
-from ..engine.errors import QueryTimeoutError, UnsupportedPlanFeatureError
 from ..engine.executor import PlanExecutor
 from ..engine.results import JsonSafeConverter
-from ..engine.validator import PlanInvalidError, PlanValidator
+from ..engine.validator import PlanValidator
 from ..generation.generator import PlanGenerator
-from ..generation.parsing import GeneratedPlan, PlanGenerationError
+from ..generation.parsing import GeneratedPlan, GenerationFacts, PlanGenerationError
 from ..storage.module import NlqStorageModule
 from ..storage.records import NlqExecutionRecord, NlqQueryRecord
 from .backends import ResolvedConnection
+from .clarification import ClarificationService
 from .connections import ConnectionService
-from .support import ExecutionMapping, PayloadDigest, QueryAnswerFactory, QueryMapping
+from .query_loop import QueryLoop
+from .query_loop_support import LoopLedger
+from .support import (
+    ExecutionErrors,
+    ExecutionMapping,
+    PayloadDigest,
+    QueryAnswerFactory,
+    QueryMapping,
+)
 
 
 class QueryService:
@@ -74,12 +83,35 @@ class QueryService:
         *,
         default_model: str | None = None,
         max_output_tokens: int = 2_048,
+        clarifications: ClarificationService | None = None,
+        loop: QueryLoop | None = None,
     ) -> None:
         self._connections = connections
         self._chat = chat
         self._storage = storage
         self._default_model = default_model
         self._max_output_tokens = max_output_tokens
+        self._clarifications = (
+            clarifications
+            if clarifications is not None
+            else ClarificationService(
+                connections,
+                storage,
+                chat=chat,
+                default_model=default_model,
+                max_output_tokens=max_output_tokens,
+            )
+        )
+        self._loop = (
+            loop
+            if loop is not None
+            else QueryLoop(
+                connections,
+                chat,
+                model=default_model,
+                max_output_tokens=max_output_tokens,
+            )
+        )
 
     @property
     def connections(self) -> ConnectionService:
@@ -93,6 +125,14 @@ class QueryService:
     def storage(self) -> NlqStorageModule:
         return self._storage
 
+    @property
+    def clarifications(self) -> ClarificationService:
+        return self._clarifications
+
+    @property
+    def loop(self) -> QueryLoop:
+        return self._loop
+
     # ---- public operations --------------------------------------------------
 
     def query(self, request: QueryRequest, principal: PrincipalKey) -> QueryAnswer:
@@ -101,11 +141,17 @@ class QueryService:
         if replay is not None:
             return replay
         target, definition, query_id = self.target(request)
+        if request.draft is not None:
+            return self.draft_query(target, request.draft, request, principal, query_id)
         snapshot = self._connections.introspect(target.name)
         if definition is not None and definition.kind == "admin_sql":
             return self.admin_query(target, definition, request, principal, query_id)
         stored = definition.plan if definition is not None else None
         return self.plan_query(target, snapshot, request, principal, query_id, stored=stored)
+
+    def clarify(self, request: ClarifyInput, principal: PrincipalKey) -> DraftAssessment:
+        """Assess a draft (or parse a question into one) against the active catalog."""
+        return self._clarifications.clarify(request, principal)
 
     def get_execution(self, execution_id: int) -> ExecutionView:
         """One execution row as metadata only; unknown ids are a refusal."""
@@ -299,8 +345,112 @@ class QueryService:
         )
         return QueryAnswerFactory.from_result(execution_id, result)
 
+    def draft_query(
+        self,
+        target: ResolvedConnection,
+        draft: QueryDraft,
+        request: QueryRequest,
+        principal: PrincipalKey,
+        query_id: int | None,
+    ) -> QueryAnswer:
+        """Assess one semantic draft, then run it through the bounded loop.
+
+        A draft that is not ready records a failed execution (no target was
+        touched) and raises the typed refusal with the semantic issues. A loop
+        that cannot answer records its trace and raises the same refusal; a
+        successful or empty answer is recorded like any other execution, with
+        the round count and the internal trace on the row.
+        """
+        snapshot = self._connections.introspect(target.name)
+        catalog = self._clarifications.active_catalog(target.id)
+        assessment = self._clarifications.assess(
+            draft,
+            catalog=catalog,
+            snapshot=snapshot,
+            lookup=self._clarifications.lookup(target.name, principal),
+        )
+        if not assessment.ready or assessment.resolved is None:
+            self.record_failure(
+                target,
+                request,
+                principal,
+                query_id,
+                "clarification_incomplete",
+                trace=QueryLoopTrace(outcome="cannot_answer").model_dump(mode="json"),
+            )
+            raise QueryGenerationFailedError(
+                "the draft needs clarification before it can run",
+                details=self.assessment_details(assessment),
+            )
+        outcome = self._loop.run(
+            assessment.resolved,
+            target=target,
+            snapshot=snapshot,
+            catalog=catalog,
+        )
+        trace = outcome.trace
+        if outcome.cannot_answer is not None:
+            self.record_failure(
+                target,
+                request,
+                principal,
+                query_id,
+                "cannot_answer",
+                plan=self.plan_payload(outcome.plan),
+                plan_hash=outcome.plan_hash,
+                facts=LoopLedger.facts(trace),
+                rounds=len(trace.rounds),
+                trace=trace.model_dump(mode="json"),
+            )
+            raise QueryGenerationFailedError(
+                "the query loop could not answer",
+                details={
+                    "reasons": list(outcome.cannot_answer.reasons),
+                    "issues": [
+                        issue.model_dump(mode="json") for issue in outcome.cannot_answer.issues
+                    ],
+                },
+            )
+        result = outcome.result
+        if result is None:  # the loop contract guarantees this; never fall through
+            raise QueryGenerationFailedError(
+                "the query loop finished without a result",
+                details={},
+            )
+        execution_id = self.record_success(
+            target,
+            request,
+            principal,
+            query_id,
+            self.plan_payload(outcome.plan),
+            outcome.plan_hash,
+            result,
+            None,
+            facts=LoopLedger.facts(trace),
+            rounds=len(trace.rounds),
+            trace=trace.model_dump(mode="json"),
+        )
+        return QueryAnswerFactory.from_result(execution_id, result)
+
+    @classmethod
+    def assessment_details(cls, assessment: DraftAssessment) -> dict[str, Any]:
+        """The semantic issues of one assessment, as error details."""
+        payload: dict[str, Any] = {}
+        for name in ("missing", "ambiguous", "conflicts", "unsupported", "assumptions"):
+            issues = getattr(assessment, name)
+            if issues:
+                payload[name] = [issue.model_dump(mode="json") for issue in issues]
+        return payload
+
+    @classmethod
+    def plan_payload(cls, plan: QueryPlan | None) -> dict[str, Any]:
+        """The stored shape of a plan, or an empty object when none parsed."""
+        return plan.model_dump(mode="json", exclude_none=True) if plan is not None else {}
+
     def generate(self, request: QueryRequest, snapshot: SchemaSnapshot) -> GeneratedPlan:
         """One plan through the generator, with the caller's model hint."""
+        if request.question is None:
+            raise QueryGenerationFailedError("the request carries no question", details={})
         generator = PlanGenerator(
             self._chat,
             model=request.model or self._default_model,
@@ -413,11 +563,16 @@ class QueryService:
         status: str,
         error_code: str,
         generated: GeneratedPlan | None = None,
+        facts: GenerationFacts | None = None,
         row_count: int = 0,
         latency_ms: int = 0,
+        rounds: int = 0,
+        trace: dict[str, Any] | None = None,
     ) -> NlqExecutionRecord:
         """One execution row, filled from the request, plan and LLM facts."""
-        facts = generated.facts if generated is not None else None
+        served = facts
+        if served is None and generated is not None:
+            served = generated.facts
         return NlqExecutionRecord(
             principal_issuer=principal.issuer,
             principal_subject=principal.subject,
@@ -428,20 +583,22 @@ class QueryService:
             plan=plan,
             plan_hash=plan_hash,
             result_hash=result_hash,
-            model_id=facts.model_id if facts else "",
-            provider=facts.provider if facts else "",
-            upstream_model=facts.upstream_model if facts else "",
-            revision=facts.revision if facts else "",
-            price_version=facts.price_version if facts else "",
-            input_tokens=facts.input_tokens if facts else 0,
-            output_tokens=facts.output_tokens if facts else 0,
-            cost_amount=facts.cost_amount if facts else Decimal("0"),
-            cost_currency=facts.cost_currency if facts else "USD",
+            model_id=served.model_id if served else "",
+            provider=served.provider if served else "",
+            upstream_model=served.upstream_model if served else "",
+            revision=served.revision if served else "",
+            price_version=served.price_version if served else "",
+            input_tokens=served.input_tokens if served else 0,
+            output_tokens=served.output_tokens if served else 0,
+            cost_amount=served.cost_amount if served else Decimal("0"),
+            cost_currency=served.cost_currency if served else "USD",
             latency_ms=latency_ms,
             row_count=row_count,
             status=status,
             error_code=error_code,
             idempotency_key=request.idempotency_key,
+            rounds=rounds,
+            trace=trace or {},
             created_at=datetime.now(timezone.utc).replace(tzinfo=None),
         )
 
@@ -455,6 +612,10 @@ class QueryService:
         plan_hash: str,
         result: QueryResult,
         generated: GeneratedPlan | None,
+        *,
+        facts: GenerationFacts | None = None,
+        rounds: int = 0,
+        trace: dict[str, Any] | None = None,
     ) -> int:
         """Insert the succeeded execution and return its id."""
         record = self.new_execution(
@@ -468,8 +629,11 @@ class QueryService:
             "succeeded",
             "",
             generated=generated,
+            facts=facts,
             row_count=result.row_count,
             latency_ms=int(round(result.elapsed_ms)),
+            rounds=rounds,
+            trace=trace,
         )
         return self.persist(record)
 
@@ -484,6 +648,9 @@ class QueryService:
         plan: dict[str, Any] | None = None,
         plan_hash: str = "",
         generated: GeneratedPlan | None = None,
+        facts: GenerationFacts | None = None,
+        rounds: int = 0,
+        trace: dict[str, Any] | None = None,
     ) -> None:
         """Insert the failed execution; a storage failure never masks the cause."""
         record = self.new_execution(
@@ -497,6 +664,9 @@ class QueryService:
             "failed",
             error_code,
             generated=generated,
+            facts=facts,
+            rounds=rounds,
+            trace=trace,
         )
         try:
             self.persist(record)
@@ -519,31 +689,12 @@ class QueryService:
     @staticmethod
     def error_code(exc: BaseException) -> str:
         """A stable code for the execution row of a failed attempt."""
-        if isinstance(exc, PlanInvalidError):
-            return "plan_invalid"
-        if isinstance(exc, UnsupportedPlanFeatureError):
-            return "plan_unsupported"
-        if isinstance(exc, QueryTimeoutError):
-            return "query_timeout"
-        return "target_error"
+        return ExecutionErrors.code(exc)
 
     @staticmethod
     def execution_refusal(exc: BaseException) -> NlqError:
         """The typed refusal a caller sees for a failed execution."""
-        if isinstance(exc, (PlanInvalidError, UnsupportedPlanFeatureError)):
-            return QueryGenerationFailedError(
-                "the generated plan could not be executed",
-                details={"error": type(exc).__name__},
-            )
-        if isinstance(exc, QueryTimeoutError):
-            return TargetUnavailableError(
-                "the query exceeded its statement budget",
-                details={"error": type(exc).__name__},
-            )
-        return TargetUnavailableError(
-            "the query could not be executed",
-            details={"error": type(exc).__name__},
-        )
+        return ExecutionErrors.refusal(exc)
 
     @staticmethod
     def unavailable(exc: BaseException) -> StorageUnavailableError:

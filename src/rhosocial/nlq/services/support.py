@@ -16,13 +16,21 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict
 
 from ..contracts.connection import ConnectionView
-from ..contracts.errors import CredentialCipherUnavailableError, JobContentUnavailableError
+from ..contracts.errors import (
+    CredentialCipherUnavailableError,
+    JobContentUnavailableError,
+    NlqError,
+    QueryGenerationFailedError,
+    TargetUnavailableError,
+)
 from ..contracts.execution import ExecutionView
 from ..contracts.job import JobView
 from ..contracts.principal import PrincipalKey
 from ..contracts.query import NamedQueryView, QueryAnswer, QueryDefinition
 from ..contracts.result import QueryResult
 from ..contracts.schema import SchemaSnapshot
+from ..engine.errors import QueryTimeoutError, UnsupportedPlanFeatureError
+from ..engine.validator import PlanInvalidError
 from ..storage.cipher import CredentialCipher
 
 
@@ -263,3 +271,36 @@ class JobContentSealer:
                 "no master key is configured; a job question cannot be read"
             )
         return self._cipher.decrypt(token, connection_name=self.aad(principal))
+
+
+class ExecutionErrors:
+    """One failed execution, classified for the record and for the caller."""
+
+    @classmethod
+    def code(cls, exc: BaseException) -> str:
+        """A stable code for the execution row of a failed attempt."""
+        if isinstance(exc, PlanInvalidError):
+            return "plan_invalid"
+        if isinstance(exc, UnsupportedPlanFeatureError):
+            return "plan_unsupported"
+        if isinstance(exc, QueryTimeoutError):
+            return "query_timeout"
+        return "target_error"
+
+    @classmethod
+    def refusal(cls, exc: BaseException) -> NlqError:
+        """The typed refusal a caller sees for a failed execution."""
+        if isinstance(exc, (PlanInvalidError, UnsupportedPlanFeatureError)):
+            return QueryGenerationFailedError(
+                "the generated plan could not be executed",
+                details={"error": type(exc).__name__},
+            )
+        if isinstance(exc, QueryTimeoutError):
+            return TargetUnavailableError(
+                "the query exceeded its statement budget",
+                details={"error": type(exc).__name__},
+            )
+        return TargetUnavailableError(
+            "the query could not be executed",
+            details={"error": type(exc).__name__},
+        )

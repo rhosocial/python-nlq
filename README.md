@@ -26,7 +26,10 @@ The P0 slice:
 - plan materialization and execution, sync and async (`engine/expression.py`,
   `engine/executor.py`, `engine/executor_async.py`);
 - plan generation through llm-center with one repair round
-  (`generation/`);
+  (`generation/`), and the bounded two-stage `clarify -> query` pipeline
+  (`contracts/clarification.py`, `services/clarification*.py`,
+  `services/query_loop*.py`: semantic drafts, linked requests, at most three
+  plan-act-observe-repair rounds);
 - connection, named-query and execution storage over activerecord, with the
   credential sealed by AES-256-GCM (`storage/`);
 - connection and query services, sync and async (`services/`);
@@ -226,7 +229,7 @@ Tables live in the `nlq` PostgreSQL schema (SQLite in tests) and are created by
 | `nlq_connections` | named connection: backend, address JSON, sealed credential, read-only flag, row/time limits, enabled |
 | `nlq_queries` | named query: connection, definition JSON (a validated plan or an `admin_sql` statement), creator, enabled |
 | `nlq_introspection` | cached schema snapshot per connection: fingerprint, schema JSON, captured time (TTL + explicit invalidation) |
-| `nlq_executions` | one immutable row per execution: principal, plan and hashes, model binding, price version, usage, cost, latency, rows, status, error code, idempotency key |
+| `nlq_executions` | one immutable row per execution: principal, plan and hashes, model binding, price version, usage, cost, latency, rows, status, error code, idempotency key, the loop's round count and internal trace |
 | `nlq_jobs` | one asynchronous job: owner, connection, sealed (or omitted) question, model hint, state, lease, estimate, linked execution, timestamps |
 | `nlq_job_limits` | per-principal allowance: max concurrent jobs, optional daily maximum, priority |
 | `nlq_semantic_entities` | one semantic entity per catalog version: name, label, description, review state, author |
@@ -341,6 +344,56 @@ The async twins are `AsyncSemanticService` (used by the app actions) with the
 same method names; `AsyncSemanticStore` and `SemanticStore` are the row-level
 persistence pair.
 
+### Two-stage querying (clarify -> query)
+
+A request may carry a semantic draft instead of a free question. `nlq.clarify`
+assesses a `QueryDraft` against the active semantic layer and the schema;
+`nlq.query` then runs a ready draft through a bounded query loop.
+
+```python
+from rhosocial.nlq.contracts.clarification import ClarifyInput, DraftField, QueryDraft
+from rhosocial.nlq.contracts.query import QueryRequest
+
+draft = QueryDraft(entity="order", fields=(DraftField(name="status"),), limit=20)
+assessment = queries.clarify(ClarifyInput(connection="billing", draft=draft), principal)
+assessment.ready          # False while an issue blocks it
+assessment.resolved       # the LinkedQuery, present exactly when ready
+assessment.missing, assessment.ambiguous, assessment.conflicts, assessment.unsupported
+assessment.assumptions    # defaults that never block (limit, no time range, ...)
+
+answer = queries.query(
+    QueryRequest(connection="billing", draft=draft, idempotency_key="k-1"),
+    principal,
+)
+```
+
+The clarify rules are deterministic -- the assessment itself never calls a
+model (an optional parse turns a question into a draft first):
+
+| Rule | Group |
+|---|---|
+| unknown entity or field | `unsupported` (with semantic candidates) |
+| no field selected | `missing` |
+| an enum value matching several labels | `ambiguous` (through the same bounded `resolve` lookup) |
+| time range starting after it ends, one field required to equal two values, an operator the field does not allow, an aggregate on a dimension, a value of the wrong type | `conflicts` |
+| a defaulted limit, an absent time range, a defaulted measure aggregation, a derived grouping | `assumptions` (never block) |
+
+`ready` is exactly the absence of `missing`, `ambiguous`, `conflicts` and
+`unsupported`. An issue is a typed record -- slot path, reason code, candidate
+names, allowed operators, an optional English question template -- and never
+names a physical table or column.
+
+A ready draft runs in a bounded loop: plan -> validate -> execute read-only ->
+observe (validation error, execution error, empty result) -> repair with the
+observed feedback. At most three rounds run, bounded by the run deadline and an
+optional token/cost budget; every round re-validates before executing, and the
+loop can neither write nor execute a raw SQL string (it drives the same
+validator and executor as the one-shot path). An empty result is repaired while
+rounds remain and answered as an empty result when they run out. When the loop
+cannot answer, the refusal carries semantic reasons and clarification
+suggestions; the execution row records the round count and the internal trace
+(never returned by an execution view).
+
 ### Environment
 
 | Variable | Meaning |
@@ -361,11 +414,12 @@ persistence pair.
 
 ### Protocol surfaces
 
-Twelve agentplane actions (`app/application.py`), declared with their scopes:
+Thirteen agentplane actions (`app/application.py`), declared with their scopes:
 
 | Action | REST | MCP tool | Scope |
 |---|---|---|---|
 | `nlq.query` | `POST /v1/query` | `nlq_query` | `nlq.query:invoke` |
+| `nlq.clarify` | `POST /v1/clarify` | `nlq_clarify` | `nlq.query:invoke` |
 | `nlq.connections.list` | `GET /v1/admin/connections` | -- | `nlq.connections:admin` |
 | `nlq.connections.register` | `POST /v1/admin/connections` | -- | `nlq.connections:admin` |
 | `nlq.executions.get` | `GET /v1/admin/executions/{execution_id}` | -- | `nlq.executions:read` |
@@ -382,10 +436,14 @@ Job reads and cancels are principal-filtered; a caller holding
 `nlq.jobs:admin` sees and cancels any principal's jobs.
 
 `POST /v1/query` takes `{"question": ..., "connection" | "query": ..., "model": ...,
-"idempotency_key": ...}` and answers `{"execution_id", "columns", "rows",
-"row_count", "truncated", "replayed"}` -- never SQL, a plan or a schema. A
-repeated idempotency key returns the recorded execution (`replayed: true`) with
-no rows (result rows are not retained) and never calls the model again.
+"idempotency_key": ...}` or a semantic `"draft"` in place of the question (exactly
+one of the two, and a draft targets a connection), and answers `{"execution_id",
+"columns", "rows", "row_count", "truncated", "replayed"}` -- never SQL, a plan or a
+schema. A repeated idempotency key returns the recorded execution (`replayed: true`)
+with no rows (result rows are not retained) and never calls the model again.
+`POST /v1/clarify` takes `{"connection": ..., "draft" | "question": ...}` and answers
+the `DraftAssessment` (`ready`, `resolved`, `missing`, `ambiguous`, `conflicts`,
+`unsupported`, `assumptions`) -- never a physical table or column name.
 
 `NlqApp.fastapi()` is the REST factory (actions, `/livez`, `/readyz`, manifest
 at `/.well-known/agent-app.json`); `NlqApp.mcp_server()` mounts the MCP tools.
@@ -479,7 +537,7 @@ field. Documentation spells them as "industry term (our name)".
 | named query | `named query` | A stored, authorizable query definition; inherited from rhosocial-activerecord. Analogy: "saved query" |
 | main agent loop (orchestrator) | main dialogue loop | The harness that talks to the user |
 | query sub-agent | NLQ internal model | The model that turns a clarified request into a plan |
-| clarify -> execute | `prepare` -> `query` | The two-stage request pipeline |
+| clarify -> execute | `nlq.clarify` -> `nlq.query` | The two-stage request pipeline |
 
 `ResourceLink` and `DelegatedLink` are deliberately different concepts:
 

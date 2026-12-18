@@ -15,6 +15,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from .clarification import QueryDraft
 from .inputs import NlqInput
 from .plan import QueryPlan
 from .principal import PrincipalKey
@@ -115,11 +116,18 @@ class NamedQueryList(BaseModel):
 
 
 class QueryRequest(NlqInput):
-    """One natural-language request, aimed at a connection or a named query."""
+    """One request, aimed at a connection or a named query.
+
+    Exactly one of ``question`` (natural language) or ``draft`` (a semantic
+    draft the clarify stage assesses first) is named; a draft always targets a
+    connection, never a stored named query.
+    """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    question: str = Field(min_length=1, max_length=4_000)
+    question: str | None = Field(default=None, min_length=1, max_length=4_000)
+    #: A semantic draft: assessed against the active catalog, then run by the loop.
+    draft: QueryDraft | None = None
     #: Target a connection by name, or a stored named query -- exactly one.
     connection: str | None = Field(default=None, min_length=1, max_length=200)
     query: str | None = Field(default=None, min_length=1, max_length=200)
@@ -131,12 +139,16 @@ class QueryRequest(NlqInput):
     def validate_target(self) -> QueryRequest:
         if (self.connection is None) == (self.query is None):
             raise ValueError("name exactly one of connection or query")
+        if (self.question is None) == (self.draft is None):
+            raise ValueError("name exactly one of question or draft")
+        if self.draft is not None and self.query is not None:
+            raise ValueError("a draft targets a connection, not a named query")
         return self
 
     @field_validator("question")
     @classmethod
-    def validate_question(cls, value: str) -> str:
-        if not value.strip():
+    def validate_question(cls, value: str | None) -> str | None:
+        if value is not None and not value.strip():
             raise ValueError("question must not be blank")
         return value
 

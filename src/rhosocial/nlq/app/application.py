@@ -36,6 +36,7 @@ from rhosocial.agentplane.surfaces.async_ import arest_surface
 from rhosocial.agentplane.views import V
 
 from .. import __version__
+from ..contracts.clarification import ClarifyInput, DraftAssessment
 from ..contracts.connection import (
     ConnectionList,
     ConnectionListInput,
@@ -61,6 +62,7 @@ from ..services.queries_async import AsyncQueryService
 from ..services.semantics_async import AsyncSemanticService
 from ..storage.module import AsyncNlqStorageModule
 from .actions import (
+    ClarifyAction,
     ConnectionsListAction,
     ConnectionsRegisterAction,
     ExecutionsGetAction,
@@ -196,6 +198,7 @@ class NlqApp:
         settings = config or NlqConfig.from_env()
         principal_resolver = resolver if resolver is not None else cls.default_resolver(settings)
         query_action = QueryInvokeAction(connections, queries)
+        clarify_action = ClarifyAction(connections, queries)
         list_action = ConnectionsListAction(connections, queries)
         register_action = ConnectionsRegisterAction(connections, queries)
         execution_action = ExecutionsGetAction(connections, queries)
@@ -213,6 +216,7 @@ class NlqApp:
             container=AsyncContainer(),
             actions=(
                 AsyncMountedAction(spec=cls.query_spec(query_action), surface="api"),
+                AsyncMountedAction(spec=cls.clarify_spec(clarify_action), surface="api"),
                 AsyncMountedAction(spec=cls.connections_list_spec(list_action), surface="api"),
                 AsyncMountedAction(
                     spec=cls.connections_register_spec(register_action), surface="api"
@@ -259,7 +263,7 @@ class NlqApp:
             id="nlq.query",
             action=action,
             track="async",
-            summary="Answer one natural-language question as a typed result",
+            summary="Answer one natural-language question or semantic draft as a typed result",
             input=QueryRequest,
             output=QueryAnswer,
             scopes=frozenset({NlqScopes.QUERY_INVOKE}),
@@ -272,11 +276,41 @@ class NlqApp:
                 title="Natural language database query",
                 description=(
                     "Ask a question in natural language against a named connection or "
-                    "named query. The answer is columns and rows with an execution id -- "
-                    "never SQL, a plan or schema. Pass idempotency_key to make a retry "
-                    "return the recorded execution instead of running again."
+                    "named query, or send a semantic draft (entity, fields, filters, time "
+                    "range, grouping, ordering, limit) that is clarified and then planned "
+                    "in a bounded repair loop. The answer is columns and rows with an "
+                    "execution id -- never SQL, a plan or schema. Pass idempotency_key to "
+                    "make a retry return the recorded execution instead of running again."
                 ),
                 open_world_hint=True,
+            ),
+        )
+
+    @classmethod
+    def clarify_spec(cls, action: ClarifyAction) -> ActionSpec:
+        return ActionSpec(
+            id="nlq.clarify",
+            action=action,
+            track="async",
+            summary="Assess a semantic draft against the active semantic catalog",
+            input=ClarifyInput,
+            output=DraftAssessment,
+            scopes=frozenset({NlqScopes.QUERY_INVOKE}),
+            effect="read",
+            idempotent=True,
+            surfaces=frozenset({"rest", "mcp"}),
+            rest=RestBinding(path="/v1/clarify", method="POST"),
+            mcp=McpBinding(
+                tool="nlq_clarify",
+                title="Clarify a semantic query draft",
+                description=(
+                    "Assess a semantic draft -- or a question parsed into one -- against "
+                    "the active semantic catalog and the schema: ready with the linked "
+                    "request, or the missing, ambiguous, conflicting and unsupported "
+                    "slots (with candidates and allowed operators) plus the defaults it "
+                    "assumed. Never returns a physical table or column name."
+                ),
+                read_only_hint=True,
             ),
         )
 

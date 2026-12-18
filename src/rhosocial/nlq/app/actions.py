@@ -14,6 +14,7 @@ from rhosocial.agentplane.action.async_ import AsyncAction
 from rhosocial.agentplane.context import ActionContext
 from rhosocial.agentplane.errors import ServiceUnavailable
 
+from ..contracts.clarification import ClarifyInput, DraftAssessment
 from ..contracts.connection import (
     ConnectionList,
     ConnectionListInput,
@@ -83,6 +84,15 @@ class QueryInvokeAction(StorageBackedAction):
         identity = ctx.require_identity()
         request = QueryRequest.coerce(ctx.input)
         return await self.require_queries().query(request, PrincipalKey.from_identity(identity))
+
+
+class ClarifyAction(StorageBackedAction):
+    """Assess one semantic draft (or a question parsed into one)."""
+
+    async def run(self, ctx: ActionContext) -> DraftAssessment:
+        identity = ctx.require_identity()
+        request = ClarifyInput.coerce(ctx.input)
+        return await self.require_queries().clarify(request, PrincipalKey.from_identity(identity))
 
 
 class ConnectionsListAction(StorageBackedAction):

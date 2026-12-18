@@ -55,6 +55,22 @@ class GeneratedPlan(BaseModel):
     facts: GenerationFacts = Field(default_factory=GenerationFacts)
 
 
+class PlanAttempt(BaseModel):
+    """One judged model answer: a valid plan or the issues that rejected it.
+
+    The bounded query loop drives this primitive round by round, so it can see
+    every rejection and repair it; :class:`GeneratedPlan` is the one-question
+    convenience on top of the same parser.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    answer: str = ""
+    plan: QueryPlan | None = None
+    issues: tuple[PlanIssue, ...] = ()
+    facts: GenerationFacts = Field(default_factory=GenerationFacts)
+
+
 class PlanGenerationError(Exception):
     """No valid plan remained after the one allowed repair round."""
 

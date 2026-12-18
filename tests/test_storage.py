@@ -41,8 +41,8 @@ def test_cipher_from_secret_is_none_without_a_key() -> None:
 def test_provisioning_and_migration_are_idempotent(storage: NlqStorageModule) -> None:
     assert storage.missing_tables() == ()
     assert storage.migration_versions() == set()
-    assert storage.migrate() == (1, 2, 3)
-    assert storage.migration_versions() == {1, 2, 3}
+    assert storage.migrate() == (1, 2, 3, 4)
+    assert storage.migration_versions() == {1, 2, 3, 4}
     assert storage.migrate() == ()
     assert storage.ping() is True
 
@@ -67,8 +67,8 @@ async def test_async_provisioning_matches_the_sync_one(
     async_storage: AsyncNlqStorageModule,
 ) -> None:
     assert await async_storage.missing_tables() == ()
-    assert await async_storage.migrate() == (1, 2, 3)
-    assert await async_storage.migration_versions() == {1, 2, 3}
+    assert await async_storage.migrate() == (1, 2, 3, 4)
+    assert await async_storage.migration_versions() == {1, 2, 3, 4}
     assert await async_storage.migrate() == ()
     assert await async_storage.ping() is True
 

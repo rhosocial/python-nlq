@@ -19,6 +19,9 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Annotated, Any, ClassVar
 
+from rhosocial.activerecord.backend.expression.statements.ddl_table import (
+    ColumnDefaultConstraint,
+)
 from rhosocial.activerecord.backend.expression.types import (
     DateTimeType,
     DecimalType,
@@ -31,6 +34,7 @@ from rhosocial.activerecord.base import (
     IdentityAttribute,
     UseColumn,
     UseColumnAttributes,
+    UseConstraint,
     UseSqlType,
 )
 from rhosocial.activerecord.field import DefaultTimestampMixin, UtcTimestampMixin
@@ -113,6 +117,16 @@ class _ExecutionFields:
     status: Annotated[str, UseSqlType(VarCharType(length=16))] = "succeeded"
     error_code: Annotated[str, UseSqlType(VarCharType(length=64))] = ""
     idempotency_key: Annotated[str | None, UseSqlType(VarCharType(length=256))] = None
+    #: How many bounded loop rounds produced this execution (0 = one-shot).
+    #: The SQL default lets the column be added to a populated table.
+    rounds: Annotated[int, UseConstraint(ColumnDefaultConstraint, value=0)] = 0
+    #: The internal loop trace (rounds, outcome, totals). Internal only:
+    #: no external execution view projects it.
+    trace: Annotated[
+        dict[str, Any],
+        UseSqlType(JsonType()),
+        UseConstraint(ColumnDefaultConstraint, value="{}"),
+    ] = {}
     created_at: Annotated[datetime | None, UseSqlType(DateTimeType())] = None
 
 

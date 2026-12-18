@@ -163,6 +163,15 @@ class NlqTables:
         """Every table this application owns, in declaration order."""
         return tuple(model.table_name() for model in cls.MODELS)
 
+    @classmethod
+    def model_for(cls, table: str, *, async_track: bool = False) -> Any:
+        """The record twin of one table on the requested track."""
+        models = cls.ASYNC_MODELS if async_track else cls.MODELS
+        for model in models:
+            if model.table_name() == table:
+                return model
+        raise KeyError(f"no record model for table {table!r}")
+
 
 class NlqSchema:
     """Create, drop and inspect the tables, synchronously."""

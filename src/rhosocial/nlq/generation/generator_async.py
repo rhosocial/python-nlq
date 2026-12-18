@@ -14,7 +14,13 @@ from rhosocial.llm_center.services.async_ import AsyncChatService
 
 from ..contracts.schema import SchemaSnapshot
 from .facts import GenerationFactsCollector
-from .parsing import GeneratedPlan, PlanAttemptParser, PlanGenerationError, PlanResponseParser
+from .parsing import (
+    GeneratedPlan,
+    PlanAttempt,
+    PlanAttemptParser,
+    PlanGenerationError,
+    PlanResponseParser,
+)
 from .prompt import PlanPromptBuilder
 
 
@@ -67,13 +73,17 @@ class AsyncPlanGenerator:
             )
         raise PlanGenerationError(issues)
 
-    async def complete(self, prompt: str) -> ChatResponse:
+    async def complete(self, prompt: str, *, system: str | None = None) -> ChatResponse:
         """One chat call, returning the full typed response."""
         request = ChatRequest(
             messages=(
                 Message(
                     role="system",
-                    content=(TextPart(text=self._prompts.system_prompt()),),
+                    content=(
+                        TextPart(
+                            text=system if system is not None else self._prompts.system_prompt()
+                        ),
+                    ),
                 ),
                 Message(role="user", content=(TextPart(text=prompt),)),
             ),
@@ -81,6 +91,22 @@ class AsyncPlanGenerator:
             max_output_tokens=self._max_output_tokens,
         )
         return await self._chat.complete(request)
+
+    async def attempt(self, prompt: str, schema: SchemaSnapshot) -> PlanAttempt:
+        """One chat call, parsed and validated against *schema*.
+
+        The per-round primitive of the bounded query loop, exactly as in the
+        synchronous twin: a bad answer is data, never an exception.
+        """
+        response = await self.complete(prompt)
+        answer = self.answer_text(response)
+        plan, issues = PlanAttemptParser(schema, self._responses).parse(answer)
+        return PlanAttempt(
+            answer=answer,
+            plan=plan,
+            issues=issues,
+            facts=GenerationFactsCollector.collect(response),
+        )
 
     async def ask(self, prompt: str) -> str:
         """One chat call, returning the concatenated text of the answer."""
