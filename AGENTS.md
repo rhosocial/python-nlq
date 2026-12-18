@@ -32,6 +32,33 @@ never an execution path.
 - Content that is retained follows the same governance as the LLM center (AES-GCM, TTL,
   principal scoping, audit).
 
+## Runtime core
+
+- One path from plan to database: `PlanExecutor` / `AsyncPlanExecutor` validate the plan,
+  materialize it with `PlanExpressionBuilder`, and execute the rendered SELECT with bound
+  parameters. There is **no raw-SQL fallback**: a construct expressions cannot express
+  raises `UnsupportedPlanFeatureError` with a plan path.
+- Read-only is structural: the plan AST has no write node, so the executor can only build a
+  `QueryStatement`. A deployment still points it at a read-only role; server-side
+  statement cancellation belongs to the connection configuration (PostgreSQL
+  `options={"statement_timeout": "..."}`), because the executor can only measure the
+  budget around the call.
+- Hard limits on every execution: `max_rows` (default 1000) lowers the statement `LIMIT`
+  and is applied again to returned rows (`truncated` says the cap cut rows the plan would
+  have returned); `statement_timeout_seconds` (default 30) raises `QueryTimeoutError`.
+- Results are JSON-safe by validation, not by hope: `Decimal` and temporal values become
+  strings, binary values base64; `QueryResult` refuses rows that are not JSON-safe.
+- Introspection reads one schema through `backend.introspector`; a relation with no
+  columns is omitted and an empty schema is an error (`SchemaIntrospectionError`).
+- The opt-in PostgreSQL walkthrough is strictly read-only (the connection sets
+  `default_transaction_read_only=on`) and asserts shapes and types, never data. Its
+  `NLQ_TEST_POSTGRES_*` variables are documented in the README.
+- Sibling distributions are declared by name only; the working versions are installed
+  from their local paths in editable mode (never pinned to unpublished PyPI versions).
+  `rhosocial.llm_center` ships no `py.typed`, so mypy skips its imports through an
+  override.
+
+
 ## Code style
 
 - Path comment first line; line width 100; LF; `from __future__ import annotations`;

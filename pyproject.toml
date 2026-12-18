@@ -26,6 +26,9 @@ classifiers = [
 ]
 dependencies = [
     "pydantic>=2.7",
+    "rhosocial-activerecord",
+    "rhosocial-agentplane[mcp,pydantic]",
+    "rhosocial-llm-center",
 ]
 
 [project.optional-dependencies]
@@ -55,6 +58,9 @@ target-version = "py310"
 [tool.ruff.lint]
 select = ["E", "F", "I", "N", "W", "UP", "B", "A", "C4"]
 
+[tool.ruff.lint.isort]
+known-first-party = ["support"]
+
 [tool.black]
 line-length = 100
 target-version = ["py310"]
@@ -62,6 +68,9 @@ target-version = ["py310"]
 [tool.isort]
 profile = "black"
 line_length = 100
+# Test helpers live beside the tests and are imported as top-level modules;
+# naming them keeps isort and ruff agreeing on the first-party section.
+known_first_party = ["support"]
 
 [tool.mypy]
 python_version = "3.10"
@@ -74,6 +83,12 @@ check_untyped_defs = true
 no_implicit_optional = true
 warn_redundant_casts = true
 warn_unused_ignores = true
+
+# The sibling libraries are installed from source, without a py.typed marker,
+# so mypy cannot analyze them; the imports are still real runtime dependencies.
+[[tool.mypy.overrides]]
+module = ["rhosocial.llm_center.*"]
+ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]

@@ -17,6 +17,7 @@ from .plan import (
     Scalar,
     Selection,
 )
+from .result import JsonSafety, QueryResult
 from .schema import ColumnKind, ColumnSchema, SchemaSnapshot, TableSchema
 
 __all__ = [
@@ -29,8 +30,10 @@ __all__ = [
     "Direction",
     "Join",
     "JoinKind",
+    "JsonSafety",
     "Ordering",
     "QueryPlan",
+    "QueryResult",
     "Scalar",
     "SchemaSnapshot",
     "Selection",
