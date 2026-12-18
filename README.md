@@ -30,6 +30,14 @@ The P0 slice:
 - connection, named-query and execution storage over activerecord, with the
   credential sealed by AES-256-GCM (`storage/`);
 - connection and query services, sync and async (`services/`);
+- the ten-backend connection registry (lazy backend imports, typed
+  `backend_driver_unavailable` errors naming the extra to install);
+- read-only EXPLAIN estimation (`engine/estimator.py`): SQLite
+  `EXPLAIN QUERY PLAN`, PostgreSQL `EXPLAIN (FORMAT JSON)`, a documented
+  unsupported answer everywhere else -- never `EXPLAIN ANALYZE`;
+- asynchronous query jobs with per-principal concurrency (and optional daily)
+  quotas, leases and a bounded worker loop (`storage/jobs.py`,
+  `services/jobs*.py`, `services/job_runner.py`);
 - the agentplane REST/MCP surfaces and the manifest (`app/`).
 
 The benchmark harness and the Web playground come in later slices.
@@ -154,12 +162,60 @@ Tables live in the `nlq` PostgreSQL schema (SQLite in tests) and are created by
 | `nlq_queries` | named query: connection, definition JSON (a validated plan or an `admin_sql` statement), creator, enabled |
 | `nlq_introspection` | cached schema snapshot per connection: fingerprint, schema JSON, captured time (TTL + explicit invalidation) |
 | `nlq_executions` | one immutable row per execution: principal, plan and hashes, model binding, price version, usage, cost, latency, rows, status, error code, idempotency key |
+| `nlq_jobs` | one asynchronous job: owner, connection, sealed (or omitted) question, model hint, state, lease, estimate, linked execution, timestamps |
+| `nlq_job_limits` | per-principal allowance: max concurrent jobs, optional daily maximum, priority |
 | `nlq_schema_migrations` | applied migration versions |
 
 `NLQ_MASTER_KEY` seals credentials with AES-256-GCM; the plaintext never
 reaches the database, a log or a response. Registration forces `read_only`,
 and the services refuse a row that is disabled or not read-only -- they never
 fall back to another connection.
+
+### Backends
+
+A connection's backend is one of the ten activerecord backends (SQLite,
+PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, Snowflake, ClickHouse,
+BigQuery, Firebird). `BackendRegistry` maps each name to its synchronous and
+asynchronous backend classes and its connection config as *strings*, imported
+only when a connection actually uses that backend -- the service imports with
+only SQLite installed. A missing distribution is a typed
+`backend_driver_unavailable` refusal whose details name the extra to install
+(for example `rhosocial-activerecord[mysql]` or
+`rhosocial-activerecord-snowflake`), never a bare `ModuleNotFoundError`.
+
+### Query estimation
+
+`PlanEstimator` / `AsyncPlanEstimator` validate the plan, render it through
+the expression layer and run the backend's read-only EXPLAIN -- never
+`EXPLAIN ANALYZE`, which would execute the caller's query:
+
+| Backend | Statement | Estimate |
+|---|---|---|
+| SQLite | `EXPLAIN QUERY PLAN` | no numbers (SQLite reports a strategy); the plan text is `detail` |
+| PostgreSQL | `EXPLAIN (FORMAT JSON)` | root `Plan Rows` and `Total Cost` |
+| the other eight | not executed | `supported=False` with the documented reason |
+
+`QueryEstimate` carries `estimated_rows`, `estimated_cost` (a `Decimal`),
+`supported` and `detail`; a supported answer may still have no numbers.
+
+### Asynchronous jobs
+
+A job is one question queued for background execution. Submission checks the
+principal's `nlq_job_limits` row (default: 2 concurrent jobs, no daily cap)
+and inserts the queued row **in one transaction**; over the limit is
+`quota_exceeded` with a retry hint (REST 429 + `Retry-After`), and an
+unreadable quota is a storage failure answered with 503 (fail closed, never
+"assume there is room"). The question is stored sealed with AES-GCM (or
+omitted per the content policy, keeping only its fingerprint) and never
+appears in a view.
+
+States are `queued`, `running`, `succeeded`, `failed`, `cancelled`,
+`expired`; `queued`/`running` hold a slot, every terminal state releases it.
+A runner claims with a lease, executes through the query service and records
+the outcome with a compare-and-set update; a crashed runner's job is reclaimed
+after its lease expires. `JobRunner` / `AsyncJobRunner` provide the bounded
+worker loop (`run_once`; the async one also `start`/`stop` with no global
+state).
 
 ### Environment
 
@@ -174,7 +230,7 @@ fall back to another connection.
 
 ### Protocol surfaces
 
-Four agentplane actions (`app/application.py`), declared with their scopes:
+Seven agentplane actions (`app/application.py`), declared with their scopes:
 
 | Action | REST | MCP tool | Scope |
 |---|---|---|---|
@@ -182,6 +238,12 @@ Four agentplane actions (`app/application.py`), declared with their scopes:
 | `nlq.connections.list` | `GET /v1/admin/connections` | -- | `nlq.connections:admin` |
 | `nlq.connections.register` | `POST /v1/admin/connections` | -- | `nlq.connections:admin` |
 | `nlq.executions.get` | `GET /v1/admin/executions/{execution_id}` | -- | `nlq.executions:read` |
+| `nlq.jobs.submit` | `POST /v1/jobs` | `nlq_jobs_submit` | `nlq.jobs:submit` |
+| `nlq.jobs.status` | `GET /v1/jobs/{job_id}` | `nlq_jobs_status` | `nlq.jobs:read` |
+| `nlq.jobs.cancel` | `POST /v1/jobs/{job_id}/cancel` | `nlq_jobs_cancel` | `nlq.jobs:cancel` |
+
+Job reads and cancels are principal-filtered; a caller holding
+`nlq.jobs:admin` sees and cancels any principal's jobs.
 
 `POST /v1/query` takes `{"question": ..., "connection" | "query": ..., "model": ...,
 "idempotency_key": ...}` and answers `{"execution_id", "columns", "rows",

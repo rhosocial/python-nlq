@@ -25,11 +25,15 @@ from .records import (
     AsyncNlqConnectionRecord,
     AsyncNlqExecutionRecord,
     AsyncNlqIntrospectionRecord,
+    AsyncNlqJobLimitRecord,
+    AsyncNlqJobRecord,
     AsyncNlqQueryRecord,
     AsyncNlqSchemaMigrationRecord,
     NlqConnectionRecord,
     NlqExecutionRecord,
     NlqIntrospectionRecord,
+    NlqJobLimitRecord,
+    NlqJobRecord,
     NlqQueryRecord,
     NlqSchemaMigrationRecord,
 )
@@ -52,6 +56,8 @@ class NlqTables:
         NlqQueryRecord,
         NlqIntrospectionRecord,
         NlqExecutionRecord,
+        NlqJobRecord,
+        NlqJobLimitRecord,
         NlqSchemaMigrationRecord,
     )
 
@@ -61,6 +67,8 @@ class NlqTables:
         AsyncNlqQueryRecord,
         AsyncNlqIntrospectionRecord,
         AsyncNlqExecutionRecord,
+        AsyncNlqJobRecord,
+        AsyncNlqJobLimitRecord,
         AsyncNlqSchemaMigrationRecord,
     )
 
@@ -78,6 +86,11 @@ class NlqTables:
                 "idempotency_key",
             ),
         ),
+        (
+            "nlq_job_limits",
+            "uq_nlq_job_limits_principal",
+            ("principal_issuer", "principal_subject", "principal_type"),
+        ),
     )
 
     #: Non-unique indexes serving the reads the services actually make.
@@ -91,6 +104,13 @@ class NlqTables:
         ("nlq_executions", "ix_nlq_executions_connection", ("connection_id", "created_at")),
         ("nlq_executions", "ix_nlq_executions_query", ("query_id",)),
         ("nlq_executions", "ix_nlq_executions_created", ("created_at",)),
+        (
+            "nlq_jobs",
+            "ix_nlq_jobs_principal",
+            ("principal_issuer", "principal_subject", "principal_type", "state"),
+        ),
+        ("nlq_jobs", "ix_nlq_jobs_state", ("state", "created_at")),
+        ("nlq_jobs", "ix_nlq_jobs_lease", ("state", "lease_until")),
     )
 
     INDEXES: tuple[Index, ...] = UNIQUE_INDEXES + SECONDARY_INDEXES

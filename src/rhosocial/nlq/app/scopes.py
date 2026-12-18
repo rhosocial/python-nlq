@@ -12,9 +12,18 @@ class NlqScopes:
     QUERY_INVOKE = "nlq.query:invoke"
     CONNECTIONS_ADMIN = "nlq.connections:admin"
     EXECUTIONS_READ = "nlq.executions:read"
+    JOBS_SUBMIT = "nlq.jobs:submit"
+    JOBS_READ = "nlq.jobs:read"
+    JOBS_CANCEL = "nlq.jobs:cancel"
+    #: Cross-principal job visibility and cancellation; never implied by read.
+    JOBS_ADMIN = "nlq.jobs:admin"
 
     ALL = (
         QUERY_INVOKE,
         CONNECTIONS_ADMIN,
         EXECUTIONS_READ,
+        JOBS_SUBMIT,
+        JOBS_READ,
+        JOBS_CANCEL,
+        JOBS_ADMIN,
     )

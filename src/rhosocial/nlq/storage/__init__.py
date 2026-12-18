@@ -5,17 +5,22 @@
 from __future__ import annotations
 
 from .cipher import CredentialCipher
+from .jobs import AsyncJobRepository, JobRepository
 from .migrations import AsyncNlqMigrator, NlqMigration, NlqMigrations, NlqMigrator
 from .module import AsyncNlqStorageModule, NlqStorageModule
 from .records import (
     AsyncNlqConnectionRecord,
     AsyncNlqExecutionRecord,
     AsyncNlqIntrospectionRecord,
+    AsyncNlqJobLimitRecord,
+    AsyncNlqJobRecord,
     AsyncNlqQueryRecord,
     AsyncNlqSchemaMigrationRecord,
     NlqConnectionRecord,
     NlqExecutionRecord,
     NlqIntrospectionRecord,
+    NlqJobLimitRecord,
+    NlqJobRecord,
     NlqQueryRecord,
     NlqSchemaMigrationRecord,
 )
@@ -23,9 +28,12 @@ from .schema import SCHEMA, AsyncNlqSchema, Index, NlqSchema, NlqTables
 
 __all__ = [
     "SCHEMA",
+    "AsyncJobRepository",
     "AsyncNlqConnectionRecord",
     "AsyncNlqExecutionRecord",
     "AsyncNlqIntrospectionRecord",
+    "AsyncNlqJobLimitRecord",
+    "AsyncNlqJobRecord",
     "AsyncNlqMigrator",
     "AsyncNlqQueryRecord",
     "AsyncNlqSchema",
@@ -33,9 +41,12 @@ __all__ = [
     "AsyncNlqStorageModule",
     "CredentialCipher",
     "Index",
+    "JobRepository",
     "NlqConnectionRecord",
     "NlqExecutionRecord",
     "NlqIntrospectionRecord",
+    "NlqJobLimitRecord",
+    "NlqJobRecord",
     "NlqMigration",
     "NlqMigrations",
     "NlqMigrator",

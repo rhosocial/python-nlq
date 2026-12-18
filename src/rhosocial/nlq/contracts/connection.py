@@ -27,9 +27,37 @@ from pydantic import AliasChoices, BaseModel, ConfigDict, Field, SecretStr, mode
 
 from .inputs import NlqInput
 
-#: Backends this slice can open. The plan engine supports more dialects than
-#: the connection registry does; a backend is added here with its factory.
-BackendName = Literal["sqlite", "postgresql"]
+#: Every backend the connection registry can open, in the order the
+#: documentation lists them. The registry itself lives in
+#: ``rhosocial.nlq.services.backend_registry`` (it imports backend classes
+#: lazily, which is a service concern); this literal is the vocabulary both
+#: sides share, and a test keeps them equal.
+BackendName = Literal[
+    "sqlite",
+    "postgresql",
+    "mysql",
+    "mariadb",
+    "sqlserver",
+    "oracle",
+    "snowflake",
+    "clickhouse",
+    "bigquery",
+    "firebird",
+]
+
+#: The backend names as plain strings, for code that iterates the vocabulary.
+BACKEND_NAMES: tuple[str, ...] = (
+    "sqlite",
+    "postgresql",
+    "mysql",
+    "mariadb",
+    "sqlserver",
+    "oracle",
+    "snowflake",
+    "clickhouse",
+    "bigquery",
+    "firebird",
+)
 
 
 class ConnectionSettings(BaseModel):

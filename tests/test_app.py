@@ -16,7 +16,10 @@ from rhosocial.nlq.app.application import NlqApp
 from rhosocial.nlq.app.config import NlqConfig
 from rhosocial.nlq.app.manifest import ManifestDoctor, NlqManifest
 from rhosocial.nlq.app.scopes import NlqScopes
+from rhosocial.nlq.contracts.job import JobLimits
+from rhosocial.nlq.contracts.principal import PrincipalKey
 from rhosocial.nlq.services.connections_async import AsyncConnectionService
+from rhosocial.nlq.services.jobs_async import AsyncJobService
 from rhosocial.nlq.services.queries_async import AsyncQueryService
 from rhosocial.nlq.storage.cipher import CredentialCipher
 from rhosocial.nlq.storage.module import AsyncNlqStorageModule
@@ -26,9 +29,27 @@ SECRET = "top-secret-password"
 
 FULL = Principal(
     "admin-1",
-    frozenset({NlqScopes.QUERY_INVOKE, NlqScopes.CONNECTIONS_ADMIN, NlqScopes.EXECUTIONS_READ}),
+    frozenset(
+        {
+            NlqScopes.QUERY_INVOKE,
+            NlqScopes.CONNECTIONS_ADMIN,
+            NlqScopes.EXECUTIONS_READ,
+            NlqScopes.JOBS_SUBMIT,
+            NlqScopes.JOBS_READ,
+            NlqScopes.JOBS_CANCEL,
+            NlqScopes.JOBS_ADMIN,
+        }
+    ),
 )
 QUERY_ONLY = Principal("user-1", frozenset({NlqScopes.QUERY_INVOKE}))
+JOBS_ONLY = Principal(
+    "jobs-user",
+    frozenset({NlqScopes.JOBS_SUBMIT, NlqScopes.JOBS_READ, NlqScopes.JOBS_CANCEL}),
+)
+JOBS_OTHER = Principal(
+    "jobs-other",
+    frozenset({NlqScopes.JOBS_SUBMIT, NlqScopes.JOBS_READ, NlqScopes.JOBS_CANCEL}),
+)
 NONE = Principal("user-2", frozenset())
 
 
@@ -43,15 +64,19 @@ def build_app(
 ) -> NlqApp:
     connections = AsyncConnectionService(storage, cipher)
     queries = AsyncQueryService(connections, async_chat_service(provider), storage)
+    jobs = AsyncJobService(connections, storage, cipher)
     resolver = {
         "token-full": FULL,
         "token-query": QUERY_ONLY,
+        "token-jobs": JOBS_ONLY,
+        "token-jobs-other": JOBS_OTHER,
         "token-none": NONE,
     }
     return NlqApp.build(
         config=config(),
         connections=connections,
         queries=queries,
+        jobs=jobs,
         storage=storage,
         resolver=AsyncInMemoryUserDirectory(resolver),
     )
@@ -231,8 +256,58 @@ async def test_mcp_registers_the_query_tool(
     nlq = build_app(async_storage, cipher, FakeAsyncProvider([]))
     server = nlq.mcp_server()
     tools = server._tool_manager._tools
-    assert set(tools) == {"nlq_query"}
+    assert set(tools) == {
+        "nlq_query",
+        "nlq_jobs_submit",
+        "nlq_jobs_status",
+        "nlq_jobs_cancel",
+    }
     tool = tools["nlq_query"]
     assert tool.annotations is not None
     assert tool.annotations.open_world_hint is True
     assert tool.annotations.read_only_hint is not True
+
+
+async def test_job_endpoints_are_scoped_and_principal_filtered(
+    client: tuple[httpx.AsyncClient, NlqApp],
+    target_database: str,
+) -> None:
+    http, _ = client
+    await register_connection(http, target_database)
+    body = {"connection": "warehouse", "question": "list orders"}
+    refused = await http.post("/v1/jobs", json=body, headers=bearer("token-query"))
+    assert refused.status_code == 403
+    submitted = await http.post("/v1/jobs", json=body, headers=bearer("token-jobs"))
+    assert submitted.status_code == 200, submitted.text
+    payload = submitted.json()
+    job_id = payload["id"]
+    assert payload["state"] == "queued"
+    assert "question" not in payload
+    own = await http.get(f"/v1/jobs/{job_id}", headers=bearer("token-jobs"))
+    assert own.status_code == 200
+    other = await http.get(f"/v1/jobs/{job_id}", headers=bearer("token-jobs-other"))
+    assert other.status_code == 404
+    admin = await http.get(f"/v1/jobs/{job_id}", headers=bearer("token-full"))
+    assert admin.status_code == 200
+    cancelled = await http.post(f"/v1/jobs/{job_id}/cancel", headers=bearer("token-jobs"))
+    assert cancelled.status_code == 200
+    assert cancelled.json()["state"] == "cancelled"
+
+
+async def test_over_quota_is_a_429_with_retry_after(
+    client: tuple[httpx.AsyncClient, NlqApp],
+    target_database: str,
+) -> None:
+    http, nlq = client
+    assert nlq.jobs is not None
+    await register_connection(http, target_database)
+    await nlq.jobs.configure_limits(
+        PrincipalKey.from_identity(JOBS_ONLY), JobLimits(max_concurrent=1)
+    )
+    body = {"connection": "warehouse", "question": "list orders"}
+    first = await http.post("/v1/jobs", json=body, headers=bearer("token-jobs"))
+    assert first.status_code == 200, first.text
+    second = await http.post("/v1/jobs", json=body, headers=bearer("token-jobs"))
+    assert second.status_code == 429
+    assert second.headers.get("retry-after")
+    assert second.json()["error"]["code"] == "rate_limited"

@@ -44,14 +44,19 @@ from ..contracts.connection import (
 )
 from ..contracts.errors import NlqError
 from ..contracts.execution import ExecutionQuery, ExecutionView
+from ..contracts.job import JobQuery, JobSubmission, JobView
 from ..contracts.query import QueryAnswer, QueryRequest
 from ..services.connections_async import AsyncConnectionService
+from ..services.jobs_async import AsyncJobService
 from ..services.queries_async import AsyncQueryService
 from ..storage.module import AsyncNlqStorageModule
 from .actions import (
     ConnectionsListAction,
     ConnectionsRegisterAction,
     ExecutionsGetAction,
+    JobsCancelAction,
+    JobsStatusAction,
+    JobsSubmitAction,
     QueryInvokeAction,
 )
 from .config import NlqConfig
@@ -87,6 +92,7 @@ class NlqApp:
         resolver: Any,
         connections: AsyncConnectionService | None = None,
         queries: AsyncQueryService | None = None,
+        jobs: AsyncJobService | None = None,
         storage: AsyncNlqStorageModule | None = None,
     ) -> None:
         self._config = config
@@ -94,6 +100,7 @@ class NlqApp:
         self._resolver = resolver
         self._connections = connections
         self._queries = queries
+        self._jobs = jobs
         self._storage = storage
         self._schema_state: tuple[str, ...] | None = None
         self._manifest = NlqManifest.build(
@@ -122,6 +129,10 @@ class NlqApp:
         return self._queries
 
     @property
+    def jobs(self) -> AsyncJobService | None:
+        return self._jobs
+
+    @property
     def storage(self) -> AsyncNlqStorageModule | None:
         return self._storage
 
@@ -148,6 +159,7 @@ class NlqApp:
         config: NlqConfig | None = None,
         connections: AsyncConnectionService | None = None,
         queries: AsyncQueryService | None = None,
+        jobs: AsyncJobService | None = None,
         resolver: Any = None,
         storage: AsyncNlqStorageModule | None = None,
     ) -> NlqApp:
@@ -158,6 +170,9 @@ class NlqApp:
         list_action = ConnectionsListAction(connections, queries)
         register_action = ConnectionsRegisterAction(connections, queries)
         execution_action = ExecutionsGetAction(connections, queries)
+        submit_action = JobsSubmitAction(connections, queries, jobs)
+        status_action = JobsStatusAction(connections, queries, jobs)
+        cancel_action = JobsCancelAction(connections, queries, jobs)
         application = NlqApplication(
             title=settings.name,
             settings=None,
@@ -169,6 +184,9 @@ class NlqApp:
                     spec=cls.connections_register_spec(register_action), surface="api"
                 ),
                 AsyncMountedAction(spec=cls.executions_get_spec(execution_action), surface="api"),
+                AsyncMountedAction(spec=cls.jobs_submit_spec(submit_action), surface="api"),
+                AsyncMountedAction(spec=cls.jobs_status_spec(status_action), surface="api"),
+                AsyncMountedAction(spec=cls.jobs_cancel_spec(cancel_action), surface="api"),
             ),
             surfaces={
                 "api": arest_surface(
@@ -184,6 +202,7 @@ class NlqApp:
             resolver=principal_resolver,
             connections=connections,
             queries=queries,
+            jobs=jobs,
             storage=storage,
         )
 
@@ -260,6 +279,80 @@ class NlqApp:
             effect="read",
             surfaces=frozenset({"rest"}),
             rest=RestBinding(path="/v1/admin/executions/{execution_id}", method="GET"),
+        )
+
+    @classmethod
+    def jobs_submit_spec(cls, action: JobsSubmitAction) -> ActionSpec:
+        return ActionSpec(
+            id="nlq.jobs.submit",
+            action=action,
+            track="async",
+            summary="Queue one natural-language question for background execution",
+            input=JobSubmission,
+            output=JobView,
+            scopes=frozenset({NlqScopes.JOBS_SUBMIT}),
+            effect="write",
+            idempotent=False,
+            surfaces=frozenset({"rest", "mcp"}),
+            rest=RestBinding(path="/v1/jobs", method="POST"),
+            mcp=McpBinding(
+                tool="nlq_jobs_submit",
+                title="Submit a background NLQ job",
+                description=(
+                    "Queue a natural-language question against a named connection and "
+                    "return the job id and state. Poll nlq_jobs_status for the outcome; "
+                    "the job links to an execution id, never to SQL, a plan or a schema."
+                ),
+                open_world_hint=True,
+            ),
+        )
+
+    @classmethod
+    def jobs_status_spec(cls, action: JobsStatusAction) -> ActionSpec:
+        return ActionSpec(
+            id="nlq.jobs.status",
+            action=action,
+            track="async",
+            summary="Read one job's state and outcome",
+            input=JobQuery,
+            output=JobView,
+            scopes=frozenset({NlqScopes.JOBS_READ}),
+            effect="read",
+            surfaces=frozenset({"rest", "mcp"}),
+            rest=RestBinding(path="/v1/jobs/{job_id}", method="GET"),
+            mcp=McpBinding(
+                tool="nlq_jobs_status",
+                title="Read one NLQ job",
+                description=(
+                    "Return the state, linked execution id and error code of one job "
+                    "owned by the caller (administrators may read any job)."
+                ),
+            ),
+        )
+
+    @classmethod
+    def jobs_cancel_spec(cls, action: JobsCancelAction) -> ActionSpec:
+        return ActionSpec(
+            id="nlq.jobs.cancel",
+            action=action,
+            track="async",
+            summary="Cancel one queued or running job",
+            input=JobQuery,
+            output=JobView,
+            scopes=frozenset({NlqScopes.JOBS_CANCEL}),
+            effect="write",
+            idempotent=True,
+            surfaces=frozenset({"rest", "mcp"}),
+            rest=RestBinding(path="/v1/jobs/{job_id}/cancel", method="POST"),
+            mcp=McpBinding(
+                tool="nlq_jobs_cancel",
+                title="Cancel one NLQ job",
+                description=(
+                    "Cancel a job owned by the caller (administrators may cancel any "
+                    "job) and release its concurrency slot. Cancelling a finished job "
+                    "returns it unchanged."
+                ),
+            ),
         )
 
     # ---- deployment shapes --------------------------------------------------

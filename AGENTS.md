@@ -50,6 +50,15 @@ never an execution path.
   strings, binary values base64; `QueryResult` refuses rows that are not JSON-safe.
 - Introspection reads one schema through `backend.introspector`; a relation with no
   columns is omitted and an empty schema is an error (`SchemaIntrospectionError`).
+- Estimation is EXPLAIN only: `PlanEstimator` / `AsyncPlanEstimator` render the
+  validated plan through the expression layer and run `EXPLAIN QUERY PLAN`
+  (SQLite) or `EXPLAIN (FORMAT JSON)` (PostgreSQL); every other backend answers
+  `QueryEstimate(supported=False, ...)`. `EXPLAIN ANALYZE` is never issued -- it
+  executes the statement -- and no code path can build it.
+- Target backends are opened through `BackendRegistry`, a typed map of the ten
+  backend names to their activerecord classes, imported lazily. A missing
+  distribution is `BackendDriverUnavailableError` naming the extra to install;
+  never a bare import error.
 - The opt-in PostgreSQL walkthrough is strictly read-only (the connection sets
   `default_transaction_read_only=on`) and asserts shapes and types, never data. Its
   `NLQ_TEST_POSTGRES_*` variables are documented in the README.
@@ -64,11 +73,11 @@ never an execution path.
 ## Service layer
 
 - Storage is activerecord over the `nlq` schema (SQLite in tests, PostgreSQL in
-  deployment): `nlq_connections`, `nlq_queries`, `nlq_introspection`, `nlq_executions`
-  and `nlq_schema_migrations`. Every table has a sync and an async record twin over
-  the same table name, sharing their field declarations; the tracks never import
-  each other. Provision with `NlqStorageModule.provision()` or the versioned
-  migrators, never ad-hoc DDL in a request path.
+  deployment): `nlq_connections`, `nlq_queries`, `nlq_introspection`, `nlq_executions`,
+  `nlq_jobs`, `nlq_job_limits` and `nlq_schema_migrations`. Every table has a sync and
+  an async record twin over the same table name, sharing their field declarations; the
+  tracks never import each other. Provision with `NlqStorageModule.provision()` or the
+  versioned migrators, never ad-hoc DDL in a request path.
 - `NLQ_MASTER_KEY` is a `SecretStr`; stored credentials are AES-256-GCM envelopes
   bound by AAD to the connection name. Plaintext credentials never reach the
   database, a log or a response -- `ConnectionView` carries only the fingerprint and
@@ -80,11 +89,18 @@ never an execution path.
   `default_transaction_read_only=on` and a server-side `statement_timeout` from the
   connection's `timeout_seconds`; SQLite relies on the structural read-only plan AST.
 - Services are paired (`ConnectionService`/`AsyncConnectionService`,
-  `QueryService`/`AsyncQueryService`) with identical method names. The protocol
-  surfaces are async-only: `nlq.query` (REST + MCP `nlq_query`, `nlq.query:invoke`),
-  `nlq.connections.list` / `nlq.connections.register` (`nlq.connections:admin`) and
-  `nlq.executions.get` (`nlq.executions:read`). Agentplane errors are mapped in the
-  app layer (`NlqErrorMapper`), never in the services.
+  `QueryService`/`AsyncQueryService`, `JobService`/`AsyncJobService`) with identical
+  method names. The protocol surfaces are async-only: `nlq.query` (REST + MCP
+  `nlq_query`, `nlq.query:invoke`), `nlq.connections.list` / `nlq.connections.register`
+  (`nlq.connections:admin`), `nlq.executions.get` (`nlq.executions:read`) and
+  `nlq.jobs.submit` / `nlq.jobs.status` / `nlq.jobs.cancel` (`nlq.jobs:*`, with
+  `nlq.jobs:admin` for cross-principal visibility). Agentplane errors are mapped in
+  the app layer (`NlqErrorMapper`), never in the services.
+- A job's quota is checked and its row inserted in one transaction: over the
+  concurrency (or daily) limit is `quota_exceeded` with a retry hint, and an
+  unreadable quota is a storage failure answered fail-closed -- never "assume there
+  is room". Claims carry a lease; completion, cancellation and expiry are
+  compare-and-set transitions, so one job never has two owners.
 - An execution row is immutable: its record refuses to save once it has an id. The
   query answer carries columns, rows, counts and the execution id -- never SQL, a
   plan or a schema.

@@ -119,3 +119,45 @@ class StorageUnavailableError(NlqError):
     """The operational store cannot answer right now (fail closed)."""
 
     code = "storage_unavailable"
+
+
+class BackendDriverUnavailableError(NlqError):
+    """The activerecord backend package (or its driver) is not installed.
+
+    ``details["extra"]`` names what to install; ``details["backend"]`` the
+    backend that asked for it. It is a deployment error, not a caller error.
+    """
+
+    code = "backend_driver_unavailable"
+
+
+class QuotaExceededError(NlqError):
+    """A principal already holds its concurrency or daily job allowance.
+
+    ``retry_after_seconds`` is how long the caller should wait (the protocol
+    surfaces render it as ``Retry-After`` with a 429).
+    """
+
+    code = "quota_exceeded"
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        details: Mapping[str, Any] | None = None,
+        retry_after_seconds: float = 0.0,
+    ) -> None:
+        super().__init__(message, details=details)
+        self.retry_after_seconds = max(0.0, retry_after_seconds)
+
+
+class JobNotFoundError(NlqError):
+    """No job with that id is visible to this principal."""
+
+    code = "job_not_found"
+
+
+class JobContentUnavailableError(NlqError):
+    """The job's question was not retained (or cannot be decrypted)."""
+
+    code = "job_content_unavailable"
