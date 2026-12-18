@@ -41,6 +41,10 @@ class NlqMigrations:
             version=2,
             name="asynchronous query jobs and per-principal job limits",
         ),
+        NlqMigration(
+            version=3,
+            name="semantic catalog: entities, fields, relations and review audit",
+        ),
     )
 
     @classmethod

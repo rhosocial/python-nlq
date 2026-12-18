@@ -151,6 +151,48 @@ class QuotaExceededError(NlqError):
         self.retry_after_seconds = max(0.0, retry_after_seconds)
 
 
+class SemanticCatalogNotFoundError(NlqError):
+    """No active semantic catalog exists for that connection."""
+
+    code = "semantic_catalog_not_found"
+
+
+class SemanticEntityNotFoundError(NlqError):
+    """The catalog has no entity with that name visible to the caller."""
+
+    code = "semantic_entity_not_found"
+
+
+class SemanticFieldNotFoundError(NlqError):
+    """The entity has no field with that name visible to the caller."""
+
+    code = "semantic_field_not_found"
+
+
+class SemanticVersionNotFoundError(NlqError):
+    """The connection has no catalog version with that number."""
+
+    code = "semantic_version_not_found"
+
+
+class DuplicateSemanticNameError(NlqError):
+    """An entity or field with that name already exists in the version."""
+
+    code = "semantic_name_exists"
+
+
+class InvalidSemanticMappingError(NlqError):
+    """A semantic field maps to something the schema does not have."""
+
+    code = "invalid_semantic_mapping"
+
+
+class SemanticVersionConflictError(NlqError):
+    """The catalog version is not in a state that allows this operation."""
+
+    code = "semantic_version_conflict"
+
+
 class JobNotFoundError(NlqError):
     """No job with that id is visible to this principal."""
 

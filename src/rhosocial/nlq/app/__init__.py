@@ -12,6 +12,11 @@ from .actions import (
     JobsStatusAction,
     JobsSubmitAction,
     QueryInvokeAction,
+    SemanticsActivateAction,
+    SemanticsDescribeAction,
+    SemanticsResolveAction,
+    SemanticsReviewAction,
+    SemanticsSuggestAction,
     StorageBackedAction,
 )
 from .application import NlqApp, NlqApplication
@@ -37,5 +42,10 @@ __all__ = [
     "NlqManifest",
     "NlqScopes",
     "QueryInvokeAction",
+    "SemanticsActivateAction",
+    "SemanticsDescribeAction",
+    "SemanticsResolveAction",
+    "SemanticsReviewAction",
+    "SemanticsSuggestAction",
     "StorageBackedAction",
 ]

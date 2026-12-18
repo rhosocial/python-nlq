@@ -17,6 +17,21 @@ from .jobs import JobService
 from .jobs_async import AsyncJobService
 from .queries import QueryService
 from .queries_async import AsyncQueryService
+from .semantic_support import (
+    AllowAllSemantics,
+    SemanticAuthorizer,
+    SemanticMapping,
+    SemanticStatements,
+    SemanticValues,
+)
+from .semantics import SemanticService
+from .semantics_async import AsyncSemanticService
+from .suggestions import (
+    SemanticCatalogValidator,
+    SemanticEnricher,
+    SemanticHeuristics,
+    SuggestionEngine,
+)
 from .support import (
     ConnectionMapping,
     ExecutionMapping,
@@ -30,11 +45,13 @@ from .support import (
 )
 
 __all__ = [
+    "AllowAllSemantics",
     "AsyncConnectionBackendFactory",
     "AsyncConnectionService",
     "AsyncJobRunner",
     "AsyncJobService",
     "AsyncQueryService",
+    "AsyncSemanticService",
     "BackendConfigBuilder",
     "ConnectionBackendFactory",
     "ConnectionMapping",
@@ -51,4 +68,13 @@ __all__ = [
     "QueryService",
     "ResolvedConnection",
     "SchemaFingerprint",
+    "SemanticAuthorizer",
+    "SemanticCatalogValidator",
+    "SemanticEnricher",
+    "SemanticHeuristics",
+    "SemanticMapping",
+    "SemanticService",
+    "SemanticStatements",
+    "SemanticValues",
+    "SuggestionEngine",
 ]

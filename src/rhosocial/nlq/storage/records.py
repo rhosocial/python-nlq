@@ -153,6 +153,76 @@ class _JobLimitFields:
     priority: int = 0
 
 
+class _SemanticEntityFields:
+    """One semantic entity of one catalog version: name, label, state, author."""
+
+    connection_id: int = 0
+    version: int = 0
+    state: Annotated[str, UseSqlType(VarCharType(length=16))] = "draft"
+    name: Annotated[str, UseSqlType(VarCharType(length=200))] = ""
+    label: Annotated[str, UseSqlType(VarCharType(length=200))] = ""
+    description: Annotated[str, UseSqlType(TextType())] = ""
+    created_by_issuer: Annotated[str, UseSqlType(VarCharType(length=200))] = ""
+    created_by_subject: Annotated[str, UseSqlType(VarCharType(length=200))] = ""
+    created_by_type: Annotated[str, UseSqlType(VarCharType(length=16))] = "user"
+
+
+class _SemanticFieldFields:
+    """One semantic field: public metadata plus the server-side 1:1 mapping."""
+
+    connection_id: int = 0
+    version: int = 0
+    entity_id: int = 0
+    state: Annotated[str, UseSqlType(VarCharType(length=16))] = "draft"
+    name: Annotated[str, UseSqlType(VarCharType(length=200))] = ""
+    label: Annotated[str, UseSqlType(VarCharType(length=200))] = ""
+    description: Annotated[str, UseSqlType(TextType())] = ""
+    kind: Annotated[str, UseSqlType(VarCharType(length=16))] = "dimension"
+    value_type: Annotated[str, UseSqlType(VarCharType(length=16))] = "text"
+    allowed_operators: Annotated[list[str], UseSqlType(JsonType())] = []
+    unit: Annotated[str, UseSqlType(VarCharType(length=50))] = ""
+    enum_labels: Annotated[list[dict[str, Any]], UseSqlType(JsonType())] = []
+    aggregation: Annotated[str, UseSqlType(VarCharType(length=16))] = ""
+    physical_table: Annotated[str, UseSqlType(VarCharType(length=200))] = ""
+    physical_column: Annotated[str, UseSqlType(VarCharType(length=200))] = ""
+    created_by_issuer: Annotated[str, UseSqlType(VarCharType(length=200))] = ""
+    created_by_subject: Annotated[str, UseSqlType(VarCharType(length=200))] = ""
+    created_by_type: Annotated[str, UseSqlType(VarCharType(length=16))] = "user"
+
+
+class _SemanticRelationFields:
+    """One relation between two stored entities, joined on semantic field names."""
+
+    connection_id: int = 0
+    version: int = 0
+    state: Annotated[str, UseSqlType(VarCharType(length=16))] = "draft"
+    from_entity_id: int = 0
+    to_entity_id: int = 0
+    cardinality: Annotated[str, UseSqlType(VarCharType(length=24))] = "many_to_one"
+    join_fields: Annotated[dict[str, Any], UseSqlType(JsonType())] = {}
+    created_by_issuer: Annotated[str, UseSqlType(VarCharType(length=200))] = ""
+    created_by_subject: Annotated[str, UseSqlType(VarCharType(length=200))] = ""
+    created_by_type: Annotated[str, UseSqlType(VarCharType(length=16))] = "user"
+
+
+class _SemanticReviewFields:
+    """One audited review decision: who decided what, from which state to which."""
+
+    connection_id: int = 0
+    version: int = 0
+    target_kind: Annotated[str, UseSqlType(VarCharType(length=16))] = "entity"
+    target_name: Annotated[str, UseSqlType(VarCharType(length=200))] = ""
+    field_name: Annotated[str, UseSqlType(VarCharType(length=200))] = ""
+    decision: Annotated[str, UseSqlType(VarCharType(length=16))] = "approve"
+    previous_state: Annotated[str, UseSqlType(VarCharType(length=16))] = ""
+    new_state: Annotated[str, UseSqlType(VarCharType(length=16))] = ""
+    note: Annotated[str, UseSqlType(VarCharType(length=500))] = ""
+    detail: Annotated[dict[str, Any], UseSqlType(JsonType())] = {}
+    reviewer_issuer: Annotated[str, UseSqlType(VarCharType(length=200))] = ""
+    reviewer_subject: Annotated[str, UseSqlType(VarCharType(length=200))] = ""
+    reviewer_type: Annotated[str, UseSqlType(VarCharType(length=16))] = "user"
+
+
 # ---- synchronous twins -------------------------------------------------------
 
 
@@ -277,6 +347,82 @@ class NlqSchemaMigrationRecord(UtcTimestampMixin, ActiveRecord):
     version: int = 0
     name: Annotated[str, UseSqlType(VarCharType(length=200))] = ""
     applied_at: Annotated[datetime | None, UseSqlType(DateTimeType())] = None
+
+    @classmethod
+    def table_name(cls) -> str:
+        return cls.__table_name__
+
+
+class NlqSemanticEntityRecord(
+    _SemanticEntityFields, UtcTimestampMixin, DefaultTimestampMixin, ActiveRecord
+):
+    """One semantic entity of one catalog version, synchronous twin."""
+
+    __table_name__ = "nlq_semantic_entities"
+    __primary_key__ = "id"
+
+    c: ClassVar[FieldProxy] = FieldProxy()
+
+    id: Annotated[int | None, UseColumnAttributes(IdentityAttribute(generation="BY DEFAULT"))] = (
+        None
+    )
+
+    @classmethod
+    def table_name(cls) -> str:
+        return cls.__table_name__
+
+
+class NlqSemanticFieldRecord(
+    _SemanticFieldFields, UtcTimestampMixin, DefaultTimestampMixin, ActiveRecord
+):
+    """One semantic field with its server-side mapping, synchronous twin."""
+
+    __table_name__ = "nlq_semantic_fields"
+    __primary_key__ = "id"
+
+    c: ClassVar[FieldProxy] = FieldProxy()
+
+    id: Annotated[int | None, UseColumnAttributes(IdentityAttribute(generation="BY DEFAULT"))] = (
+        None
+    )
+
+    @classmethod
+    def table_name(cls) -> str:
+        return cls.__table_name__
+
+
+class NlqSemanticRelationRecord(
+    _SemanticRelationFields, UtcTimestampMixin, DefaultTimestampMixin, ActiveRecord
+):
+    """One relation between two entities, synchronous twin."""
+
+    __table_name__ = "nlq_semantic_relations"
+    __primary_key__ = "id"
+
+    c: ClassVar[FieldProxy] = FieldProxy()
+
+    id: Annotated[int | None, UseColumnAttributes(IdentityAttribute(generation="BY DEFAULT"))] = (
+        None
+    )
+
+    @classmethod
+    def table_name(cls) -> str:
+        return cls.__table_name__
+
+
+class NlqSemanticReviewRecord(
+    _SemanticReviewFields, UtcTimestampMixin, DefaultTimestampMixin, ActiveRecord
+):
+    """One audited review decision, synchronous twin."""
+
+    __table_name__ = "nlq_semantic_reviews"
+    __primary_key__ = "id"
+
+    c: ClassVar[FieldProxy] = FieldProxy()
+
+    id: Annotated[int | None, UseColumnAttributes(IdentityAttribute(generation="BY DEFAULT"))] = (
+        None
+    )
 
     @classmethod
     def table_name(cls) -> str:
@@ -411,6 +557,82 @@ class AsyncNlqSchemaMigrationRecord(UtcTimestampMixin, AsyncActiveRecord):
     version: int = 0
     name: Annotated[str, UseSqlType(VarCharType(length=200))] = ""
     applied_at: Annotated[datetime | None, UseSqlType(DateTimeType())] = None
+
+    @classmethod
+    def table_name(cls) -> str:
+        return cls.__table_name__
+
+
+class AsyncNlqSemanticEntityRecord(
+    _SemanticEntityFields, UtcTimestampMixin, DefaultTimestampMixin, AsyncActiveRecord
+):
+    """One semantic entity of one catalog version, asynchronous twin."""
+
+    __table_name__ = "nlq_semantic_entities"
+    __primary_key__ = "id"
+
+    c: ClassVar[FieldProxy] = FieldProxy()
+
+    id: Annotated[int | None, UseColumnAttributes(IdentityAttribute(generation="BY DEFAULT"))] = (
+        None
+    )
+
+    @classmethod
+    def table_name(cls) -> str:
+        return cls.__table_name__
+
+
+class AsyncNlqSemanticFieldRecord(
+    _SemanticFieldFields, UtcTimestampMixin, DefaultTimestampMixin, AsyncActiveRecord
+):
+    """One semantic field with its server-side mapping, asynchronous twin."""
+
+    __table_name__ = "nlq_semantic_fields"
+    __primary_key__ = "id"
+
+    c: ClassVar[FieldProxy] = FieldProxy()
+
+    id: Annotated[int | None, UseColumnAttributes(IdentityAttribute(generation="BY DEFAULT"))] = (
+        None
+    )
+
+    @classmethod
+    def table_name(cls) -> str:
+        return cls.__table_name__
+
+
+class AsyncNlqSemanticRelationRecord(
+    _SemanticRelationFields, UtcTimestampMixin, DefaultTimestampMixin, AsyncActiveRecord
+):
+    """One relation between two entities, asynchronous twin."""
+
+    __table_name__ = "nlq_semantic_relations"
+    __primary_key__ = "id"
+
+    c: ClassVar[FieldProxy] = FieldProxy()
+
+    id: Annotated[int | None, UseColumnAttributes(IdentityAttribute(generation="BY DEFAULT"))] = (
+        None
+    )
+
+    @classmethod
+    def table_name(cls) -> str:
+        return cls.__table_name__
+
+
+class AsyncNlqSemanticReviewRecord(
+    _SemanticReviewFields, UtcTimestampMixin, DefaultTimestampMixin, AsyncActiveRecord
+):
+    """One audited review decision, asynchronous twin."""
+
+    __table_name__ = "nlq_semantic_reviews"
+    __primary_key__ = "id"
+
+    c: ClassVar[FieldProxy] = FieldProxy()
+
+    id: Annotated[int | None, UseColumnAttributes(IdentityAttribute(generation="BY DEFAULT"))] = (
+        None
+    )
 
     @classmethod
     def table_name(cls) -> str:

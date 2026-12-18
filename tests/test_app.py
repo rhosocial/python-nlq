@@ -21,6 +21,7 @@ from rhosocial.nlq.contracts.principal import PrincipalKey
 from rhosocial.nlq.services.connections_async import AsyncConnectionService
 from rhosocial.nlq.services.jobs_async import AsyncJobService
 from rhosocial.nlq.services.queries_async import AsyncQueryService
+from rhosocial.nlq.services.semantics_async import AsyncSemanticService
 from rhosocial.nlq.storage.cipher import CredentialCipher
 from rhosocial.nlq.storage.module import AsyncNlqStorageModule
 from support import FakeAsyncProvider, async_chat_service, valid_plan_answer
@@ -38,10 +39,13 @@ FULL = Principal(
             NlqScopes.JOBS_READ,
             NlqScopes.JOBS_CANCEL,
             NlqScopes.JOBS_ADMIN,
+            NlqScopes.SEMANTICS_READ,
+            NlqScopes.SEMANTICS_ADMIN,
         }
     ),
 )
 QUERY_ONLY = Principal("user-1", frozenset({NlqScopes.QUERY_INVOKE}))
+SEMANTICS_READER = Principal("semantics-reader", frozenset({NlqScopes.SEMANTICS_READ}))
 JOBS_ONLY = Principal(
     "jobs-user",
     frozenset({NlqScopes.JOBS_SUBMIT, NlqScopes.JOBS_READ, NlqScopes.JOBS_CANCEL}),
@@ -65,11 +69,13 @@ def build_app(
     connections = AsyncConnectionService(storage, cipher)
     queries = AsyncQueryService(connections, async_chat_service(provider), storage)
     jobs = AsyncJobService(connections, storage, cipher)
+    semantics = AsyncSemanticService(connections, storage)
     resolver = {
         "token-full": FULL,
         "token-query": QUERY_ONLY,
         "token-jobs": JOBS_ONLY,
         "token-jobs-other": JOBS_OTHER,
+        "token-semantics": SEMANTICS_READER,
         "token-none": NONE,
     }
     return NlqApp.build(
@@ -77,6 +83,7 @@ def build_app(
         connections=connections,
         queries=queries,
         jobs=jobs,
+        semantics=semantics,
         storage=storage,
         resolver=AsyncInMemoryUserDirectory(resolver),
     )
@@ -261,6 +268,8 @@ async def test_mcp_registers_the_query_tool(
         "nlq_jobs_submit",
         "nlq_jobs_status",
         "nlq_jobs_cancel",
+        "nlq_semantics_describe",
+        "nlq_semantics_resolve",
     }
     tool = tools["nlq_query"]
     assert tool.annotations is not None
@@ -292,6 +301,79 @@ async def test_job_endpoints_are_scoped_and_principal_filtered(
     cancelled = await http.post(f"/v1/jobs/{job_id}/cancel", headers=bearer("token-jobs"))
     assert cancelled.status_code == 200
     assert cancelled.json()["state"] == "cancelled"
+
+
+async def test_semantic_actions_are_scoped_and_never_leak_physical_names(
+    client: tuple[httpx.AsyncClient, NlqApp],
+    target_database: str,
+) -> None:
+    http, _ = client
+    await register_connection(http, target_database)
+
+    # Every admin action is refused without the admin scope.
+    admin_calls = (
+        ("/v1/admin/semantics/suggest", {"connection": "warehouse"}),
+        (
+            "/v1/admin/semantics/review",
+            {"connection": "warehouse", "version": 1, "entity": "order", "decision": "approve"},
+        ),
+        ("/v1/admin/semantics/activate", {"connection": "warehouse", "version": 1}),
+    )
+    for path, body in admin_calls:
+        refused = await http.post(path, json=body, headers=bearer("token-semantics"))
+        assert refused.status_code == 403, (path, refused.text)
+
+    suggested = await http.post(
+        "/v1/admin/semantics/suggest",
+        json={"connection": "warehouse"},
+        headers=bearer("token-full"),
+    )
+    assert suggested.text is not None
+    assert suggested.status_code == 200, suggested.text
+    version = suggested.json()["version"]
+    for entity in suggested.json()["entities"]:
+        approved = await http.post(
+            "/v1/admin/semantics/review",
+            json={
+                "connection": "warehouse",
+                "version": version,
+                "entity": entity["name"],
+                "decision": "approve",
+            },
+            headers=bearer("token-full"),
+        )
+        assert approved.status_code == 200, approved.text
+    activated = await http.post(
+        "/v1/admin/semantics/activate",
+        json={"connection": "warehouse", "version": version},
+        headers=bearer("token-full"),
+    )
+    assert activated.status_code == 200, activated.text
+    assert activated.json()["state"] == "active"
+
+    # Readers may describe and resolve; a principal without the scope may not.
+    parameters = {"connection": "warehouse"}
+    assert (
+        await http.get("/v1/semantics/describe", params=parameters, headers=bearer("token-none"))
+    ).status_code == 403
+    described = await http.get(
+        "/v1/semantics/describe", params=parameters, headers=bearer("token-semantics")
+    )
+    assert described.status_code == 200, described.text
+    assert [entity["name"] for entity in described.json()["entities"]] == ["order"]
+    for forbidden in ("physical", "orders"):
+        assert forbidden not in described.text
+
+    lookup = {"connection": "warehouse", "entity": "order", "field": "status", "text": "pa"}
+    assert (
+        await http.get("/v1/semantics/resolve", params=lookup, headers=bearer("token-none"))
+    ).status_code == 403
+    resolved = await http.get(
+        "/v1/semantics/resolve", params=lookup, headers=bearer("token-semantics")
+    )
+    assert resolved.status_code == 200, resolved.text
+    assert [candidate["label"] for candidate in resolved.json()["candidates"]] == ["paid"]
+    assert "status" not in resolved.json()["candidates"][0]["id"]
 
 
 async def test_over_quota_is_a_429_with_retry_after(

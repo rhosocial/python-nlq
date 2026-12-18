@@ -24,8 +24,15 @@ from rhosocial.nlq.contracts.connection import (
 )
 from rhosocial.nlq.contracts.principal import PrincipalKey
 from rhosocial.nlq.contracts.query import QueryRequest
+from rhosocial.nlq.contracts.semantics import (
+    ActivateInput,
+    DescribeInput,
+    ReviewInput,
+    SuggestionInput,
+)
 from rhosocial.nlq.services.connections_async import AsyncConnectionService
 from rhosocial.nlq.services.queries_async import AsyncQueryService
+from rhosocial.nlq.services.semantics_async import AsyncSemanticService
 from rhosocial.nlq.storage.cipher import CredentialCipher
 from rhosocial.nlq.storage.module import AsyncNlqStorageModule
 from support import FakeAsyncProvider, async_chat_service
@@ -138,3 +145,45 @@ async def test_end_to_end_read_only_query(
     assert execution.connection_id == view.id
     assert execution.plan_hash and execution.result_hash
     assert execution.row_count == 1
+
+
+async def test_semantic_suggestions_from_the_live_schema(
+    async_storage: AsyncNlqStorageModule,
+    cipher: CredentialCipher,
+) -> None:
+    """Suggest, review and publish a catalog of the real schema, read-only.
+
+    The target is only introspected (catalog SELECTs) and never written; the
+    review rows live in the SQLite operational store. No resolve runs here:
+    the value lookup is covered by the SQLite tests and a live column may be
+    of a type DISTINCT cannot compare.
+    """
+    assert ENVIRONMENT is not None
+    connections = AsyncConnectionService(async_storage, cipher)
+    await connections.register(ENVIRONMENT.registration())
+    semantics = AsyncSemanticService(connections, async_storage)
+
+    draft = await semantics.suggest(SuggestionInput(connection="tracker"), PRINCIPAL)
+    assert draft.state == "draft"
+    assert len(draft.entities) >= 50
+    assert all(entity.fields for entity in draft.entities)
+    rendered = draft.model_dump_json()
+    assert "ghat_repositories" not in rendered
+
+    for entity in draft.entities:
+        await semantics.review(
+            ReviewInput(
+                connection="tracker",
+                version=draft.version,
+                entity=entity.name,
+                decision="approve",
+            ),
+            PRINCIPAL,
+        )
+    active = await semantics.activate(
+        ActivateInput(connection="tracker", version=draft.version), PRINCIPAL
+    )
+    assert active.state == "active"
+    described = await semantics.describe(DescribeInput(connection="tracker"), PRINCIPAL)
+    assert described.version == draft.version
+    assert len(described.entities) == len(draft.entities)

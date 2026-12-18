@@ -17,6 +17,10 @@ class NlqScopes:
     JOBS_CANCEL = "nlq.jobs:cancel"
     #: Cross-principal job visibility and cancellation; never implied by read.
     JOBS_ADMIN = "nlq.jobs:admin"
+    #: Read the active semantic catalog and resolve values through it.
+    SEMANTICS_READ = "nlq.semantics:read"
+    #: Suggest, review and activate semantic catalog versions.
+    SEMANTICS_ADMIN = "nlq.semantics:admin"
 
     ALL = (
         QUERY_INVOKE,
@@ -26,4 +30,6 @@ class NlqScopes:
         JOBS_READ,
         JOBS_CANCEL,
         JOBS_ADMIN,
+        SEMANTICS_READ,
+        SEMANTICS_ADMIN,
     )

@@ -38,6 +38,11 @@ The P0 slice:
 - asynchronous query jobs with per-principal concurrency (and optional daily)
   quotas, leases and a bounded worker loop (`storage/jobs.py`,
   `services/jobs*.py`, `services/job_runner.py`);
+- the semantic layer: suggested entities and fields with a server-side 1:1
+  mapping, the human review workflow (`draft -> reviewed -> active`) with
+  audit, and the `describe` / `resolve` discovery surfaces
+  (`contracts/semantics.py`, `services/suggestions.py`, `services/semantics*.py`,
+  `storage/semantics.py`);
 - the agentplane REST/MCP surfaces and the manifest (`app/`);
 - the optional Web surface: OIDC login, signed session cookie, CSRF-checked
   forms, six-language pages, the one-question playground and the
@@ -224,6 +229,10 @@ Tables live in the `nlq` PostgreSQL schema (SQLite in tests) and are created by
 | `nlq_executions` | one immutable row per execution: principal, plan and hashes, model binding, price version, usage, cost, latency, rows, status, error code, idempotency key |
 | `nlq_jobs` | one asynchronous job: owner, connection, sealed (or omitted) question, model hint, state, lease, estimate, linked execution, timestamps |
 | `nlq_job_limits` | per-principal allowance: max concurrent jobs, optional daily maximum, priority |
+| `nlq_semantic_entities` | one semantic entity per catalog version: name, label, description, review state, author |
+| `nlq_semantic_fields` | one semantic field: metadata, operators, enum labels, aggregation and the server-side 1:1 physical mapping |
+| `nlq_semantic_relations` | relations between entities of one version, joined on semantic field names |
+| `nlq_semantic_reviews` | review audit: target, decision, previous/new state, reviewer, note |
 | `nlq_schema_migrations` | applied migration versions |
 
 `NLQ_MASTER_KEY` seals credentials with AES-256-GCM; the plaintext never
@@ -277,6 +286,61 @@ after its lease expires. `JobRunner` / `AsyncJobRunner` provide the bounded
 worker loop (`run_once`; the async one also `start`/`stop` with no global
 state).
 
+### Semantic layer
+
+The semantic layer names what a caller may ask about -- entities, dimensions and
+measures -- and keeps their mapping to physical columns server-side. One catalog
+version per connection is the unit of review and publication:
+
+- `suggest` drafts one entity per table and one field per column from the
+  introspected schema (heuristic labels, value types, operator sets, the 1:1
+  mapping). Re-running it never overwrites reviewed, active or rejected rows:
+  an unchanged run writes nothing, an all-draft version is refreshed in place,
+  and anything else opens the next version.
+- `review` records one audited decision -- `approve`, `reject`, `rename` or
+  `describe` -- on an entity or one of its fields; approving or rejecting an
+  entity cascades to its fields. The lifecycle is `draft -> reviewed ->
+  active`; a rejection is `deprecated` and disappears from every view.
+- `activate` re-validates the version against the connection's current schema
+  and publishes it, deprecating the previously active version. At most one
+  version is active per connection.
+- `describe` returns only the active catalog, filtered by the caller's
+  authorization (an injectable `SemanticAuthorizer`, allow-all by default), an
+  entity name, search text and a limit.
+- `resolve` looks values up on the mapped column of one visible active field:
+  a bounded `SELECT DISTINCT` built from activerecord expressions (no caller
+  text in the statement), matched in Python, answered as display labels with
+  opaque ids.
+
+The public views (`CatalogView`, `EntityView`, `FieldView`, `ResolveCandidate`)
+carry no physical table or column name: the mapping exists only on
+`SemanticField`, server side. In this slice a field maps to exactly one column
+(`PhysicalMapping`); a derived mapping has no representation and is rejected.
+
+```python
+from rhosocial.nlq.contracts.semantics import (
+    ActivateInput,
+    DescribeInput,
+    ReviewInput,
+    SuggestionInput,
+)
+from rhosocial.nlq.services.semantics import SemanticService
+
+semantics = SemanticService(connections, storage)
+draft = semantics.suggest(SuggestionInput(connection="billing"), principal)
+semantics.review(
+    ReviewInput(connection="billing", version=draft.version,
+                entity="order", decision="approve"),
+    principal,
+)
+semantics.activate(ActivateInput(connection="billing", version=draft.version), principal)
+described = semantics.describe(DescribeInput(connection="billing"), principal)
+```
+
+The async twins are `AsyncSemanticService` (used by the app actions) with the
+same method names; `AsyncSemanticStore` and `SemanticStore` are the row-level
+persistence pair.
+
 ### Environment
 
 | Variable | Meaning |
@@ -297,7 +361,7 @@ state).
 
 ### Protocol surfaces
 
-Seven agentplane actions (`app/application.py`), declared with their scopes:
+Twelve agentplane actions (`app/application.py`), declared with their scopes:
 
 | Action | REST | MCP tool | Scope |
 |---|---|---|---|
@@ -308,6 +372,11 @@ Seven agentplane actions (`app/application.py`), declared with their scopes:
 | `nlq.jobs.submit` | `POST /v1/jobs` | `nlq_jobs_submit` | `nlq.jobs:submit` |
 | `nlq.jobs.status` | `GET /v1/jobs/{job_id}` | `nlq_jobs_status` | `nlq.jobs:read` |
 | `nlq.jobs.cancel` | `POST /v1/jobs/{job_id}/cancel` | `nlq_jobs_cancel` | `nlq.jobs:cancel` |
+| `nlq.semantics.describe` | `GET /v1/semantics/describe` | `nlq_semantics_describe` | `nlq.semantics:read` |
+| `nlq.semantics.resolve` | `GET /v1/semantics/resolve` | `nlq_semantics_resolve` | `nlq.semantics:read` |
+| `nlq.semantics.suggest` | `POST /v1/admin/semantics/suggest` | -- | `nlq.semantics:admin` |
+| `nlq.semantics.review` | `POST /v1/admin/semantics/review` | -- | `nlq.semantics:admin` |
+| `nlq.semantics.activate` | `POST /v1/admin/semantics/activate` | -- | `nlq.semantics:admin` |
 
 Job reads and cancels are principal-filtered; a caller holding
 `nlq.jobs:admin` sees and cancels any principal's jobs.

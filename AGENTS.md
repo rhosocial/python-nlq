@@ -74,10 +74,12 @@ never an execution path.
 
 - Storage is activerecord over the `nlq` schema (SQLite in tests, PostgreSQL in
   deployment): `nlq_connections`, `nlq_queries`, `nlq_introspection`, `nlq_executions`,
-  `nlq_jobs`, `nlq_job_limits` and `nlq_schema_migrations`. Every table has a sync and
-  an async record twin over the same table name, sharing their field declarations; the
-  tracks never import each other. Provision with `NlqStorageModule.provision()` or the
-  versioned migrators, never ad-hoc DDL in a request path.
+  `nlq_jobs`, `nlq_job_limits`, `nlq_semantic_entities`, `nlq_semantic_fields`,
+  `nlq_semantic_relations`, `nlq_semantic_reviews` and `nlq_schema_migrations`.
+  Every table has a sync and an async record twin over the same table name, sharing
+  their field declarations; the tracks never import each other. Provision with
+  `NlqStorageModule.provision()` or the versioned migrators, never ad-hoc DDL in a
+  request path.
 - `NLQ_MASTER_KEY` is a `SecretStr`; stored credentials are AES-256-GCM envelopes
   bound by AAD to the connection name. Plaintext credentials never reach the
   database, a log or a response -- `ConnectionView` carries only the fingerprint and
@@ -89,14 +91,24 @@ never an execution path.
   `default_transaction_read_only=on` and a server-side `statement_timeout` from the
   connection's `timeout_seconds`; SQLite relies on the structural read-only plan AST.
 - Services are paired (`ConnectionService`/`AsyncConnectionService`,
-  `QueryService`/`AsyncQueryService`, `JobService`/`AsyncJobService`) with identical
-  method names. The protocol surfaces are async-only: `nlq.query` (REST + MCP
-  `nlq_query`, `nlq.query:invoke`), `nlq.connections.list` / `nlq.connections.register`
-  (`nlq.connections:admin`), `nlq.executions.get` (`nlq.executions:read`) and
-  `nlq.jobs.submit` / `nlq.jobs.status` / `nlq.jobs.cancel` (`nlq.jobs:*`, with
-  `nlq.jobs:admin` for cross-principal visibility). `list_executions` serves the Web
-  listings (one principal's rows, or all of them for the admin page). Agentplane
-  errors are mapped in the app layer (`NlqErrorMapper`), never in the services.
+  `QueryService`/`AsyncQueryService`, `JobService`/`AsyncJobService`,
+  `SemanticService`/`AsyncSemanticService`) with identical method names. The protocol
+  surfaces are async-only: `nlq.query` (REST + MCP `nlq_query`, `nlq.query:invoke`),
+  `nlq.connections.list` / `nlq.connections.register` (`nlq.connections:admin`),
+  `nlq.executions.get` (`nlq.executions:read`), `nlq.jobs.submit` / `nlq.jobs.status` /
+  `nlq.jobs.cancel` (`nlq.jobs:*`, with `nlq.jobs:admin` for cross-principal
+  visibility), `nlq.semantics.describe` / `nlq.semantics.resolve`
+  (`nlq.semantics:read`, REST + MCP) and `nlq.semantics.suggest` /
+  `nlq.semantics.review` / `nlq.semantics.activate` (`nlq.semantics:admin`, REST).
+  `list_executions` serves the Web listings (one principal's rows, or all of them for
+  the admin page). Agentplane errors are mapped in the app layer (`NlqErrorMapper`),
+  never in the services.
+- The semantic layer keeps the physical mapping server-side: `SemanticField` carries
+  the 1:1 `PhysicalMapping`, and the public views (`CatalogView`, `EntityView`,
+  `FieldView`, `ResolveCandidate`) never do. A suggestion run never overwrites a
+  reviewed, active or rejected row; publication is one active version per connection,
+  re-checked against the schema; `resolve` runs one bounded `SELECT DISTINCT` built
+  from activerecord expressions and matches caller text in Python, never in SQL.
 - A job's quota is checked and its row inserted in one transaction: over the
   concurrency (or daily) limit is `quota_exceeded` with a retry hint, and an
   unreadable quota is a storage failure answered fail-closed -- never "assume there

@@ -46,9 +46,19 @@ from ..contracts.errors import NlqError
 from ..contracts.execution import ExecutionQuery, ExecutionView
 from ..contracts.job import JobQuery, JobSubmission, JobView
 from ..contracts.query import QueryAnswer, QueryRequest
+from ..contracts.semantics import (
+    ActivateInput,
+    CatalogView,
+    DescribeInput,
+    ResolveInput,
+    ResolveResult,
+    ReviewInput,
+    SuggestionInput,
+)
 from ..services.connections_async import AsyncConnectionService
 from ..services.jobs_async import AsyncJobService
 from ..services.queries_async import AsyncQueryService
+from ..services.semantics_async import AsyncSemanticService
 from ..storage.module import AsyncNlqStorageModule
 from .actions import (
     ConnectionsListAction,
@@ -58,6 +68,11 @@ from .actions import (
     JobsStatusAction,
     JobsSubmitAction,
     QueryInvokeAction,
+    SemanticsActivateAction,
+    SemanticsDescribeAction,
+    SemanticsResolveAction,
+    SemanticsReviewAction,
+    SemanticsSuggestAction,
 )
 from .config import NlqConfig
 from .errors import NlqErrorMapper
@@ -93,6 +108,7 @@ class NlqApp:
         connections: AsyncConnectionService | None = None,
         queries: AsyncQueryService | None = None,
         jobs: AsyncJobService | None = None,
+        semantics: AsyncSemanticService | None = None,
         storage: AsyncNlqStorageModule | None = None,
         web_identity: Any = None,
     ) -> None:
@@ -102,6 +118,7 @@ class NlqApp:
         self._connections = connections
         self._queries = queries
         self._jobs = jobs
+        self._semantics = semantics
         self._storage = storage
         self._web_identity = web_identity
         self._schema_state: tuple[str, ...] | None = None
@@ -135,6 +152,10 @@ class NlqApp:
         return self._jobs
 
     @property
+    def semantics(self) -> AsyncSemanticService | None:
+        return self._semantics
+
+    @property
     def storage(self) -> AsyncNlqStorageModule | None:
         return self._storage
 
@@ -166,6 +187,7 @@ class NlqApp:
         connections: AsyncConnectionService | None = None,
         queries: AsyncQueryService | None = None,
         jobs: AsyncJobService | None = None,
+        semantics: AsyncSemanticService | None = None,
         resolver: Any = None,
         storage: AsyncNlqStorageModule | None = None,
         web_identity: Any = None,
@@ -180,6 +202,11 @@ class NlqApp:
         submit_action = JobsSubmitAction(connections, queries, jobs)
         status_action = JobsStatusAction(connections, queries, jobs)
         cancel_action = JobsCancelAction(connections, queries, jobs)
+        describe_action = SemanticsDescribeAction(connections, queries, jobs, semantics)
+        resolve_action = SemanticsResolveAction(connections, queries, jobs, semantics)
+        suggest_action = SemanticsSuggestAction(connections, queries, jobs, semantics)
+        review_action = SemanticsReviewAction(connections, queries, jobs, semantics)
+        activate_action = SemanticsActivateAction(connections, queries, jobs, semantics)
         application = NlqApplication(
             title=settings.name,
             settings=None,
@@ -194,6 +221,15 @@ class NlqApp:
                 AsyncMountedAction(spec=cls.jobs_submit_spec(submit_action), surface="api"),
                 AsyncMountedAction(spec=cls.jobs_status_spec(status_action), surface="api"),
                 AsyncMountedAction(spec=cls.jobs_cancel_spec(cancel_action), surface="api"),
+                AsyncMountedAction(
+                    spec=cls.semantics_describe_spec(describe_action), surface="api"
+                ),
+                AsyncMountedAction(spec=cls.semantics_resolve_spec(resolve_action), surface="api"),
+                AsyncMountedAction(spec=cls.semantics_suggest_spec(suggest_action), surface="api"),
+                AsyncMountedAction(spec=cls.semantics_review_spec(review_action), surface="api"),
+                AsyncMountedAction(
+                    spec=cls.semantics_activate_spec(activate_action), surface="api"
+                ),
             ),
             surfaces={
                 "api": arest_surface(
@@ -210,6 +246,7 @@ class NlqApp:
             connections=connections,
             queries=queries,
             jobs=jobs,
+            semantics=semantics,
             storage=storage,
             web_identity=web_identity,
         )
@@ -361,6 +398,104 @@ class NlqApp:
                     "returns it unchanged."
                 ),
             ),
+        )
+
+    @classmethod
+    def semantics_describe_spec(cls, action: SemanticsDescribeAction) -> ActionSpec:
+        return ActionSpec(
+            id="nlq.semantics.describe",
+            action=action,
+            track="async",
+            summary="Describe the active semantic catalog without physical names",
+            input=DescribeInput,
+            output=CatalogView,
+            scopes=frozenset({NlqScopes.SEMANTICS_READ}),
+            effect="read",
+            surfaces=frozenset({"rest", "mcp"}),
+            rest=RestBinding(path="/v1/semantics/describe", method="GET"),
+            mcp=McpBinding(
+                tool="nlq_semantics_describe",
+                title="Describe the semantic layer",
+                description=(
+                    "List the entities, fields, value types and allowed operators of the "
+                    "active semantic catalog for a connection, optionally narrowed to one "
+                    "entity or a search text. Never returns physical table or column names."
+                ),
+                read_only_hint=True,
+            ),
+        )
+
+    @classmethod
+    def semantics_resolve_spec(cls, action: SemanticsResolveAction) -> ActionSpec:
+        return ActionSpec(
+            id="nlq.semantics.resolve",
+            action=action,
+            track="async",
+            summary="Resolve field values to display labels and opaque ids",
+            input=ResolveInput,
+            output=ResolveResult,
+            scopes=frozenset({NlqScopes.SEMANTICS_READ}),
+            effect="read",
+            surfaces=frozenset({"rest", "mcp"}),
+            rest=RestBinding(path="/v1/semantics/resolve", method="GET"),
+            mcp=McpBinding(
+                tool="nlq_semantics_resolve",
+                title="Resolve semantic values",
+                description=(
+                    "Match text against the distinct values of one field of one active "
+                    "semantic entity, returning display labels with opaque ids. The "
+                    "lookup is bounded and read-only; physical names never appear."
+                ),
+                read_only_hint=True,
+            ),
+        )
+
+    @classmethod
+    def semantics_suggest_spec(cls, action: SemanticsSuggestAction) -> ActionSpec:
+        return ActionSpec(
+            id="nlq.semantics.suggest",
+            action=action,
+            track="async",
+            summary="Draft semantic entities and fields from a connection's schema",
+            input=SuggestionInput,
+            output=CatalogView,
+            scopes=frozenset({NlqScopes.SEMANTICS_ADMIN}),
+            effect="write",
+            idempotent=True,
+            surfaces=frozenset({"rest"}),
+            rest=RestBinding(path="/v1/admin/semantics/suggest", method="POST"),
+        )
+
+    @classmethod
+    def semantics_review_spec(cls, action: SemanticsReviewAction) -> ActionSpec:
+        return ActionSpec(
+            id="nlq.semantics.review",
+            action=action,
+            track="async",
+            summary="Approve, reject, rename or describe one catalog row",
+            input=ReviewInput,
+            output=CatalogView,
+            scopes=frozenset({NlqScopes.SEMANTICS_ADMIN}),
+            effect="write",
+            idempotent=False,
+            surfaces=frozenset({"rest"}),
+            rest=RestBinding(path="/v1/admin/semantics/review", method="POST"),
+        )
+
+    @classmethod
+    def semantics_activate_spec(cls, action: SemanticsActivateAction) -> ActionSpec:
+        return ActionSpec(
+            id="nlq.semantics.activate",
+            action=action,
+            track="async",
+            summary="Publish one reviewed semantic catalog version",
+            input=ActivateInput,
+            output=CatalogView,
+            scopes=frozenset({NlqScopes.SEMANTICS_ADMIN}),
+            effect="write",
+            idempotent=True,
+            surfaces=frozenset({"rest"}),
+            rest=RestBinding(path="/v1/admin/semantics/activate", method="POST"),
         )
 
     # ---- deployment shapes --------------------------------------------------

@@ -78,6 +78,8 @@ class NlqManifest:
             NlqScopes.JOBS_READ: "Read the state of one's own jobs",
             NlqScopes.JOBS_CANCEL: "Cancel one's own jobs",
             NlqScopes.JOBS_ADMIN: "Read and cancel any principal's jobs",
+            NlqScopes.SEMANTICS_READ: "Describe the semantic layer and resolve its values",
+            NlqScopes.SEMANTICS_ADMIN: "Suggest, review and publish semantic catalog versions",
         }
 
     @classmethod

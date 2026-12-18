@@ -29,6 +29,10 @@ from .records import (
     AsyncNlqJobRecord,
     AsyncNlqQueryRecord,
     AsyncNlqSchemaMigrationRecord,
+    AsyncNlqSemanticEntityRecord,
+    AsyncNlqSemanticFieldRecord,
+    AsyncNlqSemanticRelationRecord,
+    AsyncNlqSemanticReviewRecord,
     NlqConnectionRecord,
     NlqExecutionRecord,
     NlqIntrospectionRecord,
@@ -36,6 +40,10 @@ from .records import (
     NlqJobRecord,
     NlqQueryRecord,
     NlqSchemaMigrationRecord,
+    NlqSemanticEntityRecord,
+    NlqSemanticFieldRecord,
+    NlqSemanticRelationRecord,
+    NlqSemanticReviewRecord,
 )
 
 #: PostgreSQL schema holding every operational table.
@@ -59,6 +67,10 @@ class NlqTables:
         NlqJobRecord,
         NlqJobLimitRecord,
         NlqSchemaMigrationRecord,
+        NlqSemanticEntityRecord,
+        NlqSemanticFieldRecord,
+        NlqSemanticRelationRecord,
+        NlqSemanticReviewRecord,
     )
 
     #: The asynchronous record twins, in the same table order.
@@ -70,6 +82,10 @@ class NlqTables:
         AsyncNlqJobRecord,
         AsyncNlqJobLimitRecord,
         AsyncNlqSchemaMigrationRecord,
+        AsyncNlqSemanticEntityRecord,
+        AsyncNlqSemanticFieldRecord,
+        AsyncNlqSemanticRelationRecord,
+        AsyncNlqSemanticReviewRecord,
     )
 
     #: ``(table, index name, columns)`` enforced by the database, not by hope.
@@ -91,6 +107,21 @@ class NlqTables:
             "uq_nlq_job_limits_principal",
             ("principal_issuer", "principal_subject", "principal_type"),
         ),
+        (
+            "nlq_semantic_entities",
+            "uq_nlq_semantic_entities_name",
+            ("connection_id", "version", "name"),
+        ),
+        (
+            "nlq_semantic_fields",
+            "uq_nlq_semantic_fields_name",
+            ("connection_id", "version", "entity_id", "name"),
+        ),
+        (
+            "nlq_semantic_relations",
+            "uq_nlq_semantic_relations_pair",
+            ("connection_id", "version", "from_entity_id", "to_entity_id"),
+        ),
     )
 
     #: Non-unique indexes serving the reads the services actually make.
@@ -111,6 +142,18 @@ class NlqTables:
         ),
         ("nlq_jobs", "ix_nlq_jobs_state", ("state", "created_at")),
         ("nlq_jobs", "ix_nlq_jobs_lease", ("state", "lease_until")),
+        (
+            "nlq_semantic_entities",
+            "ix_nlq_semantic_entities_version",
+            ("connection_id", "version", "state"),
+        ),
+        ("nlq_semantic_fields", "ix_nlq_semantic_fields_entity", ("entity_id",)),
+        ("nlq_semantic_relations", "ix_nlq_semantic_relations_from", ("from_entity_id",)),
+        (
+            "nlq_semantic_reviews",
+            "ix_nlq_semantic_reviews_version",
+            ("connection_id", "version", "created_at"),
+        ),
     )
 
     INDEXES: tuple[Index, ...] = UNIQUE_INDEXES + SECONDARY_INDEXES

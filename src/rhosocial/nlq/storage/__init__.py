@@ -16,6 +16,10 @@ from .records import (
     AsyncNlqJobRecord,
     AsyncNlqQueryRecord,
     AsyncNlqSchemaMigrationRecord,
+    AsyncNlqSemanticEntityRecord,
+    AsyncNlqSemanticFieldRecord,
+    AsyncNlqSemanticRelationRecord,
+    AsyncNlqSemanticReviewRecord,
     NlqConnectionRecord,
     NlqExecutionRecord,
     NlqIntrospectionRecord,
@@ -23,6 +27,10 @@ from .records import (
     NlqJobRecord,
     NlqQueryRecord,
     NlqSchemaMigrationRecord,
+    NlqSemanticEntityRecord,
+    NlqSemanticFieldRecord,
+    NlqSemanticRelationRecord,
+    NlqSemanticReviewRecord,
 )
 from .schema import SCHEMA, AsyncNlqSchema, Index, NlqSchema, NlqTables
 
@@ -38,6 +46,10 @@ __all__ = [
     "AsyncNlqQueryRecord",
     "AsyncNlqSchema",
     "AsyncNlqSchemaMigrationRecord",
+    "AsyncNlqSemanticEntityRecord",
+    "AsyncNlqSemanticFieldRecord",
+    "AsyncNlqSemanticRelationRecord",
+    "AsyncNlqSemanticReviewRecord",
     "AsyncNlqStorageModule",
     "CredentialCipher",
     "Index",
@@ -53,6 +65,10 @@ __all__ = [
     "NlqQueryRecord",
     "NlqSchema",
     "NlqSchemaMigrationRecord",
+    "NlqSemanticEntityRecord",
+    "NlqSemanticFieldRecord",
+    "NlqSemanticRelationRecord",
+    "NlqSemanticReviewRecord",
     "NlqStorageModule",
     "NlqTables",
 ]
