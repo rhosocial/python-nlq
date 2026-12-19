@@ -47,6 +47,8 @@ class NlqConfig(BaseModel):
     web_redirect_uri: str | None = None
     #: OIDC issuer of the Web login; falls back to ``NLQ_KEYCLOAK_ISSUER``.
     web_issuer: str = ""
+    #: Optional CDN/base URL for the shared webui assets; empty serves them locally.
+    web_asset_base_url: str = Field(default="", max_length=500)
     #: Governed result retention: ``off`` (default) or ``on``.
     result_retention: Literal["off", "on"] = "off"
     #: Lifetime of one retained result, bounded to one minute .. seven days.
@@ -80,6 +82,7 @@ class NlqConfig(BaseModel):
             web_client_secret=SecretStr(source.get("NLQ_WEB_CLIENT_SECRET", "")),
             web_redirect_uri=source.get("NLQ_WEB_REDIRECT_URI") or None,
             web_issuer=source.get("NLQ_WEB_ISSUER", ""),
+            web_asset_base_url=source.get("NLQ_WEB_ASSET_BASE_URL", ""),
             result_retention=(
                 "on"
                 if source.get("NLQ_RESULT_RETENTION", "off").lower() in {"1", "true", "on", "yes"}

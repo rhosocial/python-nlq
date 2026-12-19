@@ -29,6 +29,7 @@ dependencies = [
     "rhosocial-activerecord",
     "rhosocial-agentplane[mcp,pydantic]",
     "rhosocial-llm-center",
+    "rhosocial-webui",
 ]
 
 [project.optional-dependencies]

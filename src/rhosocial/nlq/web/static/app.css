@@ -2,31 +2,8 @@
    Minimal styles for the NLQ portal.
    Layout uses logical properties so Arabic (dir="rtl") mirrors cleanly. */
 
-:root {
-  color-scheme: light dark;
-  --bg: #f7f7f8;
-  --surface: #ffffff;
-  --text: #1c1c1f;
-  --muted: #61616b;
-  --line: #e2e5ea;
-  --accent: #2f6fed;
-  --danger: #b3261e;
-  --ok: #1e6b3a;
-  --radius: 10px;
-  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #16161a;
-    --surface: #1f1f25;
-    --text: #e8e8ec;
-    --muted: #a5a5b0;
-    --line: #34343d;
-    --accent: #8aa8ff;
-    --danger: #ff8a80;
-    --ok: #7bd39a;
-  }
+/* Tokens and element styles come from rhosocial-webui (tokens.css, base.css).
+   This file keeps only NLQ-specific layout and components. */
 }
 
 * { box-sizing: border-box; }
@@ -48,7 +25,7 @@ code, pre { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospac
   align-items: center;
   padding: 0.75rem 1.25rem;
   background: var(--surface);
-  border-block-end: 1px solid var(--line);
+  border-block-end: 1px solid var(--border);
 }
 
 .brand { font-weight: 700; color: var(--text); text-decoration: none; }
@@ -64,14 +41,6 @@ code, pre { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospac
 }
 
 .language { display: flex; gap: 0.35rem; align-items: center; }
-.language select {
-  background: var(--surface);
-  color: var(--text);
-  border: 1px solid var(--line);
-  border-radius: 7px;
-  padding: 0.25rem 0.4rem;
-  font: inherit;
-}
 .inline { display: inline; }
 
 .page { max-width: 72rem; margin: 0 auto; padding: 1.5rem 1.25rem 3rem; }
@@ -87,7 +56,7 @@ h3 { font-size: 1rem; margin-block: 0 0.35rem; text-transform: uppercase; color:
 .card {
   display: block;
   background: var(--surface);
-  border: 1px solid var(--line);
+  border: 1px solid var(--border);
   border-radius: var(--radius);
   padding: 1rem 1.25rem;
   margin-block-end: 1rem;
@@ -116,7 +85,7 @@ h3 { font-size: 1rem; margin-block: 0 0.35rem; text-transform: uppercase; color:
 .badge {
   display: inline-block;
   padding: 0.05rem 0.5rem;
-  border: 1px solid var(--line);
+  border: 1px solid var(--border);
   border-radius: 999px;
   font-size: 0.8rem;
   color: var(--muted);
@@ -150,7 +119,7 @@ h3 { font-size: 1rem; margin-block: 0 0.35rem; text-transform: uppercase; color:
 .form input, .form select, .form textarea {
   inline-size: 100%;
   padding: 0.45rem 0.6rem;
-  border: 1px solid var(--line);
+  border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--bg);
   color: var(--text);
@@ -171,14 +140,14 @@ table.data {
   inline-size: 100%;
   border-collapse: collapse;
   background: var(--surface);
-  border: 1px solid var(--line);
+  border: 1px solid var(--border);
   border-radius: var(--radius);
   overflow: hidden;
 }
 
 table.data th, table.data td {
   padding: 0.45rem 0.7rem;
-  border-block-end: 1px solid var(--line);
+  border-block-end: 1px solid var(--border);
   text-align: start;
   vertical-align: top;
 }

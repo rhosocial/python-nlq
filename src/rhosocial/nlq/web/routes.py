@@ -35,6 +35,7 @@ from fastapi.staticfiles import StaticFiles
 from jinja2 import Environment
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError, field_validator
 from rhosocial.agentplane.shell.web.base import Page, environment, render_page
+from rhosocial.webui import WebUiAssets
 
 from ..app.config import NlqConfig
 from ..app.scopes import NlqScopes
@@ -288,6 +289,8 @@ class WebRoutes:
     LOGIN_MAX_AGE_SECONDS = 600
     LANGUAGE_MAX_AGE_SECONDS = 31_536_000
     STATIC_PREFIX = "/static/web"
+    #: Where the shared rhosocial-webui stylesheets are mounted.
+    WEBUI_PREFIX = "/static/webui"
     CONTENT_SECURITY_POLICY = (
         "default-src 'self'; style-src 'self'; img-src 'self' data:; "
         "form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
@@ -329,6 +332,11 @@ class WebRoutes:
 
     def mount(self, app: FastAPI) -> None:
         """Register the static directory, the pages and the page-level handlers."""
+        app.mount(
+            self.WEBUI_PREFIX,
+            StaticFiles(directory=str(WebUiAssets.static_directory())),
+            name="webui",
+        )
         app.mount(
             self.STATIC_PREFIX,
             StaticFiles(directory=str(self.static_directory())),
@@ -818,6 +826,7 @@ class WebRoutes:
             csrf_token=session.csrf_token if session is not None else "",
             path=path or request.url.path,
             static_prefix=self.STATIC_PREFIX,
+            webui_base=self._config.web_asset_base_url or self.WEBUI_PREFIX,
             admin_scopes=self.ADMIN_SCOPES,
             query_scope=NlqScopes.QUERY_INVOKE,
             executions_scope=NlqScopes.EXECUTIONS_READ,
