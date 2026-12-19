@@ -12,11 +12,15 @@ from .backends import (
 )
 from .connections import ConnectionService
 from .connections_async import AsyncConnectionService
+from .delegation import DelegatedLinkService
+from .delegation_async import AsyncDelegatedLinkService
 from .job_runner import AsyncJobRunner, JobRunner
 from .jobs import JobService
 from .jobs_async import AsyncJobService
 from .queries import QueryService
 from .queries_async import AsyncQueryService
+from .results import ResultRetention
+from .results_async import AsyncResultRetention
 from .semantic_support import (
     AllowAllSemantics,
     SemanticAuthorizer,
@@ -48,14 +52,17 @@ __all__ = [
     "AllowAllSemantics",
     "AsyncConnectionBackendFactory",
     "AsyncConnectionService",
+    "AsyncDelegatedLinkService",
     "AsyncJobRunner",
     "AsyncJobService",
     "AsyncQueryService",
+    "AsyncResultRetention",
     "AsyncSemanticService",
     "BackendConfigBuilder",
     "ConnectionBackendFactory",
     "ConnectionMapping",
     "ConnectionService",
+    "DelegatedLinkService",
     "ExecutionMapping",
     "JobContentPolicy",
     "JobContentSealer",
@@ -67,6 +74,7 @@ __all__ = [
     "QueryMapping",
     "QueryService",
     "ResolvedConnection",
+    "ResultRetention",
     "SchemaFingerprint",
     "SemanticAuthorizer",
     "SemanticCatalogValidator",

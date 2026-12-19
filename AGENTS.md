@@ -75,7 +75,8 @@ never an execution path.
 - Storage is activerecord over the `nlq` schema (SQLite in tests, PostgreSQL in
   deployment): `nlq_connections`, `nlq_queries`, `nlq_introspection`, `nlq_executions`,
   `nlq_jobs`, `nlq_job_limits`, `nlq_semantic_entities`, `nlq_semantic_fields`,
-  `nlq_semantic_relations`, `nlq_semantic_reviews` and `nlq_schema_migrations`.
+  `nlq_semantic_relations`, `nlq_semantic_reviews`, `nlq_results`,
+  `nlq_delegated_links`, `nlq_delegated_uses` and `nlq_schema_migrations`.
   Every table has a sync and an async record twin over the same table name, sharing
   their field declarations; the tracks never import each other. Provision with
   `NlqStorageModule.provision()` or the versioned migrators, never ad-hoc DDL in a
@@ -92,17 +93,22 @@ never an execution path.
   connection's `timeout_seconds`; SQLite relies on the structural read-only plan AST.
 - Services are paired (`ConnectionService`/`AsyncConnectionService`,
   `QueryService`/`AsyncQueryService`, `JobService`/`AsyncJobService`,
-  `SemanticService`/`AsyncSemanticService`, plus `ClarificationService`/
-  `AsyncClarificationService` and `QueryLoop`/`AsyncQueryLoop`) with identical
-  method names. The protocol surfaces are async-only: `nlq.query` (REST + MCP
-  `nlq_query`, `nlq.query:invoke`), `nlq.clarify` (REST + MCP `nlq_clarify`, same
-  `nlq.query:invoke` scope),
+  `SemanticService`/`AsyncSemanticService`, `DelegatedLinkService`/
+  `AsyncDelegatedLinkService`, `ResultRetention`/`AsyncResultRetention`, plus
+  `ClarificationService`/`AsyncClarificationService` and `QueryLoop`/`AsyncQueryLoop`)
+  with identical method names. The protocol surfaces are async-only: `nlq.query`
+  (REST + MCP `nlq_query`, `nlq.query:invoke`), `nlq.clarify` (REST + MCP
+  `nlq_clarify`, same `nlq.query:invoke` scope),
   `nlq.connections.list` / `nlq.connections.register` (`nlq.connections:admin`),
   `nlq.executions.get` (`nlq.executions:read`), `nlq.jobs.submit` / `nlq.jobs.status` /
   `nlq.jobs.cancel` (`nlq.jobs:*`, with `nlq.jobs:admin` for cross-principal
   visibility), `nlq.semantics.describe` / `nlq.semantics.resolve`
-  (`nlq.semantics:read`, REST + MCP) and `nlq.semantics.suggest` /
-  `nlq.semantics.review` / `nlq.semantics.activate` (`nlq.semantics:admin`, REST).
+  (`nlq.semantics:read`, REST + MCP), `nlq.semantics.suggest` /
+  `nlq.semantics.review` / `nlq.semantics.activate` (`nlq.semantics:admin`, REST),
+  `nlq.delegated.create` / `nlq.delegated.list` / `nlq.delegated.revoke`
+  (`nlq.delegated:create`, REST; `nlq.delegated:admin` for cross-principal
+  management) and `nlq.delegated.result` (REST + MCP `nlq_delegated_result`,
+  `credential="none"`: the delegated token is the capability).
   `list_executions` serves the Web listings (one principal's rows, or all of them for
   the admin page). Agentplane errors are mapped in the app layer (`NlqErrorMapper`),
   never in the services.
@@ -134,6 +140,16 @@ never an execution path.
 - An execution row is immutable: its record refuses to save once it has an id. The
   query answer carries columns, rows, counts and the execution id -- never SQL, a
   plan or a schema.
+- Result retention is governed and off by default (`NLQ_RESULT_RETENTION`): one
+  AES-256-GCM envelope per execution (AAD = execution id), TTL and size bounded,
+  plaintext never stored, logged or returned by an execution view. A delegated link
+  (`DelegatedLink`, never an MCP `ResourceLink`) is the human-only delivery path: a
+  high-entropy token returned once and stored only as SHA-256, a narrow scope
+  allowlist (`nlq.results:read`, `nlq.jobs:read`, `nlq.jobs:cancel`; content, plan
+  and schema scopes always refused), atomic one-time redemption with a use audit,
+  and an answer that never carries the plan, the loop trace, the schema or another
+  principal's data. With retention off a link still delivers metadata
+  (`available=false`).
 
 ## Benchmark harness
 
@@ -166,6 +182,12 @@ never an execution path.
   `nlq.executions:read`, and another principal's execution detail needs it too.
 - The registration credential field is write-only and never echoed; the
   execution detail page shows metadata only, never result rows.
+- `/delegated/{token}` is the login-free, one-time page of a delegated link:
+  the token in the path is the whole capability, every unusable link answers
+  one terminal 410 page, the token is never rendered, logged or put into a
+  form/link (`path` is fixed to `/`), and the response sets
+  `Referrer-Policy: no-referrer`. It renders the retained rows or metadata and
+  never the plan, the trace or the schema.
 
 
 ## Code style

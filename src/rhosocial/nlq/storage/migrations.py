@@ -68,6 +68,10 @@ class NlqMigrations:
             name="execution loop trace: rounds and trace columns",
             add_columns=(("nlq_executions", "rounds"), ("nlq_executions", "trace")),
         ),
+        NlqMigration(
+            version=5,
+            name="governed result retention and delegated links with their use audit",
+        ),
     )
 
     @classmethod

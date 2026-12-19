@@ -45,10 +45,15 @@ from ..contracts.connection import (
     ConnectionRegistration,
     ConnectionSettings,
 )
+from ..contracts.delegation import DelegatedTokenInput
 from ..contracts.errors import (
     ConnectionDisabledError,
     ConnectionNotFoundError,
     CredentialCipherUnavailableError,
+    DelegatedLinkNotFoundError,
+    DelegatedLinkUnavailableError,
+    DelegatedPermissionError,
+    DelegatedTokenInvalidError,
     DuplicateConnectionError,
     DuplicateNamedQueryError,
     ExecutionNotFoundError,
@@ -65,6 +70,7 @@ from ..contracts.errors import (
 from ..contracts.execution import ExecutionView
 from ..contracts.query import QueryAnswer, QueryRequest
 from ..services.connections_async import AsyncConnectionService
+from ..services.delegation_async import AsyncDelegatedLinkService
 from ..services.queries_async import AsyncQueryService
 from .csrf import CsrfProtector, CsrfRejectedError
 from .i18n import WebI18n
@@ -120,6 +126,10 @@ class PageErrorMapping:
         (ConnectionDisabledError, 409),
         (NamedQueryDisabledError, 409),
         (IdempotentReplayFailedError, 409),
+        (DelegatedLinkNotFoundError, 404),
+        (DelegatedTokenInvalidError, 403),
+        (DelegatedLinkUnavailableError, 410),
+        (DelegatedPermissionError, 403),
         (CredentialCipherUnavailableError, 503),
         (TargetUnavailableError, 503),
         (StorageUnavailableError, 503),
@@ -291,6 +301,7 @@ class WebRoutes:
         identity: IdentityProvider | None,
         connections: AsyncConnectionService | None = None,
         queries: AsyncQueryService | None = None,
+        delegated: AsyncDelegatedLinkService | None = None,
         i18n: WebI18n | None = None,
         templates: WebTemplates | None = None,
         clock: Clock | None = None,
@@ -299,6 +310,7 @@ class WebRoutes:
         self._identity = identity
         self._connections = connections
         self._queries = queries
+        self._delegated = delegated
         self._clock = clock or SystemClock()
         self._i18n = i18n or WebI18n.discover()
         self._templates = templates or WebTemplates(self._i18n)
@@ -327,6 +339,7 @@ class WebRoutes:
             ("/callback", self.callback, ["GET"]),
             ("/logout", self.logout, ["POST"]),
             ("/language", self.language, ["GET"]),
+            ("/delegated/{token}", self.delegated_page, ["GET"]),
             ("/", self.index, ["GET"]),
             ("/query", self.query_page, ["GET"]),
             ("/query", self.query_submit, ["POST"]),
@@ -495,6 +508,59 @@ class WebRoutes:
             return LoginTransaction.model_validate_json(raw)
         except ValueError:
             return None
+
+    # ---- delegated links ---------------------------------------------------
+
+    async def delegated_page(self, request: Request, token: str) -> Response:
+        """The one-time page opened by a delegated link; no login required.
+
+        The token in the path is the whole credential. Every unusable link
+        answers one terminal page (410) so the page is not an existence
+        oracle, and the token is never rendered, logged or echoed: ``path`` is
+        fixed to ``/`` so the header's language form and sign-in link cannot
+        carry it. A storage failure keeps its own 503 answer.
+        """
+        service = self.require_delegated()
+        try:
+            view = await service.redeem(DelegatedTokenInput(token=token), channel="web")
+        except NlqError as exc:
+            delegated_refusal = isinstance(
+                exc,
+                (
+                    DelegatedTokenInvalidError,
+                    DelegatedLinkUnavailableError,
+                    DelegatedPermissionError,
+                ),
+            )
+            # Every unusable link answers one page; a storage failure keeps its
+            # own status. ``path`` stays "/" in both cases so the token cannot
+            # reach the language form or the sign-in link.
+            response = self.render(
+                request,
+                "error.html",
+                status=410 if delegated_refusal else PageErrorMapping.status(exc),
+                code="delegated_link_unavailable" if delegated_refusal else exc.code,
+                message=(
+                    self.translate(
+                        request, "This link is invalid, expired, revoked or already used."
+                    )
+                    if delegated_refusal
+                    else exc.message
+                ),
+                path="/",
+                delegated_page=True,
+            )
+            response.headers["Referrer-Policy"] = "no-referrer"
+            return response
+        response = self.render(
+            request,
+            "delegated_result.html",
+            path="/",
+            delegated_page=True,
+            view=view,
+        )
+        response.headers["Referrer-Policy"] = "no-referrer"
+        return response
 
     # ---- developer pages ---------------------------------------------------
 
@@ -880,6 +946,11 @@ class WebRoutes:
         if self._connections is None:
             raise StorageUnavailableError("connection storage is not configured")
         return self._connections
+
+    def require_delegated(self) -> AsyncDelegatedLinkService:
+        if self._delegated is None:
+            raise StorageUnavailableError("delegated link storage is not configured")
+        return self._delegated
 
     def require_session(self, session: WebSession | None, *, next_path: str) -> WebSession:
         if session is None:

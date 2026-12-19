@@ -1,6 +1,6 @@
 ﻿# src/rhosocial/nlq/storage/cipher.py
 
-"""AES-256-GCM for stored connection credentials.
+"""AES-256-GCM for stored connection credentials and retained results.
 
 The deployment master key (``NLQ_MASTER_KEY``) is a ``SecretStr`` of at least
 32 characters and never enters the database. The AES key is
@@ -11,7 +11,8 @@ vice versa.
 Each envelope is ``v1:<base64url(nonce || ciphertext)>`` and its AAD binds it to
 the connection name, so a ciphertext cannot be moved to another row: pasting
 one connection's credential onto another fails authentication instead of
-silently using the wrong secret.
+silently using the wrong secret. Governed result retention reuses the same key
+with an AAD bound to the execution id instead.
 """
 
 from __future__ import annotations
@@ -80,17 +81,30 @@ class CredentialCipher:
 
     def encrypt(self, plaintext: str, *, connection_name: str) -> str:
         """The storable envelope of one credential (never logged)."""
+        return self.encrypt_with_aad(plaintext, aad=self.aad(connection_name))
+
+    def decrypt(self, token: str, *, connection_name: str) -> str:
+        """The plaintext of one envelope; a bad envelope is fail-closed."""
+        return self.decrypt_with_aad(token, aad=self.aad(connection_name))
+
+    def encrypt_with_aad(self, plaintext: str, *, aad: bytes) -> str:
+        """The storable envelope of one payload bound to arbitrary AAD.
+
+        Used by governed retention, whose envelope is bound to the execution
+        id instead of a connection name; the credential path stays
+        :meth:`encrypt`.
+        """
         nonce = os.urandom(NONCE_BYTES)
         sealed = self.engine(self._key).encrypt(
             nonce,
             plaintext.encode("utf-8"),
-            self.aad(connection_name),
+            aad,
         )
         encoded = base64.urlsafe_b64encode(nonce + sealed).decode("ascii")
         return f"{self.VERSION}{self.SEPARATOR}{encoded}"
 
-    def decrypt(self, token: str, *, connection_name: str) -> str:
-        """The plaintext of one envelope; a bad envelope is fail-closed."""
+    def decrypt_with_aad(self, token: str, *, aad: bytes) -> str:
+        """The plaintext of one envelope under *aad*; failures are fail-closed."""
         version, _, encoded = token.partition(self.SEPARATOR)
         if version != self.VERSION or not encoded:
             raise CredentialCipherUnavailableError(
@@ -103,7 +117,7 @@ class CredentialCipher:
             plaintext: bytes = self.engine(self._key).decrypt(
                 nonce,
                 sealed,
-                self.aad(connection_name),
+                aad,
             )
         except CredentialCipherUnavailableError:
             raise

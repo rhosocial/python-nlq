@@ -17,6 +17,7 @@ from rhosocial.nlq.storage.records import (
     NlqConnectionRecord,
     NlqExecutionRecord,
 )
+from rhosocial.nlq.storage.schema import NlqTables
 
 
 def test_cipher_round_trip_binds_the_connection_name(cipher: CredentialCipher) -> None:
@@ -41,10 +42,22 @@ def test_cipher_from_secret_is_none_without_a_key() -> None:
 def test_provisioning_and_migration_are_idempotent(storage: NlqStorageModule) -> None:
     assert storage.missing_tables() == ()
     assert storage.migration_versions() == set()
-    assert storage.migrate() == (1, 2, 3, 4)
-    assert storage.migration_versions() == {1, 2, 3, 4}
+    assert storage.migrate() == (1, 2, 3, 4, 5)
+    assert storage.migration_versions() == {1, 2, 3, 4, 5}
     assert storage.migrate() == ()
     assert storage.ping() is True
+
+
+def test_migration_creates_the_delegation_tables(storage: NlqStorageModule) -> None:
+    """An existing database gains the new tables from the migrator, not ad-hoc DDL."""
+    delegation_tables = ("nlq_results", "nlq_delegated_links", "nlq_delegated_uses")
+    with storage.connection() as backend:
+        for table in delegation_tables:
+            NlqTables.model_for(table).drop_table(if_exists=True, backend=backend)
+        backend.introspector.clear_cache()
+    assert set(storage.missing_tables()) == set(delegation_tables)
+    assert storage.migrate() == (1, 2, 3, 4, 5)
+    assert storage.missing_tables() == ()
 
 
 def test_execution_rows_are_immutable(storage: NlqStorageModule) -> None:
@@ -67,8 +80,8 @@ async def test_async_provisioning_matches_the_sync_one(
     async_storage: AsyncNlqStorageModule,
 ) -> None:
     assert await async_storage.missing_tables() == ()
-    assert await async_storage.migrate() == (1, 2, 3, 4)
-    assert await async_storage.migration_versions() == {1, 2, 3, 4}
+    assert await async_storage.migrate() == (1, 2, 3, 4, 5)
+    assert await async_storage.migration_versions() == {1, 2, 3, 4, 5}
     assert await async_storage.migrate() == ()
     assert await async_storage.ping() is True
 

@@ -89,3 +89,30 @@ msgstr "Registrar"
 
 msgid "Back to the portal"
 msgstr "Volver al portal"
+
+msgid "Delegated result"
+msgstr "Resultado delegado"
+
+msgid "This one-time page was opened with a delegated link. It shows only what the link was issued for."
+msgstr "Esta página de un solo uso se abrió con un enlace delegado. Solo muestra aquello para lo que se emitió el enlace."
+
+msgid "Purpose"
+msgstr "Propósito"
+
+msgid "Scopes"
+msgstr "Ámbitos"
+
+msgid "Job"
+msgstr "Tarea"
+
+msgid "Result expires"
+msgstr "Caducidad del resultado"
+
+msgid "This link is invalid, expired, revoked or already used."
+msgstr "Este enlace no es válido, ha caducado, fue revocado o ya se usó."
+
+msgid "The result itself is not available (not retained, expired or not granted); this page shows metadata only."
+msgstr "El resultado en sí no está disponible (no retenido, caducado o no concedido); esta página solo muestra metadatos."
+
+msgid "Result rows are shown only through a delegated link; this page shows metadata only."
+msgstr "Las filas del resultado solo se muestran mediante un enlace delegado; esta página solo muestra metadatos."

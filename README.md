@@ -46,6 +46,11 @@ The P0 slice:
   audit, and the `describe` / `resolve` discovery surfaces
   (`contracts/semantics.py`, `services/suggestions.py`, `services/semantics*.py`,
   `storage/semantics.py`);
+- governed result retention (off by default: AES-256-GCM with the execution id
+  as AAD, TTL and size bounds) and one-time delegated links for results and
+  jobs, redeemed over REST, MCP or the Web page and audited without the token
+  (`contracts/delegation.py`, `services/results*.py`, `services/delegation*.py`,
+  `storage/results.py`, `storage/delegation.py`);
 - the agentplane REST/MCP surfaces and the manifest (`app/`);
 - the optional Web surface: OIDC login, signed session cookie, CSRF-checked
   forms, six-language pages, the one-question playground and the
@@ -236,6 +241,9 @@ Tables live in the `nlq` PostgreSQL schema (SQLite in tests) and are created by
 | `nlq_semantic_fields` | one semantic field: metadata, operators, enum labels, aggregation and the server-side 1:1 physical mapping |
 | `nlq_semantic_relations` | relations between entities of one version, joined on semantic field names |
 | `nlq_semantic_reviews` | review audit: target, decision, previous/new state, reviewer, note |
+| `nlq_results` | one retained result per execution: AES-256-GCM envelope (AAD = execution id), plaintext size, expiry, creation time |
+| `nlq_delegated_links` | one delegated link: SHA-256 of its token, owning principal, comma-separated scopes, execution or job id, purpose, state, uses, expiry |
+| `nlq_delegated_uses` | redemption audit: link id, channel, outcome, actor key, time -- never the token |
 | `nlq_schema_migrations` | applied migration versions |
 
 `NLQ_MASTER_KEY` seals credentials with AES-256-GCM; the plaintext never
@@ -288,6 +296,50 @@ the outcome with a compare-and-set update; a crashed runner's job is reclaimed
 after its lease expires. `JobRunner` / `AsyncJobRunner` provide the bounded
 worker loop (`run_once`; the async one also `start`/`stop` with no global
 state).
+
+### Result retention and delegated links
+
+Retention is governed and **off by default**. `NLQ_RESULT_RETENTION=on` makes a
+successful execution keep one `nlq_results` row: the JSON-safe columns, rows and
+flags sealed with the deployment master key (AES-256-GCM, AAD bound to the
+execution id, so an envelope cannot be moved to another execution), with a
+plaintext size and an expiry (`NLQ_RESULT_TTL_SECONDS`, bounded). A result over
+`NLQ_RESULT_MAX_BYTES` is not retained. The plaintext never reaches the
+database, a log line or an ordinary execution view; expired rows answer
+nothing and `purge_expired()` deletes them. With retention off nothing is
+written, and a delegated link still delivers execution metadata with
+`available=false`.
+
+A **delegated link** (`DelegatedLink`, never an MCP `ResourceLink`) is a
+one-time, short-lived capability for a human: the model never reads its
+content. A principal issues one for an execution or a job it owns (an admin may
+issue one for any principal) with a subset of the delegable scopes
+(`nlq.results:read`, `nlq.jobs:read`, `nlq.jobs:cancel`); content, plan and
+schema scopes are always refused. The token (`secrets.token_urlsafe(32)`) is
+returned exactly once; only its SHA-256 is stored, and every redemption compares
+in constant time, spends a use and appends a `nlq_delegated_uses` audit row in
+one transaction. Listings never show the token.
+
+```python
+from rhosocial.nlq.contracts.delegation import DelegatedLinkCreateInput, DelegatedTokenInput
+from rhosocial.nlq.services.delegation_async import AsyncDelegatedLinkService
+
+created = await delegated.create(
+    DelegatedLinkCreateInput(execution_id=42, scopes=("nlq.results:read",), max_uses=1),
+    principal,
+)
+created.token, created.web_url, created.link.expires_at  # the token, shown only now
+
+view = await delegated.redeem(DelegatedTokenInput(token=created.token), channel="web")
+view.available, view.columns, view.rows          # the retained rows, when granted
+view.execution.id, view.execution.status         # metadata always
+```
+
+The answer is deliberately narrow: metadata plus the retained rows; it never
+carries the query plan, the loop trace, the physical schema or another
+principal's data. A job link answers the job's status (and its execution result
+once it finished), and cancels it only when the link carries
+`nlq.jobs:cancel` -- a missing scope is refused without spending the use.
 
 ### Semantic layer
 
@@ -411,10 +463,13 @@ suggestions; the execution row records the round count and the internal trace
 | `NLQ_WEB_CLIENT_ID`, `NLQ_WEB_CLIENT_SECRET` | OIDC client of the Web login (default `nlq-web`) |
 | `NLQ_WEB_REDIRECT_URI` | registered redirect URI; defaults to `<NLQ_PUBLIC_BASE_URL>/callback` |
 | `NLQ_WEB_ISSUER` | OIDC issuer of the Web login; falls back to `NLQ_KEYCLOAK_ISSUER` |
+| `NLQ_RESULT_RETENTION` | `off` (default) or `on`: retain result rows for delegated delivery |
+| `NLQ_RESULT_TTL_SECONDS` | lifetime of one retained result, 60..604800 (default 3600) |
+| `NLQ_RESULT_MAX_BYTES` | plaintext size limit, 1024..67108864 (default 1048576); a larger result is not retained |
 
 ### Protocol surfaces
 
-Thirteen agentplane actions (`app/application.py`), declared with their scopes:
+Seventeen agentplane actions (`app/application.py`), declared with their scopes:
 
 | Action | REST | MCP tool | Scope |
 |---|---|---|---|
@@ -431,16 +486,23 @@ Thirteen agentplane actions (`app/application.py`), declared with their scopes:
 | `nlq.semantics.suggest` | `POST /v1/admin/semantics/suggest` | -- | `nlq.semantics:admin` |
 | `nlq.semantics.review` | `POST /v1/admin/semantics/review` | -- | `nlq.semantics:admin` |
 | `nlq.semantics.activate` | `POST /v1/admin/semantics/activate` | -- | `nlq.semantics:admin` |
+| `nlq.delegated.create` | `POST /v1/delegated-links` | -- | `nlq.delegated:create` |
+| `nlq.delegated.list` | `GET /v1/delegated-links` | -- | `nlq.delegated:create` |
+| `nlq.delegated.revoke` | `POST /v1/delegated-links/{link_id}/revoke` | -- | `nlq.delegated:create` |
+| `nlq.delegated.result` | `POST /v1/delegated/result` | `nlq_delegated_result` | credential: none (the token is the capability) |
 
 Job reads and cancels are principal-filtered; a caller holding
-`nlq.jobs:admin` sees and cancels any principal's jobs.
+`nlq.jobs:admin` sees and cancels any principal's jobs. Delegated-link
+management is the caller's own links; `nlq.delegated:admin` extends it to every
+principal.
 
 `POST /v1/query` takes `{"question": ..., "connection" | "query": ..., "model": ...,
 "idempotency_key": ...}` or a semantic `"draft"` in place of the question (exactly
 one of the two, and a draft targets a connection), and answers `{"execution_id",
 "columns", "rows", "row_count", "truncated", "replayed"}` -- never SQL, a plan or a
 schema. A repeated idempotency key returns the recorded execution (`replayed: true`)
-with no rows (result rows are not retained) and never calls the model again.
+with no rows (a retained result, if any, is delivered through a delegated link) and
+never calls the model again.
 `POST /v1/clarify` takes `{"connection": ..., "draft" | "question": ...}` and answers
 the `DraftAssessment` (`ready`, `resolved`, `missing`, `ambiguous`, `conflicts`,
 `unsupported`, `assumptions`) -- never a physical table or column name.
@@ -464,6 +526,7 @@ in-process; they never call the REST surface over HTTP.
 | `/executions/{id}` | own row, or `nlq.executions:read` | one execution, metadata only |
 | `/admin/connections` | `nlq.connections:admin` | stored connections + registration form |
 | `/admin/executions` | `nlq.executions:read` | every principal's execution metadata |
+| `/delegated/{token}` | -- (the token is the capability) | one-time delegated result or job page, no login |
 | `/login`, `/callback`, `/logout` | -- | OIDC login, CSRF-checked logout |
 | `/health` | -- | the REST readiness alias (the Web surface does not shadow it) |
 

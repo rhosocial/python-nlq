@@ -29,6 +29,7 @@ from rhosocial.nlq.contracts.connection import (
     ConnectionSettings,
     ConnectionView,
 )
+from rhosocial.nlq.contracts.delegation import DelegatedResultView
 from rhosocial.nlq.contracts.execution import ExecutionList, ExecutionView
 from rhosocial.nlq.contracts.principal import PrincipalKey
 from rhosocial.nlq.contracts.query import QueryAnswer
@@ -401,6 +402,20 @@ def page_context(template: str) -> dict[str, Any]:
         }
     if template == "execution_detail.html":
         return {**common, "execution": execution}
+    if template == "delegated_result.html":
+        return {
+            **common,
+            "view": DelegatedResultView(
+                link_id=1,
+                purpose="share the result",
+                scopes=("nlq.results:read",),
+                execution=execution,
+                available=True,
+                columns=("id", "status"),
+                rows=({"id": 1, "status": "paid"},),
+                row_count=1,
+            ),
+        }
     if template == "admin_connections.html":
         return {
             **common,
@@ -424,6 +439,7 @@ TEMPLATES = (
     "executions.html",
     "execution_detail.html",
     "admin_connections.html",
+    "delegated_result.html",
     "error.html",
 )
 
@@ -961,7 +977,7 @@ async def test_execution_detail_shows_metadata_not_rows(
     for value in ("alice", "bob", "carol"):
         assert value not in detail.text
     assert recorded.executions[0].plan_hash in detail.text
-    assert "Result rows are not retained" in detail.text
+    assert "Result rows are shown only through a delegated link" in detail.text
 
 
 # ---- Keycloak provider over a mock transport --------------------------------

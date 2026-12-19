@@ -287,3 +287,30 @@ msgstr "رمز النموذج مفقود أو لا يطابق هذه الجلس�
 
 msgid "The identity provider could not complete the login."
 msgstr "تعذّر على مزوّد الهوية إكمال تسجيل الدخول."
+
+msgid "Delegated result"
+msgstr "النتيجة المفوَّضة"
+
+msgid "This one-time page was opened with a delegated link. It shows only what the link was issued for."
+msgstr "فُتحت هذه الصفحة مرة واحدة عبر رابط تفويض، ولا تعرض إلا ما صدر الرابط له."
+
+msgid "Purpose"
+msgstr "الغرض"
+
+msgid "Scopes"
+msgstr "النطاقات"
+
+msgid "Job"
+msgstr "المهمة"
+
+msgid "Result expires"
+msgstr "انتهاء صلاحية النتيجة"
+
+msgid "This link is invalid, expired, revoked or already used."
+msgstr "هذا الرابط غير صالح أو منته أو ملغى أو مستعمل."
+
+msgid "The result itself is not available (not retained, expired or not granted); this page shows metadata only."
+msgstr "النتيجة نفسها غير متاحة (غير محفوظة أو منتهية أو غير مخوَّل بها)؛ تعرض هذه الصفحة البيانات الوصفية فقط."
+
+msgid "Result rows are shown only through a delegated link; this page shows metadata only."
+msgstr "لا تُعرض صفوف النتيجة إلا عبر رابط تفويض؛ تعرض هذه الصفحة البيانات الوصفية فقط."

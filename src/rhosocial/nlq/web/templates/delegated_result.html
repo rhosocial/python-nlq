@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% block title %}{{ _("Delegated result") }} · {{ app_name }}{% endblock %}
+{% block content %}
+<h1>{{ _("Delegated result") }}</h1>
+<p class="muted">{{ _("This one-time page was opened with a delegated link. It shows only what the link was issued for.") }}</p>
+
+<section class="card">
+  <dl class="metadata">
+    <dt>{{ _("Purpose") }}</dt><dd>{{ view.purpose }}</dd>
+    <dt>{{ _("Scopes") }}</dt><dd>{{ view.scopes | join(', ') }}</dd>
+    {% if view.execution %}
+    <dt>{{ _("Execution") }}</dt><dd>#{{ view.execution.id }}</dd>
+    <dt>{{ _("Status") }}</dt><dd><span class="badge status-{{ view.execution.status }}">{{ view.execution.status }}</span></dd>
+    <dt>{{ _("Rows") }}</dt><dd>{{ view.execution.row_count }}</dd>
+    {% endif %}
+    {% if view.job %}
+    <dt>{{ _("Job") }}</dt><dd>#{{ view.job.id }} <span class="badge status-{{ view.job.state }}">{{ view.job.state }}</span></dd>
+    {% endif %}
+    {% if view.result_expires_at %}
+    <dt>{{ _("Result expires") }}</dt><dd>{{ view.result_expires_at.strftime('%Y-%m-%d %H:%M:%S') }}</dd>
+    {% endif %}
+  </dl>
+</section>
+
+{% if view.available %}
+<section class="card">
+  <h2>{{ _("Result") }}</h2>
+  <dl class="metadata">
+    <dt>{{ _("Rows") }}</dt><dd>{{ view.row_count }}</dd>
+    <dt>{{ _("Truncated") }}</dt><dd>{{ _("yes") if view.truncated else _("no") }}</dd>
+  </dl>
+  {% if view.rows %}
+  <table class="data">
+    <thead>
+      <tr>{% for column in view.columns %}<th>{{ column }}</th>{% endfor %}</tr>
+    </thead>
+    <tbody>
+      {% for row in view.rows %}
+      <tr>{% for column in view.columns %}<td>{{ row.get(column, '') }}</td>{% endfor %}</tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="muted">{{ _("No rows returned.") }}</p>
+  {% endif %}
+</section>
+{% else %}
+<section class="card">
+  <p class="muted">{{ _("The result itself is not available (not retained, expired or not granted); this page shows metadata only.") }}</p>
+</section>
+{% endif %}
+{% endblock %}

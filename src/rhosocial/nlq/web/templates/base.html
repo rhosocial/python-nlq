@@ -9,6 +9,7 @@
 <body>
 <header class="topbar">
   <a class="brand" href="/">{{ app_name }}</a>
+  {% if not delegated_page %}
   <nav class="nav" aria-label="{{ _('Main navigation') }}">
     {% if session %}
       <a href="/" {% if path == "/" %}class="active"{% endif %}>{{ _("Overview") }}</a>
@@ -41,6 +42,7 @@
       <a class="button" href="/login?next={{ path | urlencode }}">{{ _("Sign in") }}</a>
     {% endif %}
   </div>
+  {% endif %}
 </header>
 <main class="page">
   {% if error %}

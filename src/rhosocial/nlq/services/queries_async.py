@@ -9,6 +9,7 @@ synchronous service -- both build on the shared contracts and support module.
 
 from __future__ import annotations
 
+import logging
 import time
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -55,6 +56,7 @@ from .clarification_async import AsyncClarificationService
 from .connections_async import AsyncConnectionService
 from .query_loop_async import AsyncQueryLoop
 from .query_loop_support import LoopLedger
+from .results_async import AsyncResultRetention
 from .support import (
     ExecutionErrors,
     ExecutionMapping,
@@ -62,6 +64,8 @@ from .support import (
     QueryAnswerFactory,
     QueryMapping,
 )
+
+logger = logging.getLogger(__name__)
 
 
 class AsyncQueryService:
@@ -77,12 +81,14 @@ class AsyncQueryService:
         max_output_tokens: int = 2_048,
         clarifications: AsyncClarificationService | None = None,
         loop: AsyncQueryLoop | None = None,
+        retention: AsyncResultRetention | None = None,
     ) -> None:
         self._connections = connections
         self._chat = chat
         self._storage = storage
         self._default_model = default_model
         self._max_output_tokens = max_output_tokens
+        self._retention = retention
         self._clarifications = (
             clarifications
             if clarifications is not None
@@ -124,6 +130,10 @@ class AsyncQueryService:
     @property
     def loop(self) -> AsyncQueryLoop:
         return self._loop
+
+    @property
+    def retention(self) -> AsyncResultRetention | None:
+        return self._retention
 
     # ---- public operations --------------------------------------------------
 
@@ -633,7 +643,20 @@ class AsyncQueryService:
             rounds=rounds,
             trace=trace,
         )
-        return await self.persist(record)
+        execution_id = await self.persist(record)
+        await self.retain(execution_id, result)
+        return execution_id
+
+    async def retain(self, execution_id: int, result: QueryResult) -> None:
+        """Store the answer under the retention policy; never fails the answer."""
+        if self._retention is None:
+            return
+        try:
+            await self._retention.store(execution_id, result)
+        except NlqError as exc:
+            # The query already succeeded and is recorded; a retention miss is
+            # a deployment fact logged here, not a different answer for the caller.
+            logger.warning("result retention failed: %s", exc.code)
 
     async def record_failure(
         self,

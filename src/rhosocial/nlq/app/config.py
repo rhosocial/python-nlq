@@ -11,8 +11,11 @@ from __future__ import annotations
 
 import os
 from collections.abc import Mapping
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
+
+from ..contracts.result import ResultRetentionPolicy
 
 
 class NlqConfig(BaseModel):
@@ -44,6 +47,12 @@ class NlqConfig(BaseModel):
     web_redirect_uri: str | None = None
     #: OIDC issuer of the Web login; falls back to ``NLQ_KEYCLOAK_ISSUER``.
     web_issuer: str = ""
+    #: Governed result retention: ``off`` (default) or ``on``.
+    result_retention: Literal["off", "on"] = "off"
+    #: Lifetime of one retained result, bounded to one minute .. seven days.
+    result_ttl_seconds: int = Field(default=3_600, ge=60, le=604_800)
+    #: Plaintext size limit of one retained result; bigger results are not kept.
+    result_max_bytes: int = Field(default=1_048_576, ge=1_024, le=67_108_864)
 
     @model_validator(mode="after")
     def validate_web(self) -> NlqConfig:
@@ -71,6 +80,13 @@ class NlqConfig(BaseModel):
             web_client_secret=SecretStr(source.get("NLQ_WEB_CLIENT_SECRET", "")),
             web_redirect_uri=source.get("NLQ_WEB_REDIRECT_URI") or None,
             web_issuer=source.get("NLQ_WEB_ISSUER", ""),
+            result_retention=(
+                "on"
+                if source.get("NLQ_RESULT_RETENTION", "off").lower() in {"1", "true", "on", "yes"}
+                else "off"
+            ),
+            result_ttl_seconds=int(source.get("NLQ_RESULT_TTL_SECONDS", "3600")),
+            result_max_bytes=int(source.get("NLQ_RESULT_MAX_BYTES", "1048576")),
         )
 
     def base_url(self) -> str:
@@ -86,3 +102,11 @@ class NlqConfig(BaseModel):
     def web_issuer_value(self) -> str:
         """The Web login issuer: its own setting first, then the REST issuer."""
         return self.web_issuer or self.keycloak_issuer
+
+    def result_retention_policy(self) -> ResultRetentionPolicy:
+        """The retention policy this deployment configured."""
+        return ResultRetentionPolicy(
+            enabled=self.result_retention == "on",
+            ttl_seconds=self.result_ttl_seconds,
+            max_bytes=self.result_max_bytes,
+        )

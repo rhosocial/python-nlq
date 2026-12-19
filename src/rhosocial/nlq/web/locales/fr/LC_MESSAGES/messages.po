@@ -89,3 +89,30 @@ msgstr "Enregistrer"
 
 msgid "Back to the portal"
 msgstr "Retour au portail"
+
+msgid "Delegated result"
+msgstr "Résultat délégué"
+
+msgid "This one-time page was opened with a delegated link. It shows only what the link was issued for."
+msgstr "Cette page à usage unique a été ouverte via un lien délégué. Elle n'affiche que ce pour quoi le lien a été émis."
+
+msgid "Purpose"
+msgstr "Objet"
+
+msgid "Scopes"
+msgstr "Portées"
+
+msgid "Job"
+msgstr "Tâche"
+
+msgid "Result expires"
+msgstr "Expiration du résultat"
+
+msgid "This link is invalid, expired, revoked or already used."
+msgstr "Ce lien est invalide, expiré, révoqué ou déjà utilisé."
+
+msgid "The result itself is not available (not retained, expired or not granted); this page shows metadata only."
+msgstr "Le résultat lui-même n'est pas disponible (non conservé, expiré ou non accordé) ; cette page n'affiche que les métadonnées."
+
+msgid "Result rows are shown only through a delegated link; this page shows metadata only."
+msgstr "Les lignes de résultat ne sont affichées que via un lien délégué ; cette page n'affiche que les métadonnées."

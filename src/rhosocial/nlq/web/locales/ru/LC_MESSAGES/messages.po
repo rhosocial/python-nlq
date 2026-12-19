@@ -89,3 +89,30 @@ msgstr "Зарегистрировать"
 
 msgid "Back to the portal"
 msgstr "Вернуться на портал"
+
+msgid "Delegated result"
+msgstr "Делегированный результат"
+
+msgid "This one-time page was opened with a delegated link. It shows only what the link was issued for."
+msgstr "Эта одноразовая страница открыта по делегированной ссылке. Она показывает только то, на что была выдана ссылка."
+
+msgid "Purpose"
+msgstr "Назначение"
+
+msgid "Scopes"
+msgstr "Области доступа"
+
+msgid "Job"
+msgstr "Задание"
+
+msgid "Result expires"
+msgstr "Срок действия результата"
+
+msgid "This link is invalid, expired, revoked or already used."
+msgstr "Эта ссылка недействительна, истекла, отозвана или уже использована."
+
+msgid "The result itself is not available (not retained, expired or not granted); this page shows metadata only."
+msgstr "Сам результат недоступен (не сохранён, истёк или не разрешён); эта страница показывает только метаданные."
+
+msgid "Result rows are shown only through a delegated link; this page shows metadata only."
+msgstr "Строки результата показываются только по делегированной ссылке; эта страница показывает только метаданные."
