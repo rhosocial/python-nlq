@@ -1104,3 +1104,26 @@ def test_pkce_challenge_is_s256() -> None:
     expected = base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
     assert pkce.challenge == expected
     assert pkce.method == "S256"
+
+
+async def test_shared_asset_base_url_is_configurable(
+    async_storage: AsyncNlqStorageModule, cipher: CredentialCipher
+) -> None:
+    session = make_session(make_identity())
+    local = build_app(storage=async_storage, cipher=cipher)
+    async with web_client(local, session=session) as client:
+        page = await client.get("/")
+        assert page.status_code == 200
+        assert "/static/webui/tokens.css" in page.text
+        assert "/static/webui/base.css" in page.text
+
+    cdn = build_app(
+        storage=async_storage,
+        cipher=cipher,
+        config=make_config(NLQ_WEB_ASSET_BASE_URL="https://cdn.example.test/webui"),
+    )
+    async with web_client(cdn, session=session) as client:
+        page = await client.get("/")
+        assert page.status_code == 200
+        assert "https://cdn.example.test/webui/tokens.css" in page.text
+        assert "/static/webui/tokens.css" not in page.text
