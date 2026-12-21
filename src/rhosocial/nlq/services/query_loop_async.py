@@ -10,8 +10,6 @@ builder, ledger and error vocabulary.
 
 from __future__ import annotations
 
-from rhosocial.llm_center.services.async_ import AsyncChatService
-
 from ..contracts.clarification import (
     LinkedQuery,
     LoopIssue,
@@ -19,6 +17,7 @@ from ..contracts.clarification import (
     QueryLoopResult,
     QueryLoopRound,
 )
+from ..contracts.completion import AsyncChatPort
 from ..contracts.plan import QueryPlan
 from ..contracts.result import QueryResult
 from ..contracts.schema import SchemaSnapshot
@@ -40,7 +39,7 @@ class AsyncQueryLoop:
     def __init__(
         self,
         connections: AsyncConnectionService,
-        chat: AsyncChatService,
+        chat: AsyncChatPort,
         *,
         model: str | None = None,
         max_output_tokens: int = 2_048,
@@ -61,7 +60,7 @@ class AsyncQueryLoop:
         return self._connections
 
     @property
-    def chat(self) -> AsyncChatService:
+    def chat(self) -> AsyncChatPort:
         return self._chat
 
     @property

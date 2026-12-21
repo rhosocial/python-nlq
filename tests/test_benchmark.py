@@ -583,14 +583,10 @@ def test_cli_models_splits_and_refuses_empty() -> None:
         cli.models(" , ")
 
 
-def test_chat_factory_builds_one_descriptor_per_model() -> None:
+def test_chat_factory_builds_one_model_per_id() -> None:
     catalog = BenchmarkChatFactory().catalog(("model-a", "model-b"))
-    assert [descriptor.id for descriptor in catalog.models] == ["model-a", "model-b"]
-    assert [descriptor.upstream_model for descriptor in catalog.models] == [
-        "model-a",
-        "model-b",
-    ]
-    assert catalog.models[0].price.version == catalog.models[1].price.version
+    assert [model.id for model in catalog.models] == ["model-a", "model-b"]
+    assert catalog.by_id["model-a"].sampling == frozenset()
 
 
 def test_sqlite_connection_helper_keeps_its_path(tmp_path: Path) -> None:

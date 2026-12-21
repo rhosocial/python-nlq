@@ -17,9 +17,9 @@ from typing import Any
 
 from rhosocial.activerecord.backend.options import ExecutionOptions
 from rhosocial.activerecord.backend.schema import StatementType
-from rhosocial.llm_center.services.async_ import AsyncChatService
 
 from ..contracts.clarification import ClarifyInput, DraftAssessment, QueryDraft, QueryLoopTrace
+from ..contracts.completion import AsyncChatPort
 from ..contracts.errors import (
     DuplicateNamedQueryError,
     ExecutionNotFoundError,
@@ -74,7 +74,7 @@ class AsyncQueryService:
     def __init__(
         self,
         connections: AsyncConnectionService,
-        chat: AsyncChatService,
+        chat: AsyncChatPort,
         storage: AsyncNlqStorageModule,
         *,
         default_model: str | None = None,
@@ -116,7 +116,7 @@ class AsyncQueryService:
         return self._connections
 
     @property
-    def chat(self) -> AsyncChatService:
+    def chat(self) -> AsyncChatPort:
         return self._chat
 
     @property

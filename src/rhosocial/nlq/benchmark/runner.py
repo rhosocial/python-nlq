@@ -11,7 +11,7 @@ compares its answer with the reference answer of the case.
 Nothing about the model execution path changes here. The only benchmark-specific
 pieces are around it:
 
-* :class:`MeteredChatService` fixes sampling parameters (temperature 0 only when
+* :class:`MeteredChatPort` fixes sampling parameters (temperature 0 only when
   the model declares support for it), bounds the request deadline and sums the
   usage, cost and bindings of every served call;
 * the gold statement runs through the read-only reference connection, never
@@ -34,10 +34,14 @@ from pathlib import Path
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
-from rhosocial.llm_center.contracts.models import ChatRequest, ChatResponse
-from rhosocial.llm_center.services.chat import ChatService
 
 from .. import __version__
+from ..contracts.completion import (
+    ChatCatalog,
+    ChatCompletion,
+    ChatCompletionRequest,
+    ChatPort,
+)
 from ..contracts.plan import QueryPlan
 from ..contracts.schema import SchemaSnapshot
 from ..engine.clock import Clock, MonotonicClock
@@ -77,28 +81,28 @@ class MeteredUsage(BaseModel):
     bindings: tuple[str, ...] = ()
 
     @classmethod
-    def from_responses(cls, responses: Sequence[ChatResponse]) -> MeteredUsage:
-        """Sum usage and cost across responses, keeping bindings unique."""
+    def from_completions(cls, completions: Sequence[ChatCompletion]) -> MeteredUsage:
+        """Sum usage and cost across completions, keeping bindings unique."""
         amount = Decimal("0")
         currency = ""
         price_versions: list[str] = []
         bindings: list[str] = []
-        for response in responses:
-            amount += response.cost.amount
-            currency = response.cost.currency or currency
-            if response.cost.price_version not in price_versions:
-                price_versions.append(response.cost.price_version)
+        for completion in completions:
+            amount += completion.cost.amount
+            currency = completion.cost.currency or currency
+            if completion.cost.price_version not in price_versions:
+                price_versions.append(completion.cost.price_version)
             binding = (
-                f"{response.binding.provider}/{response.binding.model}"
-                f"@{response.binding.revision}"
+                f"{completion.binding.provider}/{completion.binding.model}"
+                f"@{completion.binding.revision}"
             )
             if binding not in bindings:
                 bindings.append(binding)
         return cls(
-            calls=len(responses),
-            input_tokens=sum(response.usage.input_tokens for response in responses),
-            output_tokens=sum(response.usage.output_tokens for response in responses),
-            reasoning_tokens=sum(response.usage.reasoning_tokens for response in responses),
+            calls=len(completions),
+            input_tokens=sum(completion.usage.input_tokens for completion in completions),
+            output_tokens=sum(completion.usage.output_tokens for completion in completions),
+            reasoning_tokens=sum(completion.usage.reasoning_tokens for completion in completions),
             cost_amount=amount,
             cost_currency=currency,
             price_versions=tuple(price_versions),
@@ -106,33 +110,36 @@ class MeteredUsage(BaseModel):
         )
 
 
-class MeteredChatService(ChatService):
-    """A chat service view that fixes sampling, bounds the deadline and meters calls.
+class MeteredChatPort:
+    """A chat Port view that fixes sampling, bounds the deadline and meters calls.
 
-    It delegates to the wrapped service; the fixed temperature is only injected
+    It delegates to the wrapped Port; the fixed temperature is only injected
     when the runner decided the model supports it, and the deadline always is.
     """
 
     def __init__(
         self,
-        service: ChatService,
+        port: ChatPort,
         *,
         temperature: float | None = None,
         seed: int | None = None,
         deadline_ms: int | None = None,
     ) -> None:
-        super().__init__(service.catalog, service.provider)
-        self._service = service
+        self._port = port
         self._temperature = temperature
         self._seed = seed
         self._deadline_ms = deadline_ms
-        self._responses: list[ChatResponse] = []
+        self._completions: list[ChatCompletion] = []
+
+    @property
+    def catalog(self) -> ChatCatalog:
+        return self._port.catalog
 
     @property
     def temperature(self) -> float | None:
         return self._temperature
 
-    def complete(self, request: ChatRequest, *, trace_id: str = "") -> ChatResponse:
+    def complete(self, request: ChatCompletionRequest) -> ChatCompletion:
         """One call with the fixed parameters applied where the request allows."""
         updates: dict[str, Any] = {}
         if self._temperature is not None:
@@ -142,14 +149,14 @@ class MeteredChatService(ChatService):
         if self._deadline_ms is not None:
             updates["deadline_ms"] = self._deadline_ms
         effective = request.model_copy(update=updates) if updates else request
-        response = self._service.complete(effective, trace_id=trace_id)
-        self._responses.append(response)
-        return response
+        completion = self._port.complete(effective)
+        self._completions.append(completion)
+        return completion
 
     def drain(self) -> MeteredUsage:
         """The usage of the calls since the last drain, then forget them."""
-        responses, self._responses = self._responses, []
-        return MeteredUsage.from_responses(responses)
+        completions, self._completions = self._completions, []
+        return MeteredUsage.from_completions(completions)
 
 
 class PlanNormalizer:
@@ -187,7 +194,7 @@ class BenchmarkRunner:
 
     def __init__(
         self,
-        chat_service: ChatService,
+        chat_port: ChatPort,
         *,
         repeats: int = 1,
         max_output_tokens: int = 2_048,
@@ -210,7 +217,7 @@ class BenchmarkRunner:
             raise ValueError("case_timeout_seconds must be positive")
         if statement_timeout_seconds <= 0:
             raise ValueError("statement_timeout_seconds must be positive")
-        self._chat = chat_service
+        self._chat = chat_port
         self._repeats = repeats
         self._max_output_tokens = max_output_tokens
         self._temperature = temperature
@@ -311,8 +318,8 @@ class BenchmarkRunner:
     ) -> tuple[CaseOutcome, ...]:
         """Every repeat of every case for one model hint."""
         descriptor = self._chat.catalog.by_id[hint]
-        supported: tuple[str, ...] = tuple(descriptor.capabilities.sampling)
-        metered = MeteredChatService(
+        supported: frozenset[str] = descriptor.sampling
+        metered = MeteredChatPort(
             self._chat,
             temperature=self._temperature if "temperature" in supported else None,
             seed=self._seed if "seed" in supported else None,
@@ -344,7 +351,7 @@ class BenchmarkRunner:
         case: BenchmarkCase,
         repeat_index: int,
         generator: PlanGenerator,
-        metered: MeteredChatService,
+        metered: MeteredChatPort,
         schema: SchemaSnapshot,
         executor: PlanExecutor,
         reference: ReferenceResult,

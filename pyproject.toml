@@ -42,6 +42,10 @@ web = [
     "PyJWT[crypto]>=2.8",
     "httpx>=0.27",
 ]
+# The `local` identity system: the bundled rhosocial-user application.
+local-identity = [
+    "rhosocial-user",
+]
 dev = [
     "pytest",
     "pytest-asyncio",
@@ -109,6 +113,12 @@ ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
 module = ["mcp.*", "rhosocial.agentplane.*"]
+ignore_missing_imports = true
+
+# The optional local identity system is rhosocial-user, installed from source
+# without a py.typed marker; the import is real only in ``local`` mode.
+[[tool.mypy.overrides]]
+module = ["rhosocial.user.*"]
 ignore_missing_imports = true
 
 # ActiveRecord's models are assembled by metaclasses and mixins; following its
