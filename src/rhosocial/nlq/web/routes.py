@@ -27,7 +27,7 @@ import logging
 import secrets
 from pathlib import Path
 from typing import Any, cast
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
 from fastapi import FastAPI, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
@@ -35,7 +35,7 @@ from fastapi.staticfiles import StaticFiles
 from jinja2 import Environment
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError, field_validator
 from rhosocial.agentplane.shell.web.base import Page, environment, render_page
-from rhosocial.webui import WebUiAssets
+from rhosocial.webui import WebUIAssets
 
 from ..app.config import NlqConfig
 from ..app.scopes import NlqScopes
@@ -76,6 +76,7 @@ from ..services.queries_async import AsyncQueryService
 from .csrf import CsrfProtector, CsrfRejectedError
 from .i18n import WebI18n
 from .identity import IdentityError, IdentityProvider, LoginTransaction, Pkce, WebIdentity
+from .local_identity import LocalWebIdentity
 from .session import Clock, SessionCodec, SessionCookie, SignedCookie, SystemClock, WebSession
 
 logger = logging.getLogger(__name__)
@@ -302,6 +303,7 @@ class WebRoutes:
         *,
         config: NlqConfig,
         identity: IdentityProvider | None,
+        local_identity: LocalWebIdentity | None = None,
         connections: AsyncConnectionService | None = None,
         queries: AsyncQueryService | None = None,
         delegated: AsyncDelegatedLinkService | None = None,
@@ -311,22 +313,39 @@ class WebRoutes:
     ) -> None:
         self._config = config
         self._identity = identity
+        self._local_identity = local_identity
         self._connections = connections
         self._queries = queries
         self._delegated = delegated
         self._clock = clock or SystemClock()
         self._i18n = i18n or WebI18n.discover()
         self._templates = templates or WebTemplates(self._i18n)
-        self._session_codec = SessionCodec(
-            config.web_session_key,
-            max_age_seconds=config.web_session_max_age_seconds,
-            clock=self._clock,
-        )
-        self._session_cookie = SessionCookie(
-            self._session_codec,
-            secure=SessionCookie.secure_for(config.public_base_url),
-        )
-        self._login_signer = SignedCookie(config.web_session_key, clock=self._clock)
+        if local_identity is not None:
+            # The identity application owns the browser session: no second
+            # cookie, no HMAC key of our own in this mode.
+            self._session_codec: SessionCodec | None = None
+            self._session_cookie: SessionCookie | None = None
+            self._login_signer: SignedCookie | None = None
+        else:
+            self._session_codec = SessionCodec(
+                config.web_session_key,
+                max_age_seconds=config.web_session_max_age_seconds,
+                clock=self._clock,
+            )
+            self._session_cookie = SessionCookie(
+                self._session_codec,
+                secure=SessionCookie.secure_for(config.public_base_url),
+            )
+            self._login_signer = SignedCookie(config.web_session_key, clock=self._clock)
+
+    @property
+    def local_identity(self) -> LocalWebIdentity | None:
+        """The rhosocial-user session reader, when this deployment selected local."""
+        return self._local_identity
+
+    @property
+    def identity_system(self) -> str:
+        return "local" if self._local_identity is not None else "agentplane"
 
     # ---- assembly ----------------------------------------------------------
 
@@ -334,7 +353,7 @@ class WebRoutes:
         """Register the static directory, the pages and the page-level handlers."""
         app.mount(
             self.WEBUI_PREFIX,
-            StaticFiles(directory=str(WebUiAssets.static_directory())),
+            StaticFiles(directory=str(WebUIAssets.static_directory())),
             name="webui",
         )
         app.mount(
@@ -379,8 +398,15 @@ class WebRoutes:
         max_age: int | None = None,
     ) -> Response:
         """Start the OIDC code flow (``max_age=0`` forces a step-up login)."""
+        if self._local_identity is not None:
+            # The identity application owns the sign-in page; this surface only
+            # sends the browser there and comes back to the requested path.
+            return RedirectResponse(
+                self.local_login_redirect(next_path, step_up=max_age is not None),
+                status_code=303,
+            )
         if self._identity is None:
-            return self.error_page(
+            return await self.error_page(
                 request,
                 status=503,
                 code="service_unavailable",
@@ -400,6 +426,7 @@ class WebRoutes:
             max_age=None if max_age is None else max(0, min(max_age, 86_400)),
         )
         response = RedirectResponse(url, status_code=303)
+        assert self._login_signer is not None
         response.headers.append(
             "set-cookie",
             self.cookie(
@@ -418,16 +445,20 @@ class WebRoutes:
         error: str = "",
     ) -> Response:
         """Verify the login transaction, exchange the code, open the session."""
+        if self._local_identity is not None:
+            # The identity application completes its own login; there is no
+            # NLQ-issued session to open here.
+            return RedirectResponse("/", status_code=303)
         transaction = self.login_transaction(request)
         if transaction is None:
-            return self.error_page(
+            return await self.error_page(
                 request,
                 status=400,
                 code="invalid_login",
                 message=self.translate(request, "The login could not be completed. Start again."),
             )
         if error or not code or not hmac.compare_digest(state, transaction.state):
-            response = self.error_page(
+            response = await self.error_page(
                 request,
                 status=400,
                 code="invalid_login",
@@ -436,7 +467,7 @@ class WebRoutes:
             response.headers.append("set-cookie", self.clear_cookie(self.LOGIN_COOKIE))
             return response
         if self._identity is None:
-            return self.error_page(
+            return await self.error_page(
                 request,
                 status=503,
                 code="service_unavailable",
@@ -449,6 +480,7 @@ class WebRoutes:
         )
         session = self.new_session(identity, language=self.language_tag(request))
         response = RedirectResponse(transaction.next_path, status_code=303)
+        assert self._session_cookie is not None
         response.headers.append("set-cookie", self._session_cookie.set_header(session))
         response.headers.append(
             "set-cookie",
@@ -464,7 +496,7 @@ class WebRoutes:
 
     async def logout(self, request: Request) -> Response:
         """Close the session; every state-changing request checks CSRF first."""
-        session = self.session(request)
+        session = await self.session(request)
         form = await request.form()
         CsrfProtector.require(
             session,
@@ -472,7 +504,16 @@ class WebRoutes:
             header_token=request.headers.get(CsrfProtector.HEADER),
         )
         response = RedirectResponse("/", status_code=303)
-        response.headers.append("set-cookie", self._session_cookie.clear_header())
+        if self._local_identity is not None:
+            # Only the browser's copy is cleared; revoking the identity
+            # application's session stays that application's job.
+            response.headers.append(
+                "set-cookie",
+                self.clear_cookie(self._local_identity.session_cookie),
+            )
+        else:
+            assert self._session_cookie is not None
+            response.headers.append("set-cookie", self._session_cookie.clear_header())
         return response
 
     async def language(
@@ -506,6 +547,7 @@ class WebRoutes:
         )
 
     def login_transaction(self, request: Request) -> LoginTransaction | None:
+        assert self._login_signer is not None
         raw = self._login_signer.verify(
             request.cookies.get(self.LOGIN_COOKIE),
             max_age_seconds=self.LOGIN_MAX_AGE_SECONDS,
@@ -516,6 +558,20 @@ class WebRoutes:
             return LoginTransaction.model_validate_json(raw)
         except ValueError:
             return None
+
+    def return_url(self, path: str) -> str:
+        """An absolute URL of this application, when its public base is known."""
+        base = self._config.base_url()
+        return f"{base}{path}" if base else path
+
+    def local_login_redirect(self, next_path: str, *, step_up: bool = False) -> str:
+        """The identity application's sign-in page, carrying the return target."""
+        base = self._config.identity_login_url or "/"
+        params: dict[str, str] = {"next": self.return_url(self.safe_next(next_path))}
+        if step_up:
+            params["max_age"] = "0"
+        separator = "&" if "?" in base else "?"
+        return f"{base}{separator}{urlencode(params)}"
 
     # ---- delegated links ---------------------------------------------------
 
@@ -573,19 +629,19 @@ class WebRoutes:
     # ---- developer pages ---------------------------------------------------
 
     async def index(self, request: Request) -> Response:
-        session = self.require_session(self.session(request), next_path=request.url.path)
+        session = self.require_session(await self.session(request), next_path=request.url.path)
         return self.render(request, "index.html", session=session)
 
     async def query_page(self, request: Request) -> Response:
         session = self.require_scope(
-            self.session(request), NlqScopes.QUERY_INVOKE, next_path=request.url.path
+            await self.session(request), NlqScopes.QUERY_INVOKE, next_path=request.url.path
         )
         return self.query_screen(request, session)
 
     async def query_submit(self, request: Request) -> Response:
         """One question in, one typed answer out -- never a chat loop."""
         session = self.require_scope(
-            self.session(request), NlqScopes.QUERY_INVOKE, next_path="/query"
+            await self.session(request), NlqScopes.QUERY_INVOKE, next_path="/query"
         )
         form = await request.form()
         CsrfProtector.require(
@@ -647,7 +703,7 @@ class WebRoutes:
         offset: int = Query(default=0, ge=0),
     ) -> Response:
         """The caller's own execution rows, newest first."""
-        session = self.require_session(self.session(request), next_path=request.url.path)
+        session = self.require_session(await self.session(request), next_path=request.url.path)
         page = await self.require_queries().list_executions(
             principal=session.principal, limit=limit, offset=offset
         )
@@ -664,7 +720,7 @@ class WebRoutes:
 
     async def execution_detail(self, request: Request, execution_id: int) -> Response:
         """One execution's metadata; another principal's needs the read scope."""
-        session = self.require_session(self.session(request), next_path=request.url.path)
+        session = self.require_session(await self.session(request), next_path=request.url.path)
         view = await self.require_queries().get_execution(execution_id)
         if not session.has_scope(NlqScopes.EXECUTIONS_READ) and not self.owns(session, view):
             raise ForbiddenPageError(NlqScopes.EXECUTIONS_READ)
@@ -691,7 +747,7 @@ class WebRoutes:
     ) -> Response:
         """List stored connections and offer the registration form."""
         session = self.require_scope(
-            self.session(request), NlqScopes.CONNECTIONS_ADMIN, next_path=request.url.path
+            await self.session(request), NlqScopes.CONNECTIONS_ADMIN, next_path=request.url.path
         )
         listing = await self.require_connections().list(limit=limit, offset=offset)
         return self.connections_screen(
@@ -707,7 +763,7 @@ class WebRoutes:
     async def admin_register(self, request: Request) -> Response:
         """Register one connection; the credential is accepted, never echoed."""
         session = self.require_scope(
-            self.session(request), NlqScopes.CONNECTIONS_ADMIN, next_path="/admin/connections"
+            await self.session(request), NlqScopes.CONNECTIONS_ADMIN, next_path="/admin/connections"
         )
         form = await request.form()
         CsrfProtector.require(
@@ -756,7 +812,7 @@ class WebRoutes:
     ) -> Response:
         """Every principal's execution rows; needs the execution read scope."""
         session = self.require_scope(
-            self.session(request), NlqScopes.EXECUTIONS_READ, next_path=request.url.path
+            await self.session(request), NlqScopes.EXECUTIONS_READ, next_path=request.url.path
         )
         page = await self.require_queries().list_executions(limit=limit, offset=offset)
         return self.render(
@@ -842,7 +898,7 @@ class WebRoutes:
             media_type=page.content_type,
         )
 
-    def error_page(
+    async def error_page(
         self,
         request: Request,
         *,
@@ -857,7 +913,7 @@ class WebRoutes:
             request,
             "error.html",
             status=status,
-            session=session if session is not None else self.session(request),
+            session=session if session is not None else await self.session(request),
             code=code,
             message=message,
             action_href=action_href,
@@ -868,6 +924,11 @@ class WebRoutes:
 
     async def login_required(self, request: Request, exc: Exception) -> Response:
         assert isinstance(exc, LoginRequiredError)
+        if self._local_identity is not None:
+            return RedirectResponse(
+                self.local_login_redirect(exc.next_path),
+                status_code=303,
+            )
         return RedirectResponse(
             f"/login?next={quote(exc.next_path, safe='')}",
             status_code=303,
@@ -875,7 +936,7 @@ class WebRoutes:
 
     async def forbidden(self, request: Request, exc: Exception) -> Response:
         assert isinstance(exc, ForbiddenPageError)
-        return self.error_page(
+        return await self.error_page(
             request,
             status=403,
             code="forbidden",
@@ -888,20 +949,25 @@ class WebRoutes:
 
     async def step_up_required(self, request: Request, exc: Exception) -> Response:
         assert isinstance(exc, StepUpRequiredError)
-        return self.error_page(
+        action_href = (
+            self.local_login_redirect(exc.next_path, step_up=True)
+            if self._local_identity is not None
+            else f"/login?max_age=0&next={quote(exc.next_path, safe='')}"
+        )
+        return await self.error_page(
             request,
             status=403,
             code="step_up_required",
             message=self.translate(
                 request, "Step-up authentication is required for this operation."
             ),
-            action_href=f"/login?max_age=0&next={quote(exc.next_path, safe='')}",
+            action_href=action_href,
             action_label=self.translate(request, "Sign in again"),
         )
 
     async def csrf_rejected(self, request: Request, exc: Exception) -> Response:
         assert isinstance(exc, CsrfRejectedError)
-        return self.error_page(
+        return await self.error_page(
             request,
             status=403,
             code="csrf_rejected",
@@ -914,7 +980,7 @@ class WebRoutes:
     async def identity_error(self, request: Request, exc: Exception) -> Response:
         assert isinstance(exc, IdentityError)
         logger.warning("web login failed: %s", exc)
-        return self.error_page(
+        return await self.error_page(
             request,
             status=502,
             code="identity_error",
@@ -923,7 +989,7 @@ class WebRoutes:
 
     async def nlq_error(self, request: Request, exc: Exception) -> Response:
         assert isinstance(exc, NlqError)
-        return self.error_page(
+        return await self.error_page(
             request,
             status=PageErrorMapping.status(exc),
             code=exc.code,
@@ -932,7 +998,10 @@ class WebRoutes:
 
     # ---- request helpers ---------------------------------------------------
 
-    def session(self, request: Request) -> WebSession | None:
+    async def session(self, request: Request) -> WebSession | None:
+        if self._local_identity is not None:
+            return await self._local_identity.session(request.cookies)
+        assert self._session_codec is not None
         return self._session_codec.verify(request.cookies.get(SessionCookie.NAME))
 
     def language_tag(self, request: Request) -> str:
@@ -980,7 +1049,7 @@ class WebRoutes:
 
     def require_fresh(self, session: WebSession, *, next_path: str) -> None:
         """Refuse an operation whose authentication is older than the window."""
-        if not session.is_fresh(self._clock.now(), self._config.web_step_up_seconds):
+        if not session.is_stepped_up(self._clock.now(), self._config.web_step_up_seconds):
             raise StepUpRequiredError(next_path)
 
     def cookie(self, name: str, value: str, *, max_age: int, http_only: bool = True) -> str:

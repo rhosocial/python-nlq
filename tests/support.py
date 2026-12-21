@@ -29,6 +29,13 @@ from rhosocial.llm_center.providers.base import (
 from rhosocial.llm_center.services.async_ import AsyncChatService
 from rhosocial.llm_center.services.chat import ChatService
 
+from rhosocial.nlq.app.providers.llm_center import LlmCenterWire
+from rhosocial.nlq.contracts.completion import (
+    ChatCatalog,
+    ChatCompletion,
+    ChatCompletionRequest,
+    ChatModel,
+)
 from rhosocial.nlq.contracts.plan import QueryPlan
 from rhosocial.nlq.contracts.principal import PrincipalKey
 from rhosocial.nlq.contracts.schema import ColumnSchema, SchemaSnapshot, TableSchema
@@ -205,18 +212,66 @@ class FakeAsyncProvider:
         raise NotImplementedError("the plan generator never streams")
 
 
+def chat_catalog(catalog: ModelCatalog) -> ChatCatalog:
+    """Project an llm-center catalog onto NLQ's Port catalog."""
+    return ChatCatalog(
+        models=tuple(
+            ChatModel(id=descriptor.id, sampling=frozenset(descriptor.capabilities.sampling))
+            for descriptor in catalog.models
+        )
+    )
+
+
+class FakeChatPort:
+    """A synchronous ChatPort over the scripted llm-center chat service.
+
+    The Port is the production seam; this fake keeps the old scripted provider
+    behavior by translating to and from the public wire contracts in process.
+    """
+
+    def __init__(self, service: ChatService) -> None:
+        self._service = service
+        self._catalog = chat_catalog(service.catalog)
+
+    @property
+    def catalog(self) -> ChatCatalog:
+        return self._catalog
+
+    def complete(self, request: ChatCompletionRequest) -> ChatCompletion:
+        response = self._service.complete(LlmCenterWire.to_request(request))
+        return LlmCenterWire.from_response(response)
+
+
+class FakeAsyncChatPort:
+    """The asynchronous twin of :class:`FakeChatPort`."""
+
+    def __init__(self, service: AsyncChatService) -> None:
+        self._service = service
+        self._catalog = chat_catalog(service.catalog)
+
+    @property
+    def catalog(self) -> ChatCatalog:
+        return self._catalog
+
+    async def complete(self, request: ChatCompletionRequest) -> ChatCompletion:
+        response = await self._service.complete(LlmCenterWire.to_request(request))
+        return LlmCenterWire.from_response(response)
+
+
 def sync_chat_service(
     provider: FakeProvider, descriptor: ModelDescriptor | None = None
-) -> ChatService:
-    """A chat service over one fake model and provider."""
-    return ChatService(ModelCatalog(((descriptor or model_descriptor()),)), provider)
+) -> FakeChatPort:
+    """A chat Port over one fake model and provider."""
+    return FakeChatPort(ChatService(ModelCatalog(((descriptor or model_descriptor()),)), provider))
 
 
 def async_chat_service(
     provider: FakeAsyncProvider, descriptor: ModelDescriptor | None = None
-) -> AsyncChatService:
+) -> FakeAsyncChatPort:
     """The asynchronous twin of :func:`sync_chat_service`."""
-    return AsyncChatService(ModelCatalog(((descriptor or model_descriptor()),)), provider)
+    return FakeAsyncChatPort(
+        AsyncChatService(ModelCatalog(((descriptor or model_descriptor()),)), provider)
+    )
 
 
 def user_text(call: ProviderCall) -> str:

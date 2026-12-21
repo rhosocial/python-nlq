@@ -25,6 +25,7 @@ from rhosocial.agentplane.registry import (
 from .. import __version__
 from ..contracts.connection import BACKEND_NAMES
 from ..contracts.delegation import DelegatedScopePolicy
+from ..identity.system import IdentitySystem
 from .config import NlqConfig
 from .scopes import NlqScopes
 
@@ -104,6 +105,15 @@ class NlqManifest:
         return tuple(sorted(names))
 
     @classmethod
+    def identity_system(cls, config: NlqConfig) -> IdentitySystem:
+        """The deployment's one identity system, as the manifest describes it."""
+        return IdentitySystem.from_mode(
+            config.identity_system,
+            keycloak_issuer=config.keycloak_issuer,
+            audience=config.audience,
+        )
+
+    @classmethod
     def build(
         cls,
         config: NlqConfig,
@@ -141,10 +151,7 @@ class NlqManifest:
             owner=OwnerDescriptor(name="Rho Social", contact="dev@rhosocial.org"),
             entry_points=entry_points,
             health=health,
-            identity={
-                "audience": config.audience,
-                "principal_types": ["user", "service"],
-            },
+            identity=cls.identity_system(config).manifest_descriptor(),
             permissions=cls.permissions(),
             capabilities={
                 "surfaces": list(surfaces),
@@ -190,6 +197,7 @@ class ManifestDoctor:
                 cls.permission_check(manifest),
                 cls.action_scope_check(manifest, spec_list),
                 cls.surface_check(config, manifest, spec_list),
+                cls.identity_check(config, manifest),
                 cls.entry_point_check(config, manifest),
                 cls.language_check(manifest),
             )
@@ -242,6 +250,17 @@ class ManifestDoctor:
             name="surfaces",
             ok=ok,
             detail="" if ok else f"declared={sorted(declared)} mounted={sorted(expected)}",
+        )
+
+    @staticmethod
+    def identity_check(config: NlqConfig, manifest: AppManifest) -> DoctorCheck:
+        expected = NlqManifest.identity_system(config).manifest_descriptor()
+        declared = dict(manifest.identity)
+        ok = declared == expected
+        return DoctorCheck(
+            name="identity",
+            ok=ok,
+            detail="" if ok else f"declared={declared} expected={expected}",
         )
 
     @staticmethod

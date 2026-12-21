@@ -15,6 +15,12 @@ from pydantic import BaseModel, ConfigDict, Field
 
 PrincipalType = Literal["user", "service"]
 
+#: Issuer of every principal authenticated by the local identity system.
+#: A fixed namespace (``local:<app id>``), never an HTTP origin: the local
+#: identity application is not an OAuth authorization server. Existing
+#: principal rows keep their shape -- only issuer/subject values differ per mode.
+LOCAL_IDENTITY_ISSUER = "local:nlq"
+
 
 class PrincipalKey(BaseModel):
     """One authenticated caller, reduced to what the service may persist."""
@@ -36,14 +42,39 @@ class PrincipalKey(BaseModel):
         )
 
     @classmethod
+    def from_local_user(
+        cls,
+        user_id: int | str,
+        *,
+        client_id: str = "",
+        issuer: str = LOCAL_IDENTITY_ISSUER,
+    ) -> PrincipalKey:
+        """Project a rhosocial-user account onto the opaque stored key."""
+        return cls(
+            issuer=issuer,
+            subject=str(user_id),
+            principal_type="user",
+            client_id=client_id,
+        )
+
+    @classmethod
     def from_identity(cls, identity: Any) -> PrincipalKey:
-        """Project an agentplane principal onto the opaque stored key."""
+        """Project an agentplane principal onto the opaque stored key.
+
+        ``principal_type`` mirrors the verified ``Principal.kind``: whether the
+        presenter is a user or a service is decided while verifying the
+        credential, never taken from a token claim. The key is the principal's
+        ``effective_subject`` -- ``subject`` for a user, ``client_id`` for a
+        service, because a service token's ``sub`` names the service-account
+        user that the client owns while the client is the party that acts.
+        """
         claims = dict(getattr(identity, "claims", {}) or {})
-        declared = claims.get("principal_type")
-        principal_type: PrincipalType = "service" if declared == "service" else "user"
-        subject = str(getattr(identity, "subject", "") or "")
-        if principal_type == "service":
-            subject = str(getattr(identity, "client_id", "") or "") or subject
+        principal_type: PrincipalType = (
+            "service" if getattr(identity, "kind", "user") == "service" else "user"
+        )
+        subject = str(getattr(identity, "effective_subject", "") or "")
+        if not subject:
+            subject = str(getattr(identity, "subject", "") or "")
         return cls(
             issuer=str(getattr(identity, "issuer", "") or claims.get("iss") or "unknown"),
             subject=subject,

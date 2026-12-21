@@ -28,9 +28,16 @@ DEFAULT_ACQUIRE_TIMEOUT_SECONDS = 30.0
 class NlqStorageModule:
     """Operational state behind one synchronous activerecord pool."""
 
-    def __init__(self, pool: BackendPool, *, schema: str | None = SCHEMA) -> None:
+    def __init__(
+        self,
+        pool: BackendPool,
+        *,
+        schema: str | None = SCHEMA,
+        backend_factory: Callable[[], Any] | None = None,
+    ) -> None:
         self._pool = pool
         self._schema = schema
+        self._backend_factory = backend_factory
 
     @classmethod
     def create(
@@ -45,11 +52,16 @@ class NlqStorageModule:
         pool = BackendPool.create(
             PoolConfig(min_size=min_size, max_size=max_size, backend_factory=backend_factory)
         )
-        return cls(pool, schema=schema)
+        return cls(pool, schema=schema, backend_factory=backend_factory)
 
     @property
     def pool(self) -> BackendPool:
         return self._pool
+
+    @property
+    def backend_factory(self) -> Callable[[], Any] | None:
+        """The factory of this database, for a sibling connection to the same store."""
+        return self._backend_factory
 
     @property
     def schema(self) -> str | None:
@@ -113,9 +125,16 @@ class NlqStorageModule:
 class AsyncNlqStorageModule:
     """Operational state behind one asynchronous activerecord pool."""
 
-    def __init__(self, pool: AsyncBackendPool, *, schema: str | None = SCHEMA) -> None:
+    def __init__(
+        self,
+        pool: AsyncBackendPool,
+        *,
+        schema: str | None = SCHEMA,
+        backend_factory: Callable[[], Any] | None = None,
+    ) -> None:
         self._pool = pool
         self._schema = schema
+        self._backend_factory = backend_factory
 
     @classmethod
     async def create(
@@ -130,11 +149,16 @@ class AsyncNlqStorageModule:
         pool = await AsyncBackendPool.create(
             PoolConfig(min_size=min_size, max_size=max_size, backend_factory=backend_factory)
         )
-        return cls(pool, schema=schema)
+        return cls(pool, schema=schema, backend_factory=backend_factory)
 
     @property
     def pool(self) -> AsyncBackendPool:
         return self._pool
+
+    @property
+    def backend_factory(self) -> Callable[[], Any] | None:
+        """The factory of this database, for a sibling connection to the same store."""
+        return self._backend_factory
 
     @property
     def schema(self) -> str | None:

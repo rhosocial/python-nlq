@@ -2,9 +2,9 @@
 
 """Command line of the benchmark harness: ``run``, ``report`` and ``list``.
 
-The CLI is wiring only: it parses typed arguments, builds the llm-center chat
-service from the deployment environment (``LLM_CENTER_*`` variables, as the
-lightweight llm-center CLI does), calls :class:`BenchmarkRunner` and writes the
+The CLI is wiring only: it parses typed arguments, builds the chat Port over
+the configured llm-center REST deployment (``NLQ_LLM_CENTER_*`` settings, whose
+credential is an injected secret), calls :class:`BenchmarkRunner` and writes the
 two renderings of the record. No model is hardcoded: ``--models`` is the list.
 """
 
@@ -14,53 +14,36 @@ import argparse
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
-from rhosocial.llm_center.app.config import LlmCenterConfig
-from rhosocial.llm_center.contracts.catalog import ModelCatalog
-from rhosocial.llm_center.providers.registry import ProviderRegistry
-from rhosocial.llm_center.services.chat import ChatService
-
+from ..app.config import NlqConfig
+from ..app.providers.llm_center import LlmCenterChatProvider
+from ..contracts.completion import ChatCatalog, ChatModel, ChatPort
 from .datasets import BundledDataset, DatasetRegistry
 from .report import JsonRecord, MarkdownReport
 from .runner import BenchmarkRunner
 
 
 class BenchmarkChatFactory:
-    """Build one chat service per run from the ``LLM_CENTER_*`` environment.
+    """Build one chat Port per run from the ``NLQ_LLM_CENTER_*`` settings.
 
-    The catalog holds one descriptor per ``--models`` entry, all sharing the
-    provider connection, price table and capability flags of the environment
-    (llm-center configures one model at a time; per-model prices are a later
-    concern, so a run compares models under the same declared price).
+    The catalog holds one entry per ``--models`` id; the REST adapter shares
+    one deployment connection and declares no sampling capability unless the
+    deployment knows better (the Port catalog is the place to say so).
     """
 
     def __init__(self, env: Mapping[str, str] | None = None) -> None:
         self._env = env
 
-    def config(self) -> LlmCenterConfig:
-        """The deployment configuration of the center CLI."""
-        return LlmCenterConfig.from_env(self._env)
+    def config(self) -> NlqConfig:
+        """The deployment configuration of this application."""
+        return NlqConfig.from_env(self._env)
 
-    def catalog(self, models: Sequence[str]) -> ModelCatalog:
-        """One descriptor per requested model id, sharing the configured facts."""
-        base = self.config().model_descriptor()
-        return ModelCatalog(
-            tuple(
-                base.model_copy(update={"id": model, "upstream_model": model}) for model in models
-            )
-        )
+    def catalog(self, models: Sequence[str]) -> ChatCatalog:
+        """One catalog entry per requested model id."""
+        return ChatCatalog(models=tuple(ChatModel(id=model) for model in models))
 
-    def service(self, models: Sequence[str]) -> ChatService:
-        """A synchronous chat service over the configured provider protocol."""
-        config = self.config()
-        provider = ProviderRegistry.sync_provider(
-            config.provider_protocol,
-            config.provider_settings(),
-        )
-        return ChatService(
-            self.catalog(models),
-            provider,
-            protocol=config.provider_protocol,
-        )
+    def service(self, models: Sequence[str]) -> ChatPort:
+        """A synchronous chat Port over the configured llm-center deployment."""
+        return LlmCenterChatProvider.sync_port(self.config(), self.catalog(models))
 
 
 class BenchmarkCli:

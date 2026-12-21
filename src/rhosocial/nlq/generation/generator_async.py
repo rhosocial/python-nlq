@@ -2,16 +2,19 @@
 
 """The asynchronous twin of :mod:`rhosocial.nlq.generation.generator`.
 
-Same contract, same method names; only ``AsyncChatService.complete`` is
+Same contract, same method names; only ``AsyncChatPort.complete`` is
 awaited. It never imports the synchronous generator -- both build on the
 shared prompt, parsing and facts modules.
 """
 
 from __future__ import annotations
 
-from rhosocial.llm_center.contracts.models import ChatRequest, ChatResponse, Message, TextPart
-from rhosocial.llm_center.services.async_ import AsyncChatService
-
+from ..contracts.completion import (
+    AsyncChatPort,
+    ChatCompletion,
+    ChatCompletionRequest,
+    ChatMessage,
+)
 from ..contracts.schema import SchemaSnapshot
 from .facts import GenerationFactsCollector
 from .parsing import (
@@ -25,11 +28,11 @@ from .prompt import PlanPromptBuilder
 
 
 class AsyncPlanGenerator:
-    """Asynchronous plan generation over an ``AsyncChatService``."""
+    """Asynchronous plan generation over an ``AsyncChatPort``."""
 
     def __init__(
         self,
-        chat_service: AsyncChatService,
+        chat_port: AsyncChatPort,
         *,
         model: str | None = None,
         max_output_tokens: int = 2_048,
@@ -38,14 +41,14 @@ class AsyncPlanGenerator:
     ) -> None:
         if max_output_tokens < 1:
             raise ValueError("max_output_tokens must be at least 1")
-        self._chat = chat_service
+        self._chat = chat_port
         self._model = model
         self._max_output_tokens = max_output_tokens
         self._prompts = prompt_builder if prompt_builder is not None else PlanPromptBuilder()
         self._responses = response_parser if response_parser is not None else PlanResponseParser()
 
     @property
-    def chat_service(self) -> AsyncChatService:
+    def chat_port(self) -> AsyncChatPort:
         return self._chat
 
     async def generate(self, question: str, schema: SchemaSnapshot) -> GeneratedPlan:
@@ -73,19 +76,15 @@ class AsyncPlanGenerator:
             )
         raise PlanGenerationError(issues)
 
-    async def complete(self, prompt: str, *, system: str | None = None) -> ChatResponse:
+    async def complete(self, prompt: str, *, system: str | None = None) -> ChatCompletion:
         """One chat call, returning the full typed response."""
-        request = ChatRequest(
+        request = ChatCompletionRequest(
             messages=(
-                Message(
+                ChatMessage(
                     role="system",
-                    content=(
-                        TextPart(
-                            text=system if system is not None else self._prompts.system_prompt()
-                        ),
-                    ),
+                    text=system if system is not None else self._prompts.system_prompt(),
                 ),
-                Message(role="user", content=(TextPart(text=prompt),)),
+                ChatMessage(role="user", text=prompt),
             ),
             model=self._model,
             max_output_tokens=self._max_output_tokens,
@@ -113,6 +112,6 @@ class AsyncPlanGenerator:
         return self.answer_text(await self.complete(prompt))
 
     @staticmethod
-    def answer_text(response: ChatResponse) -> str:
-        """The model's visible text, joined across content parts."""
-        return "".join(part.text for part in response.message.content)
+    def answer_text(response: ChatCompletion) -> str:
+        """The model's visible text."""
+        return response.text

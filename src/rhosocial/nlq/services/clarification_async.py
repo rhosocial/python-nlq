@@ -10,9 +10,8 @@ deterministic assessor.
 
 from __future__ import annotations
 
-from rhosocial.llm_center.services.async_ import AsyncChatService
-
 from ..contracts.clarification import ClarifyInput, DraftAssessment, QueryDraft
+from ..contracts.completion import AsyncChatPort
 from ..contracts.errors import QueryGenerationFailedError
 from ..contracts.principal import PrincipalKey
 from ..contracts.schema import SchemaSnapshot
@@ -68,7 +67,7 @@ class AsyncClarificationService:
         storage: AsyncNlqStorageModule,
         *,
         semantics: AsyncSemanticService | None = None,
-        chat: AsyncChatService | None = None,
+        chat: AsyncChatPort | None = None,
         default_model: str | None = None,
         max_output_tokens: int = 2_048,
         assessor: DraftAssessor | None = None,

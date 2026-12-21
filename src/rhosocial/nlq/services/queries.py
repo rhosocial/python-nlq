@@ -25,9 +25,9 @@ from typing import Any
 
 from rhosocial.activerecord.backend.options import ExecutionOptions
 from rhosocial.activerecord.backend.schema import StatementType
-from rhosocial.llm_center.services.chat import ChatService
 
 from ..contracts.clarification import ClarifyInput, DraftAssessment, QueryDraft, QueryLoopTrace
+from ..contracts.completion import ChatPort
 from ..contracts.errors import (
     DuplicateNamedQueryError,
     ExecutionNotFoundError,
@@ -82,7 +82,7 @@ class QueryService:
     def __init__(
         self,
         connections: ConnectionService,
-        chat: ChatService,
+        chat: ChatPort,
         storage: NlqStorageModule,
         *,
         default_model: str | None = None,
@@ -124,7 +124,7 @@ class QueryService:
         return self._connections
 
     @property
-    def chat(self) -> ChatService:
+    def chat(self) -> ChatPort:
         return self._chat
 
     @property
