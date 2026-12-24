@@ -17,16 +17,10 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any
 
-from rhosocial.activerecord.backend.expression.objects import Table
-from rhosocial.activerecord.backend.expression.statements.ddl_alter import (
-    AddColumnAction,
-    AlterTableStatement,
-)
-from rhosocial.activerecord.backend.options import ExecutionOptions
-from rhosocial.activerecord.backend.schema import StatementType
+from rhosocial.activerecord.base.ddl_execution import AsyncTableDDLExecutor, TableDDLExecutor
 
 from .records import AsyncNlqSchemaMigrationRecord, NlqSchemaMigrationRecord
-from .schema import SCHEMA, AsyncNlqSchema, NlqSchema, NlqTables
+from .schema import SCHEMA, AsyncNlqSchema, NlqDDL, NlqSchema, NlqTables
 
 #: One column a migration adds to an existing table: ``(table, column)``.
 AddedColumn = tuple[str, str]
@@ -39,7 +33,7 @@ class NlqMigration:
     ``add_columns`` names the columns a step adds to a table that already
     exists; the migrator renders them from the model declaration through the
     backend dialect, so the DDL is never hand-written. A fresh database gets
-    them from ``create_table`` and the step finds them already present.
+    them from the table's CREATE plan and the step finds them already present.
     """
 
     version: int
@@ -105,7 +99,9 @@ class NlqMigrator:
         """Create the history table when this database has never migrated."""
         record = NlqSchemaMigrationRecord
         if not self._backend.introspector.table_exists(record.table_name(), schema=self._schema):
-            record.create_table(backend=self._backend)
+            TableDDLExecutor(self._backend).execute(
+                NlqDDL.create_plan(record, self._backend.dialect)
+            )
             # Our own DDL just invalidated the introspection snapshot.
             self._backend.introspector.clear_cache()
 
@@ -133,9 +129,10 @@ class NlqMigrator:
 
     def apply(self, migration: NlqMigration) -> None:
         """Provision the step's tables (if absent), columns and indexes."""
+        executor = TableDDLExecutor(self._backend)
         for model in NlqTables.MODELS:
             if not self._backend.introspector.table_exists(model.table_name(), schema=self._schema):
-                model.create_table(backend=self._backend)
+                executor.execute(NlqDDL.create_plan(model, self._backend.dialect))
         self._backend.introspector.clear_cache()
         self.add_columns(migration)
         NlqSchema.create_indexes(self._backend)
@@ -143,21 +140,12 @@ class NlqMigrator:
 
     def add_columns(self, migration: NlqMigration) -> None:
         """Add the columns a step introduces to tables that already exist."""
+        executor = TableDDLExecutor(self._backend)
         for table, column in migration.add_columns:
             if self._backend.introspector.column_exists(table, column, schema=self._schema):
                 continue
             model = NlqTables.model_for(table, async_track=False)
-            create = model.create_table_statement(backend=self._backend)
-            definition = next(entry for entry in create.columns if entry.name == column)
-            statement = AlterTableStatement(
-                self._backend.dialect,
-                table=Table(self._backend.dialect, table),
-                actions=[AddColumnAction(self._backend.dialect, column=definition)],
-            )
-            sql, params = statement.to_sql()
-            self._backend.execute(
-                sql, params, options=ExecutionOptions(stmt_type=StatementType.DDL)
-            )
+            executor.execute(NlqDDL.add_column_plan(model, self._backend.dialect, column=column))
 
 
 class AsyncNlqMigrator:
@@ -185,7 +173,9 @@ class AsyncNlqMigrator:
             record.table_name(), schema=self._schema
         )
         if not exists:
-            await record.create_table(backend=self._backend)
+            await AsyncTableDDLExecutor(self._backend).execute(
+                NlqDDL.create_plan(record, self._backend.dialect)
+            )
             # Our own DDL just invalidated the introspection snapshot.
             self._backend.introspector.clear_cache()
 
@@ -213,12 +203,13 @@ class AsyncNlqMigrator:
 
     async def apply(self, migration: NlqMigration) -> None:
         """Provision the step's tables (if absent), columns and indexes."""
+        executor = AsyncTableDDLExecutor(self._backend)
         for model in NlqTables.ASYNC_MODELS:
             exists = await self._backend.introspector.table_exists(
                 model.table_name(), schema=self._schema
             )
             if not exists:
-                await model.create_table(backend=self._backend)
+                await executor.execute(NlqDDL.create_plan(model, self._backend.dialect))
         self._backend.introspector.clear_cache()
         await self.add_columns(migration)
         await AsyncNlqSchema.create_indexes(self._backend)
@@ -226,6 +217,7 @@ class AsyncNlqMigrator:
 
     async def add_columns(self, migration: NlqMigration) -> None:
         """Add the columns a step introduces to tables that already exist."""
+        executor = AsyncTableDDLExecutor(self._backend)
         for table, column in migration.add_columns:
             exists = await self._backend.introspector.column_exists(
                 table, column, schema=self._schema
@@ -233,14 +225,6 @@ class AsyncNlqMigrator:
             if exists:
                 continue
             model = NlqTables.model_for(table, async_track=True)
-            create = model.create_table_statement(backend=self._backend)
-            definition = next(entry for entry in create.columns if entry.name == column)
-            statement = AlterTableStatement(
-                self._backend.dialect,
-                table=Table(self._backend.dialect, table),
-                actions=[AddColumnAction(self._backend.dialect, column=definition)],
-            )
-            sql, params = statement.to_sql()
-            await self._backend.execute(
-                sql, params, options=ExecutionOptions(stmt_type=StatementType.DDL)
+            await executor.execute(
+                NlqDDL.add_column_plan(model, self._backend.dialect, column=column)
             )

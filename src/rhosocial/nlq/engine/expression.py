@@ -4,17 +4,18 @@
 
 The plan is a closed, read-only AST; this module is the only place that turns
 it into SQL expression objects. Every value from the plan becomes a
-:class:`~rhosocial.activerecord.backend.expression.core.Literal` (a bound
-parameter), never text spliced into a statement. The rendered SQL is produced
-by the dialect through ``QueryStatement.to_sql()`` -- there is no raw-SQL
-fallback here: a construct that cannot be expressed raises
+:class:`~rhosocial.activerecord.backend.expression.Parameter` (bound by
+default), never text spliced into a statement. The rendered SQL is produced by
+the dialect through ``QueryStatement.to_sql()``, which renders the bound tree
+without taking a dialect argument; there is no raw-SQL fallback here: a
+construct that cannot be expressed raises
 :class:`~rhosocial.nlq.engine.errors.UnsupportedPlanFeatureError`.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import Any, cast
+from typing import Any
 
 from rhosocial.activerecord.backend.dialect import SQLDialectBase
 from rhosocial.activerecord.backend.dialect.exceptions import UnsupportedFeatureError
@@ -30,9 +31,9 @@ from rhosocial.activerecord.backend.expression import (
     LikeOperator,
     LikePredicate,
     LimitOffsetClause,
-    Literal,
     LogicalPredicate,
     OrderByClause,
+    Parameter,
     QueryStatement,
     WhereClause,
     avg,
@@ -44,7 +45,6 @@ from rhosocial.activerecord.backend.expression import (
 from rhosocial.activerecord.backend.expression.bases import (
     BaseExpression,
     SQLPredicate,
-    SQLValue,
 )
 from rhosocial.activerecord.backend.expression.objects import Table
 from rhosocial.activerecord.backend.expression.sources import NamedRelationRef
@@ -96,7 +96,10 @@ class MaterializedPlan:
         """The dialect's SQL text and its bound parameters.
 
         Internal display and audit only: execution goes through the backend
-        with this same pair, never through string composition.
+        with this same pair, never through string composition. Every node was
+        bound to the builder's dialect at construction, so rendering is the
+        tree's own ``to_sql()`` -- the current expression contract takes no
+        dialect argument at render time.
         """
         try:
             rendered: tuple[str, tuple[Any, ...]] = self._statement.to_sql()
@@ -276,15 +279,17 @@ class PlanExpressionBuilder:
             return column.as_(name)
         return column
 
-    def literal(self, value: Any) -> SQLValue:
+    def literal(self, value: Any) -> Parameter:
         """A plan value as a bound parameter.
 
-        ``Literal`` renders a bind parameter and every predicate formatter
-        accepts one, but the expression hierarchy does not declare it as a
-        ``SQLValue``. The cast states that known formatter contract instead of
-        widening the predicate parameter types.
+        :class:`Parameter` is the position that decides how a value reaches
+        SQL, and it binds by default -- the expression layer deliberately does
+        not declare it as a ``SQLValue`` (a bare position knows no result
+        type). The predicate constructors coerce value nodes through that
+        position, so passing the parameter itself is what keeps every plan
+        value out of the SQL text.
         """
-        return cast(SQLValue, Literal(self._dialect, value))
+        return Parameter(self._dialect, value)
 
     def predicate(self, index: int, comparison: Comparison) -> SQLPredicate:
         """One WHERE term as a predicate expression.
@@ -306,7 +311,7 @@ class PlanExpressionBuilder:
                     feature="empty in list",
                     reason="IN () is not valid SQL; omit the filter instead",
                 )
-            return InPredicate(self._dialect, column, Literal(self._dialect, tuple(values)))
+            return InPredicate(self._dialect, column, self.literal(tuple(values)))
         if operator == "like":
             if not isinstance(value, str):
                 raise UnsupportedPlanFeatureError(
