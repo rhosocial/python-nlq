@@ -45,7 +45,7 @@ from rhosocial.activerecord.base.ddl_execution import (
     TableDDLOperation,
     TableDDLPlan,
 )
-from rhosocial.activerecord.base.derivation import _TableDeriver
+from rhosocial.activerecord.base.derivation import TableDeriver
 
 from .records import (
     AsyncNlqConnectionRecord,
@@ -237,13 +237,13 @@ class NlqDDL:
     @classmethod
     def create_plan(cls, model: Any, dialect: Any) -> TableDDLPlan:
         """The ordered CREATE chain for one table declaration."""
-        plan: TableDDLPlan = _TableDeriver(model, dialect).create_plan()
+        plan: TableDDLPlan = TableDeriver(model, dialect).create_plan()
         return plan
 
     @classmethod
     def drop_plan(cls, model: Any, dialect: Any, *, if_exists: bool = True) -> TableDDLPlan:
         """The ordered DROP chain for one table declaration."""
-        plan: TableDDLPlan = _TableDeriver(model, dialect).drop_plan(if_exists=if_exists)
+        plan: TableDDLPlan = TableDeriver(model, dialect).drop_plan(if_exists=if_exists)
         return plan
 
     @classmethod
@@ -256,7 +256,7 @@ class NlqDDL:
         """
         definition = next(
             entry
-            for entry in _TableDeriver(model, dialect).create_statement().columns
+            for entry in TableDeriver(model, dialect).create_statement().columns
             if entry.name == column
         )
         table = model.table_name()
