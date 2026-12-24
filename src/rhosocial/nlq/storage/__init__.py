@@ -51,7 +51,7 @@ from .results import (
     ResultRepository,
     ResultTimes,
 )
-from .schema import SCHEMA, AsyncNlqSchema, Index, NlqSchema, NlqTables
+from .schema import SCHEMA, AsyncNlqSchema, Index, NlqDDL, NlqSchema, NlqTables
 
 __all__ = [
     "SCHEMA",
@@ -82,6 +82,7 @@ __all__ = [
     "Index",
     "JobRepository",
     "NlqConnectionRecord",
+    "NlqDDL",
     "NlqDelegatedLinkRecord",
     "NlqDelegatedUseRecord",
     "NlqExecutionRecord",

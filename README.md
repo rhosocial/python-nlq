@@ -229,6 +229,11 @@ Tables live in the `nlq` PostgreSQL schema (SQLite in tests) and are created by
 `NlqStorageModule.provision()` or the versioned `NlqMigrator` /
 `AsyncNlqMigrator`:
 
+Provisioning builds typed DDL plans (`NlqDDL`) and applies them with
+activerecord's table DDL executor, which keeps each backend's own statement
+order and failure promise. A plan is a value, so rendering its statements with
+`to_sql()` previews exactly what a run would issue -- no hand-written SQL.
+
 | Table | Contents |
 |---|---|
 | `nlq_connections` | named connection: backend, address JSON, sealed credential, read-only flag, row/time limits, enabled |

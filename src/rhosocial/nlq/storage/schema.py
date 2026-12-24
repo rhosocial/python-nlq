@@ -8,9 +8,12 @@ application schema. SQLite ignores the schema entirely, which is what makes the
 same models testable locally.
 
 :class:`NlqTables` is pure data shared by both tracks -- the table groups and
-the index declarations. :class:`NlqSchema` and :class:`AsyncNlqSchema` are the
-synchronous and asynchronous provisioning twins with identical method names;
-neither imports the other.
+the index declarations. :class:`NlqDDL` turns that data into typed DDL plans and
+never touches a backend: a plan is a value, and rendering one
+(``statement.to_sql()``) is the dry run. :class:`NlqSchema` and
+:class:`AsyncNlqSchema` are the synchronous and asynchronous provisioning twins
+with identical method names; neither imports the other, and each applies the
+same plans with the executor for its own track.
 
 Uniqueness is part of the design, not an optimization: one connection per
 name, one named query per name, one introspection row per connection and one
@@ -20,6 +23,29 @@ idempotency key per principal.
 from __future__ import annotations
 
 from typing import Any
+
+from rhosocial.activerecord.backend.expression.objects import Index as IndexObject
+from rhosocial.activerecord.backend.expression.objects import Schema, Table
+from rhosocial.activerecord.backend.expression.statements import (
+    AddColumnAction,
+    AlterTableStatement,
+    CreateIndexStatement,
+    CreateSchemaStatement,
+)
+from rhosocial.activerecord.backend.options import ExecutionOptions
+from rhosocial.activerecord.backend.schema import StatementType
+from rhosocial.activerecord.backend.suggestion import (
+    chain_advisories,
+    dialect_transactional_ddl,
+    failure_policy,
+)
+from rhosocial.activerecord.base.ddl_execution import (
+    AsyncTableDDLExecutor,
+    TableDDLExecutor,
+    TableDDLOperation,
+    TableDDLPlan,
+)
+from rhosocial.activerecord.base.derivation import _TableDeriver
 
 from .records import (
     AsyncNlqConnectionRecord,
@@ -194,6 +220,111 @@ class NlqTables:
         raise KeyError(f"no record model for table {table!r}")
 
 
+class NlqDDL:
+    """The typed DDL plans this application provisions with (no I/O).
+
+    Both provisioning tracks read their plans from here, so the synchronous
+    and the asynchronous surfaces cannot disagree about which statements a
+    table needs. Nothing in this class talks to a backend: a plan is a value,
+    and rendering one (``statement.to_sql()``) is the dry run.
+
+    A table is an object graph, not one statement -- the backend answers with
+    the order and the strongest failure promise it can keep -- so a caller
+    executes the whole plan through ``TableDDLExecutor`` /
+    ``AsyncTableDDLExecutor`` instead of issuing statements one by one.
+    """
+
+    @classmethod
+    def create_plan(cls, model: Any, dialect: Any) -> TableDDLPlan:
+        """The ordered CREATE chain for one table declaration."""
+        plan: TableDDLPlan = _TableDeriver(model, dialect).create_plan()
+        return plan
+
+    @classmethod
+    def drop_plan(cls, model: Any, dialect: Any, *, if_exists: bool = True) -> TableDDLPlan:
+        """The ordered DROP chain for one table declaration."""
+        plan: TableDDLPlan = _TableDeriver(model, dialect).drop_plan(if_exists=if_exists)
+        return plan
+
+    @classmethod
+    def add_column_plan(cls, model: Any, dialect: Any, *, column: str) -> TableDDLPlan:
+        """The ALTER TABLE that adds one declared column to an existing table.
+
+        The column definition is the model's declaration rendered by the
+        dialect, so a migration and a fresh ``CREATE TABLE`` can never spell
+        the same column differently.
+        """
+        definition = next(
+            entry
+            for entry in _TableDeriver(model, dialect).create_statement().columns
+            if entry.name == column
+        )
+        table = model.table_name()
+        statement = AlterTableStatement(
+            dialect,
+            Table(dialect, table),
+            AddColumnAction(dialect, column=definition),
+        )
+        return cls.chain(TableDDLOperation.ALTER, table, (statement,), dialect)
+
+    @classmethod
+    def index_plans(
+        cls, dialect: Any, indexes: tuple[Index, ...] | None = None
+    ) -> tuple[TableDDLPlan, ...]:
+        """One CREATE INDEX chain per table that declares indexes.
+
+        Indexes stay idempotent (``IF NOT EXISTS``) because provisioning and
+        every migration step ask for them again; a repeated run adds nothing.
+        """
+        selected = indexes if indexes is not None else NlqTables.INDEXES
+        unique = {(table, name) for table, name, _ in NlqTables.UNIQUE_INDEXES}
+        per_table: dict[str, list[Any]] = {}
+        for table, name, columns in selected:
+            per_table.setdefault(table, []).append(
+                CreateIndexStatement(
+                    dialect,
+                    index=IndexObject(dialect, name),
+                    table=Table(dialect, table),
+                    columns=list(columns),
+                    unique=(table, name) in unique,
+                    if_not_exists=True,
+                )
+            )
+        return tuple(
+            cls.chain(TableDDLOperation.CREATE, table, tuple(statements), dialect)
+            for table, statements in per_table.items()
+        )
+
+    @classmethod
+    def schema_statement(cls, dialect: Any, schema: str) -> Any:
+        """The typed ``CREATE SCHEMA IF NOT EXISTS`` for one namespace."""
+        return CreateSchemaStatement(dialect, schema=Schema(dialect, schema), if_not_exists=True)
+
+    @classmethod
+    def chain(
+        cls,
+        operation: TableDDLOperation,
+        table: str,
+        statements: tuple[Any, ...],
+        dialect: Any,
+    ) -> TableDDLPlan:
+        """A plan for a chain that is not a model's own table graph.
+
+        Indexes and single ALTER actions are not table lifecycles of their
+        own, so they carry the operation and the backend's failure promise
+        explicitly instead of borrowing a table plan's.
+        """
+        transactional = dialect_transactional_ddl(dialect)
+        return TableDDLPlan(
+            operation=operation,
+            table_name=table,
+            statements=statements,
+            transactional_ddl=transactional,
+            failure_policy=failure_policy(transactional, len(statements)),
+            advisories=chain_advisories(transactional, len(statements)),
+        )
+
+
 class NlqSchema:
     """Create, drop and inspect the tables, synchronously."""
 
@@ -201,25 +332,28 @@ class NlqSchema:
 
     @classmethod
     def create_schema(cls, backend: Any, schema: str | None = None) -> None:
-        """Create the application schema (PostgreSQL only; SQLite has none)."""
+        """Create the application schema (PostgreSQL only; SQLite has none).
+
+        The statement is a typed expression, so a backend without schemas
+        refuses it instead of failing on a hand-written string.
+        """
         target = schema or cls.SCHEMA
-        backend.execute(f'CREATE SCHEMA IF NOT EXISTS "{target}"')
+        sql, params = NlqDDL.schema_statement(backend.dialect, target).to_sql()
+        backend.execute(sql, params, options=ExecutionOptions(stmt_type=StatementType.DDL))
 
     @classmethod
     def create_tables(cls, backend: Any, models: tuple[Any, ...] | None = None) -> None:
         """Create each requested table from its model declaration."""
+        executor = TableDDLExecutor(backend)
         for model in models if models is not None else NlqTables.MODELS:
-            model.create_table(backend=backend)
+            executor.execute(NlqDDL.create_plan(model, backend.dialect))
 
     @classmethod
     def create_indexes(cls, backend: Any, indexes: tuple[Index, ...] | None = None) -> None:
         """Create the requested indexes (all of them by default)."""
-        selected = indexes if indexes is not None else NlqTables.INDEXES
-        unique = {entry[:2] for entry in NlqTables.UNIQUE_INDEXES}
-        for table, name, columns in selected:
-            column_list = ", ".join(f'"{column}"' for column in columns)
-            keyword = "UNIQUE INDEX" if (table, name) in unique else "INDEX"
-            backend.execute(f'CREATE {keyword} IF NOT EXISTS "{name}" ON "{table}" ({column_list})')
+        executor = TableDDLExecutor(backend)
+        for plan in NlqDDL.index_plans(backend.dialect, indexes):
+            executor.execute(plan)
 
     @classmethod
     def create_all(cls, backend: Any, *, create_schema: bool = False) -> None:
@@ -230,10 +364,16 @@ class NlqSchema:
         cls.create_indexes(backend)
 
     @classmethod
+    def drop_tables(cls, backend: Any, models: tuple[Any, ...] | None = None) -> None:
+        """Drop each requested table, its indexes included."""
+        executor = TableDDLExecutor(backend)
+        for model in models if models is not None else NlqTables.MODELS:
+            executor.execute(NlqDDL.drop_plan(model, backend.dialect, if_exists=True))
+
+    @classmethod
     def drop_all(cls, backend: Any) -> None:
         """Drop every table, indexes included, in reverse declaration order."""
-        for model in reversed(NlqTables.MODELS):
-            model.drop_table(if_exists=True, backend=backend)
+        cls.drop_tables(backend, tuple(reversed(NlqTables.MODELS)))
 
     @classmethod
     def inspect(cls, backend: Any, *, schema: str | None = None) -> tuple[str, ...]:
@@ -254,25 +394,22 @@ class AsyncNlqSchema:
     async def create_schema(cls, backend: Any, schema: str | None = None) -> None:
         """Create the application schema (PostgreSQL only; SQLite has none)."""
         target = schema or cls.SCHEMA
-        await backend.execute(f'CREATE SCHEMA IF NOT EXISTS "{target}"')
+        sql, params = NlqDDL.schema_statement(backend.dialect, target).to_sql()
+        await backend.execute(sql, params, options=ExecutionOptions(stmt_type=StatementType.DDL))
 
     @classmethod
     async def create_tables(cls, backend: Any, models: tuple[Any, ...] | None = None) -> None:
         """Create each requested table from its model declaration."""
+        executor = AsyncTableDDLExecutor(backend)
         for model in models if models is not None else NlqTables.ASYNC_MODELS:
-            await model.create_table(backend=backend)
+            await executor.execute(NlqDDL.create_plan(model, backend.dialect))
 
     @classmethod
     async def create_indexes(cls, backend: Any, indexes: tuple[Index, ...] | None = None) -> None:
         """Create the requested indexes (all of them by default)."""
-        selected = indexes if indexes is not None else NlqTables.INDEXES
-        unique = {entry[:2] for entry in NlqTables.UNIQUE_INDEXES}
-        for table, name, columns in selected:
-            column_list = ", ".join(f'"{column}"' for column in columns)
-            keyword = "UNIQUE INDEX" if (table, name) in unique else "INDEX"
-            await backend.execute(
-                f'CREATE {keyword} IF NOT EXISTS "{name}" ON "{table}" ({column_list})'
-            )
+        executor = AsyncTableDDLExecutor(backend)
+        for plan in NlqDDL.index_plans(backend.dialect, indexes):
+            await executor.execute(plan)
 
     @classmethod
     async def create_all(cls, backend: Any, *, create_schema: bool = False) -> None:
@@ -283,10 +420,16 @@ class AsyncNlqSchema:
         await cls.create_indexes(backend)
 
     @classmethod
+    async def drop_tables(cls, backend: Any, models: tuple[Any, ...] | None = None) -> None:
+        """Drop each requested table, its indexes included."""
+        executor = AsyncTableDDLExecutor(backend)
+        for model in models if models is not None else NlqTables.ASYNC_MODELS:
+            await executor.execute(NlqDDL.drop_plan(model, backend.dialect, if_exists=True))
+
+    @classmethod
     async def drop_all(cls, backend: Any) -> None:
         """Drop every table, indexes included, in reverse declaration order."""
-        for model in reversed(NlqTables.ASYNC_MODELS):
-            await model.drop_table(if_exists=True, backend=backend)
+        await cls.drop_tables(backend, tuple(reversed(NlqTables.ASYNC_MODELS)))
 
     @classmethod
     async def inspect(cls, backend: Any, *, schema: str | None = None) -> tuple[str, ...]:

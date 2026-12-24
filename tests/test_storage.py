@@ -17,7 +17,8 @@ from rhosocial.nlq.storage.records import (
     NlqConnectionRecord,
     NlqExecutionRecord,
 )
-from rhosocial.nlq.storage.schema import NlqTables
+from rhosocial.nlq.storage.schema import NlqDDL, NlqSchema, NlqTables
+from support import sqlite_dialect
 
 
 def test_cipher_round_trip_binds_the_connection_name(cipher: CredentialCipher) -> None:
@@ -39,6 +40,24 @@ def test_cipher_from_secret_is_none_without_a_key() -> None:
     assert CredentialCipher.from_secret(SecretStr("x" * 32)) is not None
 
 
+def test_provisioning_plans_render_without_a_database() -> None:
+    """Plans are values: every statement renders before anything executes."""
+    dialect = sqlite_dialect()
+    creates = tuple(NlqDDL.create_plan(model, dialect) for model in NlqTables.MODELS)
+    assert tuple(plan.table_name for plan in creates) == NlqTables.table_names()
+    assert all(plan.operation.value == "create" for plan in creates)
+    for plan in creates:
+        assert plan.statements, plan.table_name
+        for statement in plan.statements:
+            sql, _params = statement.to_sql()
+            assert plan.table_name in sql
+    index_plans = NlqDDL.index_plans(dialect)
+    assert {plan.table_name for plan in index_plans} == {
+        table for table, _name, _columns in NlqTables.INDEXES
+    }
+    assert sum(len(plan.statements) for plan in index_plans) == len(NlqTables.INDEXES)
+
+
 def test_provisioning_and_migration_are_idempotent(storage: NlqStorageModule) -> None:
     assert storage.missing_tables() == ()
     assert storage.migration_versions() == set()
@@ -52,8 +71,9 @@ def test_migration_creates_the_delegation_tables(storage: NlqStorageModule) -> N
     """An existing database gains the new tables from the migrator, not ad-hoc DDL."""
     delegation_tables = ("nlq_results", "nlq_delegated_links", "nlq_delegated_uses")
     with storage.connection() as backend:
-        for table in delegation_tables:
-            NlqTables.model_for(table).drop_table(if_exists=True, backend=backend)
+        NlqSchema.drop_tables(
+            backend, tuple(NlqTables.model_for(table) for table in delegation_tables)
+        )
         backend.introspector.clear_cache()
     assert set(storage.missing_tables()) == set(delegation_tables)
     assert storage.migrate() == (1, 2, 3, 4, 5)
