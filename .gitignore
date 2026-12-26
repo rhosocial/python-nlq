@@ -46,3 +46,6 @@ htmlcov/
 
 # Runtime artifacts
 logs/
+
+# Local benchmark datasets (large, never tracked)
+datasets/

@@ -12,8 +12,6 @@ from .backends import (
 )
 from .connections import ConnectionService
 from .connections_async import AsyncConnectionService
-from .delegation import DelegatedLinkService
-from .delegation_async import AsyncDelegatedLinkService
 from .job_runner import AsyncJobRunner, JobRunner
 from .jobs import JobService
 from .jobs_async import AsyncJobService
@@ -52,7 +50,6 @@ __all__ = [
     "AllowAllSemantics",
     "AsyncConnectionBackendFactory",
     "AsyncConnectionService",
-    "AsyncDelegatedLinkService",
     "AsyncJobRunner",
     "AsyncJobService",
     "AsyncQueryService",
@@ -62,7 +59,6 @@ __all__ = [
     "ConnectionBackendFactory",
     "ConnectionMapping",
     "ConnectionService",
-    "DelegatedLinkService",
     "ExecutionMapping",
     "JobContentPolicy",
     "JobContentSealer",

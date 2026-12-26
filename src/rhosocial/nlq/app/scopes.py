@@ -21,12 +21,6 @@ class NlqScopes:
     SEMANTICS_READ = "nlq.semantics:read"
     #: Suggest, review and activate semantic catalog versions.
     SEMANTICS_ADMIN = "nlq.semantics:admin"
-    #: Read retained result rows (the scope a delegated link may carry).
-    RESULTS_READ = "nlq.results:read"
-    #: Create, list and revoke delegated links.
-    DELEGATED_CREATE = "nlq.delegated:create"
-    #: Manage any principal's delegated links; never implied by create.
-    DELEGATED_ADMIN = "nlq.delegated:admin"
 
     ALL = (
         QUERY_INVOKE,
@@ -38,7 +32,4 @@ class NlqScopes:
         JOBS_ADMIN,
         SEMANTICS_READ,
         SEMANTICS_ADMIN,
-        RESULTS_READ,
-        DELEGATED_CREATE,
-        DELEGATED_ADMIN,
     )

@@ -90,11 +90,7 @@ msgstr "Registrar"
 msgid "Back to the portal"
 msgstr "Volver al portal"
 
-msgid "Delegated result"
-msgstr "Resultado delegado"
 
-msgid "This one-time page was opened with a delegated link. It shows only what the link was issued for."
-msgstr "Esta página de un solo uso se abrió con un enlace delegado. Solo muestra aquello para lo que se emitió el enlace."
 
 msgid "Purpose"
 msgstr "Propósito"
@@ -105,14 +101,74 @@ msgstr "Ámbitos"
 msgid "Job"
 msgstr "Tarea"
 
-msgid "Result expires"
-msgstr "Caducidad del resultado"
 
-msgid "This link is invalid, expired, revoked or already used."
-msgstr "Este enlace no es válido, ha caducado, fue revocado o ya se usó."
 
-msgid "The result itself is not available (not retained, expired or not granted); this page shows metadata only."
-msgstr "El resultado en sí no está disponible (no retenido, caducado o no concedido); esta página solo muestra metadatos."
 
-msgid "Result rows are shown only through a delegated link; this page shows metadata only."
-msgstr "Las filas del resultado solo se muestran mediante un enlace delegado; esta página solo muestra metadatos."
+msgid "This page shows execution metadata only; result rows are not shown here."
+msgstr "Esta p?gina muestra solo metadatos de ejecuci?n; las filas de resultados no se muestran aqu?."
+
+msgid "Permissions"
+msgstr "Permisos"
+
+msgid "What this application can be asked to do, and what each permission means. The same table is published machine-readably in the application manifest."
+msgstr "Qu? se le puede pedir a esta aplicaci?n y qu? significa cada permiso. La misma tabla se publica en formato legible por m?quina en el manifiesto de la aplicaci?n."
+
+msgid "This application"
+msgstr "Esta aplicaci?n"
+
+msgid "Base URL"
+msgstr "URL base"
+
+msgid "Access rule"
+msgstr "Regla de acceso"
+
+msgid "Scope"
+msgstr "?mbito"
+
+msgid "What it allows"
+msgstr "Qu? permite"
+
+msgid "Suggested holder"
+msgstr "Titular sugerido"
+
+msgid "Risk"
+msgstr "Riesgo"
+
+msgid "Enforced on"
+msgstr "Se aplica en"
+
+msgid "Related systems"
+msgstr "Sistemas relacionados"
+
+msgid "Issuer"
+msgstr "Emisor"
+
+msgid "Console"
+msgstr "Consola"
+
+msgid "No related systems are configured."
+msgstr "No hay sistemas relacionados configurados."
+
+msgid "Other applications"
+msgstr "Otras aplicaciones"
+
+msgid "Not enumerated by this application"
+msgstr "No enumerado por esta aplicaci?n"
+
+msgid "Any signed-in session (read-only; no single admin scope exists in this service)."
+msgstr "Cualquier sesi?n iniciada (solo lectura; este servicio no define un ?nico ?mbito de administrador)."
+
+msgid "user"
+msgstr "usuario"
+
+msgid "operator"
+msgstr "operador"
+
+msgid "low"
+msgstr "bajo"
+
+msgid "medium"
+msgstr "medio"
+
+msgid "high"
+msgstr "alto"

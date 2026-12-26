@@ -288,11 +288,7 @@ msgstr "表单令牌缺失或与会话不匹配。"
 msgid "The identity provider could not complete the login."
 msgstr "身份提供方未能完成登录。"
 
-msgid "Delegated result"
-msgstr "委托结果"
 
-msgid "This one-time page was opened with a delegated link. It shows only what the link was issued for."
-msgstr "本页面通过委托链接一次性打开，只显示该链接被授权的内容。"
 
 msgid "Purpose"
 msgstr "用途"
@@ -303,14 +299,71 @@ msgstr "权限范围"
 msgid "Job"
 msgstr "任务"
 
-msgid "Result expires"
-msgstr "结果过期时间"
 
-msgid "This link is invalid, expired, revoked or already used."
-msgstr "此链接无效、已过期、已撤销或已被使用。"
 
-msgid "The result itself is not available (not retained, expired or not granted); this page shows metadata only."
-msgstr "结果本身不可用（未留存、已过期或未授权）；本页只显示元数据。"
 
-msgid "Result rows are shown only through a delegated link; this page shows metadata only."
-msgstr "结果行仅通过委托链接显示；本页只显示元数据。"
+msgid "This page shows execution metadata only; result rows are not shown here."
+msgstr "????????????????????"
+
+msgid "Permissions"
+msgstr "??"
+
+msgid "What this application can be asked to do, and what each permission means. The same table is published machine-readably in the application manifest."
+msgstr "????????????????????????????????????????????"
+
+msgid "This application"
+msgstr "???"
+
+msgid "Base URL"
+msgstr "?? URL"
+
+msgid "Access rule"
+msgstr "????"
+
+msgid "Scope"
+msgstr "????"
+
+msgid "What it allows"
+msgstr "?????"
+
+msgid "Suggested holder"
+msgstr "?????"
+
+msgid "Risk"
+msgstr "??"
+
+msgid "Enforced on"
+msgstr "????"
+
+msgid "Related systems"
+msgstr "????"
+
+msgid "Console"
+msgstr "???"
+
+msgid "No related systems are configured."
+msgstr "????????"
+
+msgid "Other applications"
+msgstr "????"
+
+msgid "Not enumerated by this application"
+msgstr "??????"
+
+msgid "Any signed-in session (read-only; no single admin scope exists in this service)."
+msgstr "????????????????????????????"
+
+msgid "user"
+msgstr "??"
+
+msgid "operator"
+msgstr "???"
+
+msgid "low"
+msgstr "?"
+
+msgid "medium"
+msgstr "?"
+
+msgid "high"
+msgstr "?"

@@ -84,9 +84,9 @@ class ResultRetentionPolicy(BaseModel):
     """Whether result rows are kept, and under which bounds.
 
     Retention is governed and **off by default**: when disabled nothing is
-    written and a delegated link still delivers execution metadata. When it is
-    on, one result per execution is kept AES-256-GCM encrypted, for at most
-    ``ttl_seconds`` and only when its JSON payload is at most ``max_bytes``.
+    written. When it is on, one result per execution is kept AES-256-GCM
+    encrypted, for at most ``ttl_seconds`` and only when its JSON payload is
+    at most ``max_bytes``.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)

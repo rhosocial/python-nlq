@@ -35,9 +35,11 @@ from fastapi.staticfiles import StaticFiles
 from jinja2 import Environment
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError, field_validator
 from rhosocial.agentplane.shell.web.base import Page, environment, render_page
-from rhosocial.webui import WebUiAssets
+from rhosocial.webui import WebUIAssets
 
+from ..app.catalog import declarations
 from ..app.config import NlqConfig
+from ..app.manifest import NlqManifest
 from ..app.scopes import NlqScopes
 from ..contracts.connection import (
     BackendName,
@@ -46,15 +48,10 @@ from ..contracts.connection import (
     ConnectionRegistration,
     ConnectionSettings,
 )
-from ..contracts.delegation import DelegatedTokenInput
 from ..contracts.errors import (
     ConnectionDisabledError,
     ConnectionNotFoundError,
     CredentialCipherUnavailableError,
-    DelegatedLinkNotFoundError,
-    DelegatedLinkUnavailableError,
-    DelegatedPermissionError,
-    DelegatedTokenInvalidError,
     DuplicateConnectionError,
     DuplicateNamedQueryError,
     ExecutionNotFoundError,
@@ -71,7 +68,6 @@ from ..contracts.errors import (
 from ..contracts.execution import ExecutionView
 from ..contracts.query import QueryAnswer, QueryRequest
 from ..services.connections_async import AsyncConnectionService
-from ..services.delegation_async import AsyncDelegatedLinkService
 from ..services.queries_async import AsyncQueryService
 from .csrf import CsrfProtector, CsrfRejectedError
 from .i18n import WebI18n
@@ -127,10 +123,6 @@ class PageErrorMapping:
         (ConnectionDisabledError, 409),
         (NamedQueryDisabledError, 409),
         (IdempotentReplayFailedError, 409),
-        (DelegatedLinkNotFoundError, 404),
-        (DelegatedTokenInvalidError, 403),
-        (DelegatedLinkUnavailableError, 410),
-        (DelegatedPermissionError, 403),
         (CredentialCipherUnavailableError, 503),
         (TargetUnavailableError, 503),
         (StorageUnavailableError, 503),
@@ -304,7 +296,6 @@ class WebRoutes:
         identity: IdentityProvider | None,
         connections: AsyncConnectionService | None = None,
         queries: AsyncQueryService | None = None,
-        delegated: AsyncDelegatedLinkService | None = None,
         i18n: WebI18n | None = None,
         templates: WebTemplates | None = None,
         clock: Clock | None = None,
@@ -313,7 +304,6 @@ class WebRoutes:
         self._identity = identity
         self._connections = connections
         self._queries = queries
-        self._delegated = delegated
         self._clock = clock or SystemClock()
         self._i18n = i18n or WebI18n.discover()
         self._templates = templates or WebTemplates(self._i18n)
@@ -334,7 +324,7 @@ class WebRoutes:
         """Register the static directory, the pages and the page-level handlers."""
         app.mount(
             self.WEBUI_PREFIX,
-            StaticFiles(directory=str(WebUiAssets.static_directory())),
+            StaticFiles(directory=str(WebUIAssets.static_directory())),
             name="webui",
         )
         app.mount(
@@ -347,7 +337,6 @@ class WebRoutes:
             ("/callback", self.callback, ["GET"]),
             ("/logout", self.logout, ["POST"]),
             ("/language", self.language, ["GET"]),
-            ("/delegated/{token}", self.delegated_page, ["GET"]),
             ("/", self.index, ["GET"]),
             ("/query", self.query_page, ["GET"]),
             ("/query", self.query_submit, ["POST"]),
@@ -356,6 +345,7 @@ class WebRoutes:
             ("/admin/connections", self.admin_connections, ["GET"]),
             ("/admin/connections", self.admin_register, ["POST"]),
             ("/admin/executions", self.admin_executions, ["GET"]),
+            ("/admin/permissions", self.admin_permissions, ["GET"]),
         )
         for path, endpoint, methods in routes:
             app.add_api_route(path, endpoint, methods=methods, include_in_schema=False)
@@ -516,59 +506,6 @@ class WebRoutes:
             return LoginTransaction.model_validate_json(raw)
         except ValueError:
             return None
-
-    # ---- delegated links ---------------------------------------------------
-
-    async def delegated_page(self, request: Request, token: str) -> Response:
-        """The one-time page opened by a delegated link; no login required.
-
-        The token in the path is the whole credential. Every unusable link
-        answers one terminal page (410) so the page is not an existence
-        oracle, and the token is never rendered, logged or echoed: ``path`` is
-        fixed to ``/`` so the header's language form and sign-in link cannot
-        carry it. A storage failure keeps its own 503 answer.
-        """
-        service = self.require_delegated()
-        try:
-            view = await service.redeem(DelegatedTokenInput(token=token), channel="web")
-        except NlqError as exc:
-            delegated_refusal = isinstance(
-                exc,
-                (
-                    DelegatedTokenInvalidError,
-                    DelegatedLinkUnavailableError,
-                    DelegatedPermissionError,
-                ),
-            )
-            # Every unusable link answers one page; a storage failure keeps its
-            # own status. ``path`` stays "/" in both cases so the token cannot
-            # reach the language form or the sign-in link.
-            response = self.render(
-                request,
-                "error.html",
-                status=410 if delegated_refusal else PageErrorMapping.status(exc),
-                code="delegated_link_unavailable" if delegated_refusal else exc.code,
-                message=(
-                    self.translate(
-                        request, "This link is invalid, expired, revoked or already used."
-                    )
-                    if delegated_refusal
-                    else exc.message
-                ),
-                path="/",
-                delegated_page=True,
-            )
-            response.headers["Referrer-Policy"] = "no-referrer"
-            return response
-        response = self.render(
-            request,
-            "delegated_result.html",
-            path="/",
-            delegated_page=True,
-            view=view,
-        )
-        response.headers["Referrer-Policy"] = "no-referrer"
-        return response
 
     # ---- developer pages ---------------------------------------------------
 
@@ -770,6 +707,57 @@ class WebRoutes:
             admin_view=True,
         )
 
+    async def admin_permissions(self, request: Request) -> Response:
+        """The permission declaration page: read-only, no secrets, no DB lookup.
+
+        Access rule: any signed-in session. This service has no single
+        admin/operator scope (administration is split across connections:admin
+        and executions:read), so the page uses the explicit fallback from the
+        permission-declaration norm: signed-in session, no invented scope.
+        """
+        session = self.require_session(self.session(request), next_path=request.url.path)
+        labels = NlqManifest.permission_labels()
+        rows = []
+        for declared in declarations():
+            rows.append(
+                {
+                    "scope": declared.scope,
+                    "label": labels.get(declared.scope, declared.scope),
+                    "allows": declared.allows,
+                    "holder": declared.holder,
+                    "risk": declared.risk,
+                    "enforced": declared.enforced_on,
+                    "surfaces": declared.surfaces,
+                }
+            )
+        identity = self._config.keycloak_issuer
+        related = {
+            "Issuer": identity,
+            "Console": "",
+        }
+        access_rule = self.translate(
+            request,
+            "Any signed-in session (read-only; no single admin scope exists in this service).",
+        )
+        return self.render(
+            request,
+            "permissions.html",
+            session=session,
+            rows=rows,
+            application={
+                "id": NlqScopes.APP_ID,
+                "purpose": (
+                    "Answer natural-language questions over named database connections "
+                    "through validated query plans; never expose SQL, credentials or schema."
+                ),
+                "base": self._config.base_url(),
+                "scopes": len(NlqScopes.ALL),
+            },
+            related={key: value for key, value in related.items() if value},
+            other_apps=None,
+            access_rule=access_rule,
+        )
+
     def connections_screen(
         self,
         request: Request,
@@ -955,11 +943,6 @@ class WebRoutes:
         if self._connections is None:
             raise StorageUnavailableError("connection storage is not configured")
         return self._connections
-
-    def require_delegated(self) -> AsyncDelegatedLinkService:
-        if self._delegated is None:
-            raise StorageUnavailableError("delegated link storage is not configured")
-        return self._delegated
 
     def require_session(self, session: WebSession | None, *, next_path: str) -> WebSession:
         if session is None:

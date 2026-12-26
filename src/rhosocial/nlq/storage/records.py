@@ -253,46 +253,6 @@ class _ResultFields:
     created_at: Annotated[datetime | None, UseSqlType(DateTimeType())] = None
 
 
-class _DelegatedLinkFields:
-    """One delegated link: the hash of its token, its scopes and its target.
-
-    ``token_hash`` is the SHA-256 hex digest and the only stored form of the
-    token. ``execution_id`` / ``job_id`` bind the link to one resource of the
-    owning principal (stored in ``_PrincipalFields``); ``scopes`` is the
-    comma-separated allowlisted subset. Expiry is read from ``expires_at`` and
-    is not a stored state.
-    """
-
-    token_hash: Annotated[str, UseSqlType(VarCharType(length=64))] = ""
-    scopes: Annotated[str, UseSqlType(VarCharType(length=1000))] = ""
-    execution_id: int | None = None
-    job_id: int | None = None
-    purpose: Annotated[str, UseSqlType(VarCharType(length=200))] = ""
-    state: Annotated[str, UseSqlType(VarCharType(length=16))] = "active"
-    max_uses: int = 1
-    used_count: int = 0
-    expires_at: Annotated[datetime | None, UseSqlType(DateTimeType())] = None
-    created_at: Annotated[datetime | None, UseSqlType(DateTimeType())] = None
-
-
-class _DelegatedUseFields:
-    """One redemption attempt of a delegated link: audit only, never a token.
-
-    ``link_id`` is ``None`` when the presented token matched no link at all, so
-    even an unrecognized attempt is recorded without inventing an owner. The
-    actor fields name the principal that presented the token, when the channel
-    had one.
-    """
-
-    link_id: int | None = None
-    channel: Annotated[str, UseSqlType(VarCharType(length=16))] = "rest"
-    outcome: Annotated[str, UseSqlType(VarCharType(length=24))] = "ok"
-    actor_issuer: Annotated[str, UseSqlType(VarCharType(length=200))] = ""
-    actor_subject: Annotated[str, UseSqlType(VarCharType(length=200))] = ""
-    actor_type: Annotated[str, UseSqlType(VarCharType(length=16))] = "user"
-    created_at: Annotated[datetime | None, UseSqlType(DateTimeType())] = None
-
-
 # ---- synchronous twins -------------------------------------------------------
 
 
@@ -503,42 +463,6 @@ class NlqResultRecord(_ResultFields, UtcTimestampMixin, ActiveRecord):
     """One retained result (sealed), synchronous twin."""
 
     __table_name__ = "nlq_results"
-    __primary_key__ = "id"
-
-    c: ClassVar[FieldProxy] = FieldProxy()
-
-    id: Annotated[int | None, UseColumnAttributes(IdentityAttribute(generation="BY DEFAULT"))] = (
-        None
-    )
-
-    @classmethod
-    def table_name(cls) -> str:
-        return cls.__table_name__
-
-
-class NlqDelegatedLinkRecord(
-    _PrincipalFields, _DelegatedLinkFields, UtcTimestampMixin, ActiveRecord
-):
-    """One delegated link (token hash only), synchronous twin."""
-
-    __table_name__ = "nlq_delegated_links"
-    __primary_key__ = "id"
-
-    c: ClassVar[FieldProxy] = FieldProxy()
-
-    id: Annotated[int | None, UseColumnAttributes(IdentityAttribute(generation="BY DEFAULT"))] = (
-        None
-    )
-
-    @classmethod
-    def table_name(cls) -> str:
-        return cls.__table_name__
-
-
-class NlqDelegatedUseRecord(_DelegatedUseFields, UtcTimestampMixin, ActiveRecord):
-    """One redemption audit row, synchronous twin."""
-
-    __table_name__ = "nlq_delegated_uses"
     __primary_key__ = "id"
 
     c: ClassVar[FieldProxy] = FieldProxy()
@@ -766,42 +690,6 @@ class AsyncNlqResultRecord(_ResultFields, UtcTimestampMixin, AsyncActiveRecord):
     """One retained result (sealed), asynchronous twin."""
 
     __table_name__ = "nlq_results"
-    __primary_key__ = "id"
-
-    c: ClassVar[FieldProxy] = FieldProxy()
-
-    id: Annotated[int | None, UseColumnAttributes(IdentityAttribute(generation="BY DEFAULT"))] = (
-        None
-    )
-
-    @classmethod
-    def table_name(cls) -> str:
-        return cls.__table_name__
-
-
-class AsyncNlqDelegatedLinkRecord(
-    _PrincipalFields, _DelegatedLinkFields, UtcTimestampMixin, AsyncActiveRecord
-):
-    """One delegated link (token hash only), asynchronous twin."""
-
-    __table_name__ = "nlq_delegated_links"
-    __primary_key__ = "id"
-
-    c: ClassVar[FieldProxy] = FieldProxy()
-
-    id: Annotated[int | None, UseColumnAttributes(IdentityAttribute(generation="BY DEFAULT"))] = (
-        None
-    )
-
-    @classmethod
-    def table_name(cls) -> str:
-        return cls.__table_name__
-
-
-class AsyncNlqDelegatedUseRecord(_DelegatedUseFields, UtcTimestampMixin, AsyncActiveRecord):
-    """One redemption audit row, asynchronous twin."""
-
-    __table_name__ = "nlq_delegated_uses"
     __primary_key__ = "id"
 
     c: ClassVar[FieldProxy] = FieldProxy()

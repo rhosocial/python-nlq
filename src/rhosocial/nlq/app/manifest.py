@@ -24,7 +24,6 @@ from rhosocial.agentplane.registry import (
 
 from .. import __version__
 from ..contracts.connection import BACKEND_NAMES
-from ..contracts.delegation import DelegatedScopePolicy
 from .config import NlqConfig
 from .scopes import NlqScopes
 
@@ -81,9 +80,6 @@ class NlqManifest:
             NlqScopes.JOBS_ADMIN: "Read and cancel any principal's jobs",
             NlqScopes.SEMANTICS_READ: "Describe the semantic layer and resolve its values",
             NlqScopes.SEMANTICS_ADMIN: "Suggest, review and publish semantic catalog versions",
-            NlqScopes.RESULTS_READ: "Read retained result rows",
-            NlqScopes.DELEGATED_CREATE: "Issue, list and revoke delegated access links",
-            NlqScopes.DELEGATED_ADMIN: "Manage any principal's delegated access links",
         }
 
     @classmethod
@@ -162,11 +158,6 @@ class NlqManifest:
                     "execution": "asynchronous",
                     "quota": "per-principal concurrency, optional daily cap",
                     "question_retention": "sealed or omitted by policy",
-                },
-                "delegated_access": {
-                    "credential": "one-time capability token, stored as SHA-256",
-                    "scopes": sorted(DelegatedScopePolicy.ALLOWED),
-                    "channels": ["web", "rest", "mcp"],
                 },
             },
         )

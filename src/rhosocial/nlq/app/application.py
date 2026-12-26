@@ -4,8 +4,8 @@
 
 This is the only layer that knows agentplane. It assembles the async services
 behind the ActionSpecs of the NLQ surface -- query, clarify, connections,
-executions, jobs, semantics and delegated links -- mounts them on REST and MCP
-shells, and publishes the manifest with its doctor.
+executions, jobs and semantics -- mounts them on REST and MCP shells, and
+publishes the manifest with its doctor.
 
 :class:`NlqApplication` is the one place NLQ refusals become agentplane errors:
 both shells catch ``AgentplaneError``, so translation belongs to dispatch.
@@ -43,16 +43,6 @@ from ..contracts.connection import (
     ConnectionRegistration,
     ConnectionView,
 )
-from ..contracts.delegation import (
-    DelegatedLinkCreated,
-    DelegatedLinkCreateInput,
-    DelegatedLinkList,
-    DelegatedLinkQuery,
-    DelegatedLinkRevokeInput,
-    DelegatedLinkView,
-    DelegatedResultView,
-    DelegatedTokenInput,
-)
 from ..contracts.errors import NlqError
 from ..contracts.execution import ExecutionQuery, ExecutionView
 from ..contracts.job import JobQuery, JobSubmission, JobView
@@ -67,7 +57,6 @@ from ..contracts.semantics import (
     SuggestionInput,
 )
 from ..services.connections_async import AsyncConnectionService
-from ..services.delegation_async import AsyncDelegatedLinkService
 from ..services.jobs_async import AsyncJobService
 from ..services.queries_async import AsyncQueryService
 from ..services.semantics_async import AsyncSemanticService
@@ -76,10 +65,6 @@ from .actions import (
     ClarifyAction,
     ConnectionsListAction,
     ConnectionsRegisterAction,
-    DelegatedCreateAction,
-    DelegatedListAction,
-    DelegatedResultAction,
-    DelegatedRevokeAction,
     ExecutionsGetAction,
     JobsCancelAction,
     JobsStatusAction,
@@ -126,7 +111,6 @@ class NlqApp:
         queries: AsyncQueryService | None = None,
         jobs: AsyncJobService | None = None,
         semantics: AsyncSemanticService | None = None,
-        delegated: AsyncDelegatedLinkService | None = None,
         storage: AsyncNlqStorageModule | None = None,
         web_identity: Any = None,
     ) -> None:
@@ -137,7 +121,6 @@ class NlqApp:
         self._queries = queries
         self._jobs = jobs
         self._semantics = semantics
-        self._delegated = delegated
         self._storage = storage
         self._web_identity = web_identity
         self._schema_state: tuple[str, ...] | None = None
@@ -175,10 +158,6 @@ class NlqApp:
         return self._semantics
 
     @property
-    def delegated(self) -> AsyncDelegatedLinkService | None:
-        return self._delegated
-
-    @property
     def storage(self) -> AsyncNlqStorageModule | None:
         return self._storage
 
@@ -211,7 +190,6 @@ class NlqApp:
         queries: AsyncQueryService | None = None,
         jobs: AsyncJobService | None = None,
         semantics: AsyncSemanticService | None = None,
-        delegated: AsyncDelegatedLinkService | None = None,
         resolver: Any = None,
         storage: AsyncNlqStorageModule | None = None,
         web_identity: Any = None,
@@ -232,10 +210,6 @@ class NlqApp:
         suggest_action = SemanticsSuggestAction(connections, queries, jobs, semantics)
         review_action = SemanticsReviewAction(connections, queries, jobs, semantics)
         activate_action = SemanticsActivateAction(connections, queries, jobs, semantics)
-        delegated_create_action = DelegatedCreateAction(delegated=delegated)
-        delegated_list_action = DelegatedListAction(delegated=delegated)
-        delegated_revoke_action = DelegatedRevokeAction(delegated=delegated)
-        delegated_result_action = DelegatedResultAction(delegated=delegated)
         application = NlqApplication(
             title=settings.name,
             settings=None,
@@ -260,18 +234,6 @@ class NlqApp:
                 AsyncMountedAction(
                     spec=cls.semantics_activate_spec(activate_action), surface="api"
                 ),
-                AsyncMountedAction(
-                    spec=cls.delegated_create_spec(delegated_create_action), surface="api"
-                ),
-                AsyncMountedAction(
-                    spec=cls.delegated_list_spec(delegated_list_action), surface="api"
-                ),
-                AsyncMountedAction(
-                    spec=cls.delegated_revoke_spec(delegated_revoke_action), surface="api"
-                ),
-                AsyncMountedAction(
-                    spec=cls.delegated_result_spec(delegated_result_action), surface="api"
-                ),
             ),
             surfaces={
                 "api": arest_surface(
@@ -289,7 +251,6 @@ class NlqApp:
             queries=queries,
             jobs=jobs,
             semantics=semantics,
-            delegated=delegated,
             storage=storage,
             web_identity=web_identity,
         )
@@ -571,94 +532,6 @@ class NlqApp:
             rest=RestBinding(path="/v1/admin/semantics/activate", method="POST"),
         )
 
-    @classmethod
-    def delegated_create_spec(cls, action: DelegatedCreateAction) -> ActionSpec:
-        return ActionSpec(
-            id="nlq.delegated.create",
-            action=action,
-            track="async",
-            summary="Issue one short-lived delegated link for a result or a job",
-            input=DelegatedLinkCreateInput,
-            output=DelegatedLinkCreated,
-            scopes=frozenset({NlqScopes.DELEGATED_CREATE}),
-            effect="write",
-            idempotent=False,
-            surfaces=frozenset({"rest"}),
-            rest=RestBinding(path="/v1/delegated-links", method="POST"),
-        )
-
-    @classmethod
-    def delegated_list_spec(cls, action: DelegatedListAction) -> ActionSpec:
-        return ActionSpec(
-            id="nlq.delegated.list",
-            action=action,
-            track="async",
-            summary="List delegated links (metadata only, never a token)",
-            input=DelegatedLinkQuery,
-            output=DelegatedLinkList,
-            scopes=frozenset({NlqScopes.DELEGATED_CREATE}),
-            effect="read",
-            idempotent=True,
-            surfaces=frozenset({"rest"}),
-            rest=RestBinding(path="/v1/delegated-links", method="GET"),
-        )
-
-    @classmethod
-    def delegated_revoke_spec(cls, action: DelegatedRevokeAction) -> ActionSpec:
-        return ActionSpec(
-            id="nlq.delegated.revoke",
-            action=action,
-            track="async",
-            summary="Revoke one delegated link by id",
-            input=DelegatedLinkRevokeInput,
-            output=DelegatedLinkView,
-            scopes=frozenset({NlqScopes.DELEGATED_CREATE}),
-            effect="write",
-            idempotent=True,
-            surfaces=frozenset({"rest"}),
-            rest=RestBinding(path="/v1/delegated-links/{link_id}/revoke", method="POST"),
-        )
-
-    @classmethod
-    def delegated_result_spec(cls, action: DelegatedResultAction) -> ActionSpec:
-        """The token is the credential (a capability link), not a bearer token.
-
-        ``credential="none"`` with no scopes is deliberate: the delegated token
-        in the request body is the whole authority, so no end-user credential
-        is asked for and none is forwarded. Every refusal is audited by the
-        repository, and a spent token never works twice.
-        """
-        return ActionSpec(
-            id="nlq.delegated.result",
-            action=action,
-            track="async",
-            summary="Read a result or a job with a delegated access token",
-            input=DelegatedTokenInput,
-            output=DelegatedResultView,
-            scopes=frozenset(),
-            credential="none",
-            effect="read",
-            idempotent=False,
-            surfaces=frozenset({"rest", "mcp"}),
-            rest=RestBinding(path="/v1/delegated/result", method="POST"),
-            mcp=McpBinding(
-                tool="nlq_delegated_result",
-                title="Read a delegated NLQ result",
-                description=(
-                    "Read one execution's retained rows (or its metadata when rows "
-                    "were not retained) or one job's status -- and cancel it only "
-                    "when the link carries nlq.jobs:cancel -- using a one-time "
-                    "delegated access token. The token is a delegated capability, "
-                    "not an end-user credential: pass it in the arguments, it "
-                    "carries only the scopes it was issued for, and this call "
-                    "spends it. Never returns SQL, a query plan, the loop trace or "
-                    "the physical schema."
-                ),
-                read_only_hint=True,
-                idempotent_hint=False,
-            ),
-        )
-
     # ---- deployment shapes --------------------------------------------------
 
     def fastapi(self, *, probes: bool = True) -> FastAPI:
@@ -709,7 +582,6 @@ class NlqApp:
             identity=identity,
             connections=self._connections,
             queries=self._queries,
-            delegated=self._delegated,
         )
         routes.mount(app)
 

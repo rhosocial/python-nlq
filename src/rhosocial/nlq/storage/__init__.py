@@ -5,19 +5,11 @@
 from __future__ import annotations
 
 from .cipher import CredentialCipher
-from .delegation import (
-    AsyncDelegatedLinkRepository,
-    DelegatedLinkRepository,
-    DelegatedLinkRules,
-    DelegatedToken,
-)
 from .jobs import AsyncJobRepository, JobRepository
 from .migrations import AsyncNlqMigrator, NlqMigration, NlqMigrations, NlqMigrator
 from .module import AsyncNlqStorageModule, NlqStorageModule
 from .records import (
     AsyncNlqConnectionRecord,
-    AsyncNlqDelegatedLinkRecord,
-    AsyncNlqDelegatedUseRecord,
     AsyncNlqExecutionRecord,
     AsyncNlqIntrospectionRecord,
     AsyncNlqJobLimitRecord,
@@ -30,8 +22,6 @@ from .records import (
     AsyncNlqSemanticRelationRecord,
     AsyncNlqSemanticReviewRecord,
     NlqConnectionRecord,
-    NlqDelegatedLinkRecord,
-    NlqDelegatedUseRecord,
     NlqExecutionRecord,
     NlqIntrospectionRecord,
     NlqJobLimitRecord,
@@ -55,11 +45,8 @@ from .schema import SCHEMA, AsyncNlqSchema, Index, NlqDDL, NlqSchema, NlqTables
 
 __all__ = [
     "SCHEMA",
-    "AsyncDelegatedLinkRepository",
     "AsyncJobRepository",
     "AsyncNlqConnectionRecord",
-    "AsyncNlqDelegatedLinkRecord",
-    "AsyncNlqDelegatedUseRecord",
     "AsyncNlqExecutionRecord",
     "AsyncNlqIntrospectionRecord",
     "AsyncNlqJobLimitRecord",
@@ -76,15 +63,10 @@ __all__ = [
     "AsyncNlqStorageModule",
     "AsyncResultRepository",
     "CredentialCipher",
-    "DelegatedLinkRepository",
-    "DelegatedLinkRules",
-    "DelegatedToken",
     "Index",
     "JobRepository",
     "NlqConnectionRecord",
     "NlqDDL",
-    "NlqDelegatedLinkRecord",
-    "NlqDelegatedUseRecord",
     "NlqExecutionRecord",
     "NlqIntrospectionRecord",
     "NlqJobLimitRecord",

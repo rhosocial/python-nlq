@@ -67,15 +67,13 @@ def test_provisioning_and_migration_are_idempotent(storage: NlqStorageModule) ->
     assert storage.ping() is True
 
 
-def test_migration_creates_the_delegation_tables(storage: NlqStorageModule) -> None:
-    """An existing database gains the new tables from the migrator, not ad-hoc DDL."""
-    delegation_tables = ("nlq_results", "nlq_delegated_links", "nlq_delegated_uses")
+def test_migration_creates_the_result_table(storage: NlqStorageModule) -> None:
+    """An existing database gains the retention table from the migrator, not ad-hoc DDL."""
+    result_tables = ("nlq_results",)
     with storage.connection() as backend:
-        NlqSchema.drop_tables(
-            backend, tuple(NlqTables.model_for(table) for table in delegation_tables)
-        )
+        NlqSchema.drop_tables(backend, tuple(NlqTables.model_for(table) for table in result_tables))
         backend.introspector.clear_cache()
-    assert set(storage.missing_tables()) == set(delegation_tables)
+    assert set(storage.missing_tables()) == set(result_tables)
     assert storage.migrate() == (1, 2, 3, 4, 5)
     assert storage.missing_tables() == ()
 

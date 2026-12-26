@@ -272,7 +272,6 @@ async def test_mcp_registers_the_query_tool(
         "nlq_jobs_cancel",
         "nlq_semantics_describe",
         "nlq_semantics_resolve",
-        "nlq_delegated_result",
     }
     tool = tools["nlq_query"]
     assert tool.annotations is not None

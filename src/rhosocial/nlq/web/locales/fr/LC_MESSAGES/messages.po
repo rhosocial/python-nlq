@@ -90,11 +90,7 @@ msgstr "Enregistrer"
 msgid "Back to the portal"
 msgstr "Retour au portail"
 
-msgid "Delegated result"
-msgstr "Résultat délégué"
 
-msgid "This one-time page was opened with a delegated link. It shows only what the link was issued for."
-msgstr "Cette page à usage unique a été ouverte via un lien délégué. Elle n'affiche que ce pour quoi le lien a été émis."
 
 msgid "Purpose"
 msgstr "Objet"
@@ -105,14 +101,74 @@ msgstr "Portées"
 msgid "Job"
 msgstr "Tâche"
 
-msgid "Result expires"
-msgstr "Expiration du résultat"
 
-msgid "This link is invalid, expired, revoked or already used."
-msgstr "Ce lien est invalide, expiré, révoqué ou déjà utilisé."
 
-msgid "The result itself is not available (not retained, expired or not granted); this page shows metadata only."
-msgstr "Le résultat lui-même n'est pas disponible (non conservé, expiré ou non accordé) ; cette page n'affiche que les métadonnées."
 
-msgid "Result rows are shown only through a delegated link; this page shows metadata only."
-msgstr "Les lignes de résultat ne sont affichées que via un lien délégué ; cette page n'affiche que les métadonnées."
+msgid "This page shows execution metadata only; result rows are not shown here."
+msgstr "Cette page affiche uniquement les m?tadonn?es d'ex?cution ; les lignes de r?sultat ne sont pas affich?es ici."
+
+msgid "Permissions"
+msgstr "Autorisations"
+
+msgid "What this application can be asked to do, and what each permission means. The same table is published machine-readably in the application manifest."
+msgstr "Ce que cette application peut faire sur demande, et la signification de chaque autorisation. Le m?me tableau est publi? sous forme lisible par machine dans le manifeste de l'application."
+
+msgid "This application"
+msgstr "Cette application"
+
+msgid "Base URL"
+msgstr "URL de base"
+
+msgid "Access rule"
+msgstr "R?gle d'acc?s"
+
+msgid "Scope"
+msgstr "Port?e"
+
+msgid "What it allows"
+msgstr "Ce que cela permet"
+
+msgid "Suggested holder"
+msgstr "D?tenteur sugg?r?"
+
+msgid "Risk"
+msgstr "Risque"
+
+msgid "Enforced on"
+msgstr "Appliqu? ?"
+
+msgid "Related systems"
+msgstr "Syst?mes associ?s"
+
+msgid "Issuer"
+msgstr "?metteur"
+
+msgid "Console"
+msgstr "Console"
+
+msgid "No related systems are configured."
+msgstr "Aucun syst?me associ? n'est configur?."
+
+msgid "Other applications"
+msgstr "Autres applications"
+
+msgid "Not enumerated by this application"
+msgstr "Non ?num?r? par cette application"
+
+msgid "Any signed-in session (read-only; no single admin scope exists in this service)."
+msgstr "Toute session connect?e (lecture seule ; cette application ne d?finit pas une port?e d'administration unique)."
+
+msgid "user"
+msgstr "utilisateur"
+
+msgid "operator"
+msgstr "op?rateur"
+
+msgid "low"
+msgstr "faible"
+
+msgid "medium"
+msgstr "moyen"
+
+msgid "high"
+msgstr "?lev?"

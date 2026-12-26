@@ -203,33 +203,3 @@ class JobContentUnavailableError(NlqError):
     """The job's question was not retained (or cannot be decrypted)."""
 
     code = "job_content_unavailable"
-
-
-class DelegatedLinkNotFoundError(NlqError):
-    """No delegated link with that id is visible to this caller."""
-
-    code = "delegated_link_not_found"
-
-
-class DelegatedTokenInvalidError(NlqError):
-    """The presented delegated token is not recognized."""
-
-    code = "delegated_token_invalid"
-
-
-class DelegatedLinkUnavailableError(NlqError):
-    """The delegated link is expired, revoked or exhausted."""
-
-    code = "delegated_link_unavailable"
-
-
-class DelegatedPermissionError(NlqError):
-    """The delegated link does not carry the scope this request needs."""
-
-    code = "delegated_permission_denied"
-
-
-class DelegatedScopeNotAllowedError(NlqError):
-    """A requested scope can never be delegated."""
-
-    code = "delegated_scope_not_allowed"

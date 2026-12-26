@@ -75,8 +75,8 @@ never an execution path.
 - Storage is activerecord over the `nlq` schema (SQLite in tests, PostgreSQL in
   deployment): `nlq_connections`, `nlq_queries`, `nlq_introspection`, `nlq_executions`,
   `nlq_jobs`, `nlq_job_limits`, `nlq_semantic_entities`, `nlq_semantic_fields`,
-  `nlq_semantic_relations`, `nlq_semantic_reviews`, `nlq_results`,
-  `nlq_delegated_links`, `nlq_delegated_uses` and `nlq_schema_migrations`.
+  `nlq_semantic_relations`, `nlq_semantic_reviews`, `nlq_results` and
+  `nlq_schema_migrations`.
   Every table has a sync and an async record twin over the same table name, sharing
   their field declarations; the tracks never import each other. Provision with
   `NlqStorageModule.provision()` or the versioned migrators, never ad-hoc DDL in a
@@ -93,9 +93,8 @@ never an execution path.
   connection's `timeout_seconds`; SQLite relies on the structural read-only plan AST.
 - Services are paired (`ConnectionService`/`AsyncConnectionService`,
   `QueryService`/`AsyncQueryService`, `JobService`/`AsyncJobService`,
-  `SemanticService`/`AsyncSemanticService`, `DelegatedLinkService`/
-  `AsyncDelegatedLinkService`, `ResultRetention`/`AsyncResultRetention`, plus
-  `ClarificationService`/`AsyncClarificationService` and `QueryLoop`/`AsyncQueryLoop`)
+  `SemanticService`/`AsyncSemanticService`, `ResultRetention`/`AsyncResultRetention`,
+  plus `ClarificationService`/`AsyncClarificationService` and `QueryLoop`/`AsyncQueryLoop`)
   with identical method names. The protocol surfaces are async-only: `nlq.query`
   (REST + MCP `nlq_query`, `nlq.query:invoke`), `nlq.clarify` (REST + MCP
   `nlq_clarify`, same `nlq.query:invoke` scope),
@@ -104,11 +103,7 @@ never an execution path.
   `nlq.jobs.cancel` (`nlq.jobs:*`, with `nlq.jobs:admin` for cross-principal
   visibility), `nlq.semantics.describe` / `nlq.semantics.resolve`
   (`nlq.semantics:read`, REST + MCP), `nlq.semantics.suggest` /
-  `nlq.semantics.review` / `nlq.semantics.activate` (`nlq.semantics:admin`, REST),
-  `nlq.delegated.create` / `nlq.delegated.list` / `nlq.delegated.revoke`
-  (`nlq.delegated:create`, REST; `nlq.delegated:admin` for cross-principal
-  management) and `nlq.delegated.result` (REST + MCP `nlq_delegated_result`,
-  `credential="none"`: the delegated token is the capability).
+  `nlq.semantics.review` / `nlq.semantics.activate` (`nlq.semantics:admin`, REST).
   `list_executions` serves the Web listings (one principal's rows, or all of them for
   the admin page). Agentplane errors are mapped in the app layer (`NlqErrorMapper`),
   never in the services.
@@ -142,14 +137,12 @@ never an execution path.
   plan or a schema.
 - Result retention is governed and off by default (`NLQ_RESULT_RETENTION`): one
   AES-256-GCM envelope per execution (AAD = execution id), TTL and size bounded,
-  plaintext never stored, logged or returned by an execution view. A delegated link
-  (`DelegatedLink`, never an MCP `ResourceLink`) is the human-only delivery path: a
-  high-entropy token returned once and stored only as SHA-256, a narrow scope
-  allowlist (`nlq.results:read`, `nlq.jobs:read`, `nlq.jobs:cancel`; content, plan
-  and schema scopes always refused), atomic one-time redemption with a use audit,
-  and an answer that never carries the plan, the loop trace, the schema or another
-  principal's data. With retention off a link still delivers metadata
-  (`available=false`).
+  plaintext never stored, logged or returned by an execution view. The retired
+  delegated/capability-link delivery path is **not** present: no token-bearing link,
+  no one-time redemption endpoint, no `nlq.delegated.*` scope and no public
+  result-row read surface. The execution detail page shows metadata only. Retained
+  rows remain internal sealed storage unless a future, norm-compliant read surface
+  is designed (not a capability link).
 
 ## Benchmark harness
 
@@ -182,13 +175,47 @@ never an execution path.
   `nlq.executions:read`, and another principal's execution detail needs it too.
 - The registration credential field is write-only and never echoed; the
   execution detail page shows metadata only, never result rows.
-- `/delegated/{token}` is the login-free, one-time page of a delegated link:
-  the token in the path is the whole capability, every unusable link answers
-  one terminal 410 page, the token is never rendered, logged or put into a
-  form/link (`path` is fixed to `/`), and the response sets
-  `Referrer-Policy: no-referrer`. It renders the retained rows or metadata and
-  never the plan, the trace or the schema.
+- `/admin/permissions` is the human-readable permission declaration (read-only,
+  no secrets, no DB lookup, no console callback). Access rule: any signed-in
+  session (this service has no single admin/operator scope; administration is
+  split across `nlq.connections:admin` and `nlq.executions:read`). The page and
+  `AppManifest.permissions` are generated from the same scope vocabulary and
+  action/surface mapping (`app/catalog.py`); guard tests keep them in step.
 
+
+## When the framework contradicts what you remember
+
+The database facts this service relies on arrive through `rhosocial.activerecord`: capability
+probes, formatters, introspection parsers, EXPLAIN readers. Any of them can be wrong, and so
+can your recollection. Neither is evidence by itself.
+
+When a plan needs a backend feature and the framework's answer contradicts what you believe
+the database does (supports it / does not support it / spells it differently / classifies a
+plan differently):
+
+1. **Verify before adapting.** Write a small executable check first — a script or a test that
+   asks the real server (or the backend's own formatter/parser) and records the actual SQL,
+   the version, and the response. Do not "fix" nlq on the strength of a memory or a probe
+   reading alone.
+2. **Judge by evidence.** The server's acceptance or rejection, the documented grammar, and
+   the rendered SQL decide. A probe that answers `False` for something every supported version
+   accepts is a framework defect; so is a formatter that emits a clause the server rejects.
+3. **Do not paper over it locally.** A workaround inside nlq hides the defect from every other
+   consumer. If the framework is wrong, report it and get it fixed in the series; nlq only
+   consumes the framework's public surface.
+4. **Report in the responsible repo's plan directory.** Write one markdown file under
+   `<responsible framework repo>/.claude/plan/<YYYY-MM-DD>/` (local-only, never committed) that
+   covers the whole chain:
+   discovery context and the exact plan/construct that exposed it; the two contradictory
+   claims (yours and the framework's, with file/class/method); the verification script and its
+   output (server version, SQL, response); the verdict with evidence; the suggested resolution
+   (files, class/field names, intended behaviour, the test that would catch it, docs to
+   correct); and any temporary mitigation with the condition under which it must be removed.
+   If the finding spans repos (a core node and a backend formatter), report in each affected
+   repo and cross-reference them.
+5. **Close the loop.** The fix lands in the framework repo, with a test pinned to the verified
+   behaviour; update the report with the commit hash. Until it lands, nlq treats the construct
+   as unverified rather than guessing.
 
 ## Code style
 
@@ -197,8 +224,8 @@ never an execution path.
 - Terminology: documentation uses "industry term (our name)" (semantic layer, entity /
   dimension / measure, logical plan, main agent loop, query sub-agent, clarify -> query).
   `connection` and `named query` keep their rhosocial-activerecord names. `ResourceLink`
-  (model-readable) and `DelegatedLink` (human-only, model-opaque) are never the same type
-  or name.
+  (model-readable) and a human-only delegated capability link are never the same type
+  or name; the delegated-link machinery is retired from this service (no replacement).
 - Typed I/O at every boundary (Pydantic), validation inside the models.
 - Fully object-oriented: no module-level free functions, no global mutable state.
 - Sync/async parity for I/O classes with identical public method names; tracks never

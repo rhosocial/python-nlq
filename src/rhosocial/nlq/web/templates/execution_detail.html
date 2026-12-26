@@ -27,6 +27,6 @@
     <dt>{{ _("Idempotency key") }}</dt><dd>{{ execution.idempotency_key or '' }}</dd>
     <dt>{{ _("Created") }}</dt><dd>{{ execution.created_at.strftime('%Y-%m-%d %H:%M:%S') if execution.created_at else '' }}</dd>
   </dl>
-  <p class="muted">{{ _("Result rows are shown only through a delegated link; this page shows metadata only.") }}</p>
+  <p class="muted">{{ _("This page shows execution metadata only; result rows are not shown here.") }}</p>
 </section>
 {% endblock %}

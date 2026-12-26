@@ -21,17 +21,6 @@ from ..contracts.connection import (
     ConnectionRegistration,
     ConnectionView,
 )
-from ..contracts.delegation import (
-    DelegatedChannel,
-    DelegatedLinkCreated,
-    DelegatedLinkCreateInput,
-    DelegatedLinkList,
-    DelegatedLinkQuery,
-    DelegatedLinkRevokeInput,
-    DelegatedLinkView,
-    DelegatedResultView,
-    DelegatedTokenInput,
-)
 from ..contracts.execution import ExecutionQuery, ExecutionView
 from ..contracts.job import JobQuery, JobSubmission, JobView
 from ..contracts.principal import PrincipalKey
@@ -46,7 +35,6 @@ from ..contracts.semantics import (
     SuggestionInput,
 )
 from ..services.connections_async import AsyncConnectionService
-from ..services.delegation_async import AsyncDelegatedLinkService
 from ..services.jobs_async import AsyncJobService
 from ..services.queries_async import AsyncQueryService
 from ..services.semantics_async import AsyncSemanticService
@@ -62,13 +50,11 @@ class StorageBackedAction(AsyncAction):
         queries: AsyncQueryService | None = None,
         jobs: AsyncJobService | None = None,
         semantics: AsyncSemanticService | None = None,
-        delegated: AsyncDelegatedLinkService | None = None,
     ) -> None:
         self._connections = connections
         self._queries = queries
         self._jobs = jobs
         self._semantics = semantics
-        self._delegated = delegated
 
     def require_connections(self) -> AsyncConnectionService:
         if self._connections is None:
@@ -89,11 +75,6 @@ class StorageBackedAction(AsyncAction):
         if self._semantics is None:
             raise ServiceUnavailable("semantic catalog storage is not configured")
         return self._semantics
-
-    def require_delegated(self) -> AsyncDelegatedLinkService:
-        if self._delegated is None:
-            raise ServiceUnavailable("delegated link storage is not configured")
-        return self._delegated
 
 
 class QueryInvokeAction(StorageBackedAction):
@@ -223,65 +204,3 @@ class JobsCancelAction(StorageBackedAction):
             PrincipalKey.from_identity(identity),
             is_admin=identity.has_scope(NlqScopes.JOBS_ADMIN),
         )
-
-
-class DelegatedCreateAction(StorageBackedAction):
-    """Issue one delegated link; the answer carries the only copy of the token."""
-
-    async def run(self, ctx: ActionContext) -> DelegatedLinkCreated:
-        identity = ctx.require_identity()
-        data = DelegatedLinkCreateInput.coerce(ctx.input)
-        return await self.require_delegated().create(
-            data,
-            PrincipalKey.from_identity(identity),
-            is_admin=identity.has_scope(NlqScopes.DELEGATED_ADMIN),
-        )
-
-
-class DelegatedListAction(StorageBackedAction):
-    """List delegated links: metadata only, never a token."""
-
-    async def run(self, ctx: ActionContext) -> DelegatedLinkList:
-        identity = ctx.require_identity()
-        query = DelegatedLinkQuery.coerce(ctx.input)
-        return await self.require_delegated().list(
-            query,
-            PrincipalKey.from_identity(identity),
-            is_admin=identity.has_scope(NlqScopes.DELEGATED_ADMIN),
-        )
-
-
-class DelegatedRevokeAction(StorageBackedAction):
-    """Revoke one delegated link by id."""
-
-    async def run(self, ctx: ActionContext) -> DelegatedLinkView:
-        identity = ctx.require_identity()
-        data = DelegatedLinkRevokeInput.coerce(ctx.input)
-        return await self.require_delegated().revoke(
-            data.link_id,
-            PrincipalKey.from_identity(identity),
-            is_admin=identity.has_scope(NlqScopes.DELEGATED_ADMIN),
-        )
-
-
-class DelegatedResultAction(StorageBackedAction):
-    """Redeem one delegated token into the narrow result or job view.
-
-    The token in the input is the credential, so the action requires no
-    identity of its own: a caller identity, when the surface has one, is only
-    recorded as the audit actor and never forwarded or escalated.
-    """
-
-    async def run(self, ctx: ActionContext) -> DelegatedResultView:
-        data = DelegatedTokenInput.coerce(ctx.input)
-        actor = PrincipalKey.from_identity(ctx.identity) if ctx.identity is not None else None
-        return await self.require_delegated().redeem(
-            data,
-            channel=self.channel(ctx),
-            actor=actor,
-        )
-
-    @staticmethod
-    def channel(ctx: ActionContext) -> DelegatedChannel:
-        """Which surface redeemed the token, from the transport marker."""
-        return "mcp" if str(ctx.transport.get("name") or "") == "mcp" else "rest"

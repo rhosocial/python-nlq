@@ -11,7 +11,6 @@
 <body>
 <header class="topbar">
   <a class="brand" href="/">{{ app_name }}</a>
-  {% if not delegated_page %}
   <nav class="nav" aria-label="{{ _('Main navigation') }}">
     {% if session %}
       <a href="/" {% if path == "/" %}class="active"{% endif %}>{{ _("Overview") }}</a>
@@ -20,8 +19,9 @@
       {% endif %}
       <a href="/executions" {% if path.startswith("/executions") %}class="active"{% endif %}>{{ _("Executions") }}</a>
       {% if session.has_any_scope(admin_scopes) %}
-        <a href="/admin/connections" {% if path.startswith("/admin") %}class="active"{% endif %}>{{ _("Admin") }}</a>
+        <a href="/admin/connections" {% if path.startswith("/admin/connections") or path.startswith("/admin/executions") %}class="active"{% endif %}>{{ _("Admin") }}</a>
       {% endif %}
+      <a href="/admin/permissions" {% if path.startswith("/admin/permissions") %}class="active"{% endif %}>{{ _("Permissions") }}</a>
     {% endif %}
   </nav>
   <div class="topbar-tools">
@@ -44,7 +44,6 @@
       <a class="button" href="/login?next={{ path | urlencode }}">{{ _("Sign in") }}</a>
     {% endif %}
   </div>
-  {% endif %}
 </header>
 <main class="page">
   {% if error %}

@@ -64,7 +64,7 @@ class NlqMigrations:
         ),
         NlqMigration(
             version=5,
-            name="governed result retention and delegated links with their use audit",
+            name="governed result retention",
         ),
     )
 

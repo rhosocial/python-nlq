@@ -49,8 +49,6 @@ from rhosocial.activerecord.base.derivation import TableDeriver
 
 from .records import (
     AsyncNlqConnectionRecord,
-    AsyncNlqDelegatedLinkRecord,
-    AsyncNlqDelegatedUseRecord,
     AsyncNlqExecutionRecord,
     AsyncNlqIntrospectionRecord,
     AsyncNlqJobLimitRecord,
@@ -63,8 +61,6 @@ from .records import (
     AsyncNlqSemanticRelationRecord,
     AsyncNlqSemanticReviewRecord,
     NlqConnectionRecord,
-    NlqDelegatedLinkRecord,
-    NlqDelegatedUseRecord,
     NlqExecutionRecord,
     NlqIntrospectionRecord,
     NlqJobLimitRecord,
@@ -104,8 +100,6 @@ class NlqTables:
         NlqSemanticRelationRecord,
         NlqSemanticReviewRecord,
         NlqResultRecord,
-        NlqDelegatedLinkRecord,
-        NlqDelegatedUseRecord,
     )
 
     #: The asynchronous record twins, in the same table order.
@@ -122,8 +116,6 @@ class NlqTables:
         AsyncNlqSemanticRelationRecord,
         AsyncNlqSemanticReviewRecord,
         AsyncNlqResultRecord,
-        AsyncNlqDelegatedLinkRecord,
-        AsyncNlqDelegatedUseRecord,
     )
 
     #: ``(table, index name, columns)`` enforced by the database, not by hope.
@@ -161,7 +153,6 @@ class NlqTables:
             ("connection_id", "version", "from_entity_id", "to_entity_id"),
         ),
         ("nlq_results", "uq_nlq_results_execution", ("execution_id",)),
-        ("nlq_delegated_links", "uq_nlq_delegated_links_token", ("token_hash",)),
     )
 
     #: Non-unique indexes serving the reads the services actually make.
@@ -195,12 +186,6 @@ class NlqTables:
             ("connection_id", "version", "created_at"),
         ),
         ("nlq_results", "ix_nlq_results_expires", ("expires_at",)),
-        (
-            "nlq_delegated_links",
-            "ix_nlq_delegated_links_principal",
-            ("principal_issuer", "principal_subject", "principal_type", "created_at"),
-        ),
-        ("nlq_delegated_uses", "ix_nlq_delegated_uses_link", ("link_id", "created_at")),
     )
 
     INDEXES: tuple[Index, ...] = UNIQUE_INDEXES + SECONDARY_INDEXES
