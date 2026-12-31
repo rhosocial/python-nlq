@@ -218,6 +218,23 @@ class SchemaSnapshotBuilder:
     def mapper(self) -> ColumnKindMapper:
         return self._mapper
 
+    @classmethod
+    def selected(
+        cls,
+        tables: Sequence[IntrospectionTableInfo],
+        relations: Sequence[str] | None,
+    ) -> list[IntrospectionTableInfo]:
+        """The relations *relations* names, or every table when it is ``None``.
+
+        Narrowing is a cost boundary: a column round trip per relation is what
+        a wide schema actually costs, and the validator only ever sees the
+        objects a plan may read.
+        """
+        if relations is None:
+            return list(tables)
+        wanted = set(relations)
+        return [table for table in tables if table.name in wanted]
+
     def build(
         self,
         dialect: str,
@@ -269,10 +286,19 @@ class SchemaIntrospector:
         schema: str | None = None,
         *,
         include_system: bool = False,
+        relations: Sequence[str] | None = None,
     ) -> SchemaSnapshot:
-        """Introspect *schema* (the backend's default when omitted)."""
+        """Introspect *schema* (the backend's default when omitted).
+
+        ``relations`` narrows the snapshot to the relations a caller can
+        actually address: the catalog's own tables. It is a cost boundary, not
+        a permission -- a snapshot with every relation of a large schema costs
+        one column round trip per relation, and the validator only ever sees
+        the objects a plan may read. ``None`` reads everything.
+        """
         introspector = cast(AbstractIntrospector, self._backend.introspector)
         tables = introspector.list_tables(schema=schema, include_system=include_system)
+        tables = self._builder.selected(tables, relations)
         columns = {
             table.name: introspector.list_columns(table.name, schema=schema) for table in tables
         }
@@ -299,10 +325,17 @@ class AsyncSchemaIntrospector:
         schema: str | None = None,
         *,
         include_system: bool = False,
+        relations: Sequence[str] | None = None,
     ) -> SchemaSnapshot:
-        """Introspect *schema* (the backend's default when omitted)."""
+        """Introspect *schema* (the backend's default when omitted).
+
+        ``relations`` narrows the snapshot exactly as the synchronous twin does:
+        only the catalog's own tables are read, because a column round trip per
+        relation is what a wide schema actually costs.
+        """
         introspector = cast(AsyncAbstractIntrospector, self._backend.introspector)
         tables = await introspector.list_tables(schema=schema, include_system=include_system)
+        tables = self._builder.selected(tables, relations)
         columns = {
             table.name: await introspector.list_columns(table.name, schema=schema)
             for table in tables

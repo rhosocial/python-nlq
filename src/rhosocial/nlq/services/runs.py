@@ -21,6 +21,11 @@ Three ports are injected, never invented here:
   needs. Without one, the caller's text is bound as it stands, which is right
   whenever a label *is* the stored value.
 
+A fourth, optional port states the *physical* side of a source: the schema its
+relations live in and the read casts of columns an import typed conservatively
+(``generation.layout``). Without it a source is read the way the connection
+resolves it, and every column is read as stored.
+
 The prepared cache is a plain in-process cache keyed by
 ``(template_hash, catalog_version, object_shape_hash)``; it is convenience, not
 authority. Nothing in it grants permission: every ``execute`` recompiles against
@@ -41,6 +46,7 @@ from datetime import datetime, timezone
 from typing import Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
+from rhosocial.activerecord.backend.base import AsyncStorageBackend
 from rhosocial.activerecord.backend.dialect import SQLDialectBase
 from rhosocial.activerecord.backend.expression import QueryStatement
 
@@ -71,6 +77,7 @@ from ..contracts.errors import (
 )
 from ..contracts.plan import ExpressionPlan, Scalar
 from ..contracts.principal import PrincipalKey
+from ..contracts.schema import SchemaSnapshot
 from ..contracts.semantics import SemanticCatalog
 from ..engine.executor_async import AsyncPlanExecutor
 from ..engine.introspection import AsyncSchemaIntrospector
@@ -78,6 +85,7 @@ from ..engine.validator import PlanInvalidError, PlanIssue
 from ..generation.compiler import PlanCompiler, ResolvedValue
 from ..generation.conversation import AsyncModelConversation
 from ..generation.draft import AsyncDraftParser, DraftPromptBuilder
+from ..generation.layout import LayoutProvider, SourceLayout, UndeclaredLayouts
 from .clarification_support import DraftAssessor
 from .semantic_support import AllowAllSemantics, SemanticAuthorizer, SemanticMapping
 from .sources import AsyncSourceProvider, SourceDescriptor
@@ -342,6 +350,7 @@ class NlqRunService:
         *,
         values: ValueResolver | None = None,
         authorizer: SemanticAuthorizer | None = None,
+        layouts: LayoutProvider | None = None,
         prepared: PreparedStore | None = None,
         runs: RunLog | None = None,
         chat: AsyncChatPort | None = None,
@@ -353,6 +362,7 @@ class NlqRunService:
         self._catalogs = catalogs
         self._values: ValueResolver = values if values is not None else PassthroughValueResolver()
         self._authorizer = authorizer if authorizer is not None else AllowAllSemantics()
+        self._layouts: LayoutProvider = layouts if layouts is not None else UndeclaredLayouts()
         self._prepared = prepared if prepared is not None else PreparedStore()
         self._runs = runs if runs is not None else RunLog()
         self._chat = chat
@@ -367,6 +377,10 @@ class NlqRunService:
     @property
     def prepared(self) -> PreparedStore:
         return self._prepared
+
+    @property
+    def layouts(self) -> LayoutProvider:
+        return self._layouts
 
     @property
     def runs(self) -> RunLog:
@@ -492,7 +506,8 @@ class NlqRunService:
         """Link, compile and validate; a refusal is a ``DryRunResult``."""
         session = await self._sources.open(request.source)
         try:
-            snapshot = await AsyncSchemaIntrospector(session.backend).snapshot()
+            layout = self._layouts.layout(request.source)
+            snapshot = await self.schema_snapshot(session.backend, catalog, layout)
             dialect: SQLDialectBase = session.backend.dialect
             assessment = self._assessor.assess(features, catalog, snapshot)
             if not assessment.ready or assessment.resolved is None:
@@ -520,6 +535,7 @@ class NlqRunService:
                 max_rows=descriptor.max_rows,
                 resolved=resolved,
                 support=support,
+                layout=layout,
             ).compile(assessment.resolved)
         except PlanInvalidError as error:
             return DryRunResult(
@@ -644,7 +660,9 @@ class NlqRunService:
         self._runs.open(run, idempotency_key=request.idempotency_key)
         session = await self._sources.open(preparation.source)
         try:
-            snapshot = await AsyncSchemaIntrospector(session.backend).snapshot()
+            snapshot = await self.schema_snapshot(
+                session.backend, catalog, self._layouts.layout(preparation.source)
+            )
             executor = AsyncPlanExecutor(
                 session.backend,
                 snapshot,
@@ -773,6 +791,29 @@ class NlqRunService:
         )
 
     # ---- shared pieces -----------------------------------------------------
+
+    async def schema_snapshot(
+        self,
+        backend: AsyncStorageBackend,
+        catalog: SemanticCatalog,
+        layout: SourceLayout,
+    ) -> SchemaSnapshot:
+        """The schema of the objects this catalog version may read.
+
+        One snapshot per operation, narrowed to the catalog's own relations and
+        read from the layout's schema: a wide schema costs one column round trip
+        per relation, and a plan can only read a table the catalog maps anyway.
+        The schema comes from the layout, never from a session ``search_path``.
+        """
+        introspector = AsyncSchemaIntrospector(backend)
+        return await introspector.snapshot(schema=layout.schema, relations=self.relations(catalog))
+
+    @classmethod
+    def relations(cls, catalog: SemanticCatalog) -> tuple[str, ...]:
+        """The physical tables one catalog version can address."""
+        return tuple(
+            sorted({field.physical.table for entity in catalog.entities for field in entity.fields})
+        )
 
     async def _catalog(
         self,

@@ -167,6 +167,27 @@ and content hashing only, never an execution path.
   keyed by `(template_hash, catalog_version, object_shape_hash)` and is convenience,
   never authority; runs live in an in-process log, and durable run storage is a
   separate slice that this service never pretends to be.
+- A fourth, optional port states the source's **physical** half:
+  `SourceLayout` / `LayoutProvider` (`generation/layout.py`) answers the schema
+  its relations live in and, per column, a **read cast** from a closed
+  vocabulary (`integer`, `bigint`, `decimal`, `timestamp`, `date`, `boolean`).
+  The compiler maps that word to the dialect's own `DataType` and builds a
+  `CAST` node, so a column an import typed conservatively is aggregated and
+  filtered as the type the field declares without rewriting a stored row; the
+  schema qualifies the FROM, so a plan never depends on a session
+  `search_path`. Without a layout a source is read the way the connection
+  resolves it. The word-to-type mapping lives in `PlanCompiler`, so a layout
+  can never splice SQL text into a plan through a type slot.
+- Introspection is narrowed to the catalog's own relations on every operation
+  (`relations=` on the introspectors): a wide schema costs one column round trip
+  per relation, and a plan can only read a table the catalog maps. The snapshot
+  is read from the layout's schema, never from a session `search_path`.
+  Concrete deployments live in `integrations/`: the read-only PostgreSQL source
+  provider (coordinates from `NLQ_WALK_SOURCE_*` only, never in code), the
+  `DeclaredLayout` of an imported dataset, its activerecord entity models
+  (`schema_name()` + `READ_CASTS` as the single source of truth for the physical
+  side) and the immutable `JsonCatalogProvider` (one published document, its
+  `content_sha256` recomputed and checked on load).
 - A job's quota is checked and its row inserted in one transaction: over the
   concurrency (or daily) limit is `quota_exceeded` with a retry hint, and an
   unreadable quota is a storage failure answered fail-closed -- never "assume there

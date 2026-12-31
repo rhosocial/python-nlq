@@ -664,6 +664,39 @@ $env:NLQ_TEST_POSTGRES_SSLROOTCERT='...'
 .\.venv3.14\Scripts\python.exe -m pytest tests/test_postgres_walkthrough.py -q
 ```
 
+### Deployment providers (`integrations/`)
+
+The three ports a deployment injects have concrete adapters here; nothing in
+them spells an address, a password or a physical name in code.
+
+`AsyncPostgresSourceProvider` implements the source port over the activerecord
+PostgreSQL backend: one lazily opened, read-only session per operation. Every
+coordinate comes from the environment -- a deployment that names none publishes
+the source as *not configured* and hands back the administration page instead
+of opening something else:
+
+| Variable | Meaning |
+|---|---|
+| `NLQ_WALK_SOURCE_HOST` | server host (required) |
+| `NLQ_WALK_SOURCE_PORT` | port, default `5432` |
+| `NLQ_WALK_SOURCE_DATABASE` | database name (required) |
+| `NLQ_WALK_SOURCE_USER` | role name (required) |
+| `NLQ_WALK_SOURCE_PASSWORD` | that role's password (`SecretStr`; never logged) |
+| `NLQ_WALK_SOURCE_SSLMODE` | libpq `sslmode`, e.g. `verify-full` |
+| `NLQ_WALK_SOURCE_SSLROOTCERT` | CA bundle the server's certificate chains to |
+| `NLQ_WALK_SOURCE_STATEMENT_TIMEOUT_MS` | server-side `statement_timeout`, default `30000` |
+
+`SourceLayout` (`generation/layout.py`) is the *physical* half a catalog cannot
+state: the schema a source's relations live in, and a closed vocabulary of
+**read casts** for columns an import typed conservatively. A `text` column whose
+meaning is a number is read `CAST(column AS DECIMAL)` -- a typed node in the
+plan, so no stored row is rewritten and no `search_path` is needed.
+
+`JsonCatalogProvider` serves one immutable catalog version from the JSON file
+`NLQ_WALK_CATALOG_PATH` names. The document carries its source, its version and
+a `content_sha256` recomputed and compared on load: a file that moved without
+its digest moving is refused before any service sees it.
+
 ## Terminology
 
 The project uses precise internal names and maps them to the mainstream terms of the

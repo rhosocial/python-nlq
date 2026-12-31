@@ -18,6 +18,13 @@ records every physical object it read as a
 :class:`~rhosocial.nlq.contracts.plan.PlanReference` tagged with the semantic
 slot it came from, so validation and diagnostics keep speaking about slots.
 
+Two facts about the physical surface come from the injected
+:class:`~rhosocial.nlq.generation.layout.SourceLayout` rather than from a guess:
+the schema namespace object references are qualified with (a plan must mean the
+same thing without a ``search_path``), and the read cast of a column the import
+typed conservatively (a ``text`` column holding a number is read
+``CAST(column AS DECIMAL)``, so the stored rows stay untouched).
+
 It is track-neutral: it performs no I/O, so it belongs to neither the
 synchronous nor the asynchronous service track and is imported by both.
 """
@@ -54,6 +61,15 @@ from rhosocial.activerecord.backend.expression import (
 from rhosocial.activerecord.backend.expression.bases import BaseExpression, SQLPredicate
 from rhosocial.activerecord.backend.expression.objects import Table
 from rhosocial.activerecord.backend.expression.sources import NamedRelationRef
+from rhosocial.activerecord.backend.expression.types import (
+    BigIntType,
+    BooleanType,
+    DataType,
+    DateType,
+    DecimalType,
+    IntegerType,
+    TimestampType,
+)
 
 from ..contracts.clarification import LinkedFilter, LinkedQuery
 from ..contracts.plan import ExpressionPlan, FilterValue, PlanReference, Scalar
@@ -61,6 +77,7 @@ from ..contracts.schema import SchemaSnapshot
 from ..contracts.semantics import SemanticCatalog, SemanticEntity, SemanticField
 from ..engine.errors import UnsupportedPlanFeatureError
 from ..engine.validator import PlanInvalidError, PlanIssue
+from .layout import SourceLayout, UndeclaredLayout
 
 
 class ResolvedValue(BaseModel):
@@ -115,6 +132,18 @@ class PlanCompiler:
     #: The only value types a time range may name.
     TEMPORAL_TYPES: frozenset[str] = frozenset({"timestamp", "date"})
 
+    #: The dialect data type one read-cast word names. The layout states a
+    #: word; the dialect's own type object is chosen here, so no layout can
+    #: splice SQL text into a plan through a type slot.
+    CAST_TYPES: dict[str, type[DataType]] = {
+        "integer": IntegerType,
+        "bigint": BigIntType,
+        "decimal": DecimalType,
+        "timestamp": TimestampType,
+        "date": DateType,
+        "boolean": BooleanType,
+    }
+
     def __init__(
         self,
         dialect: SQLDialectBase,
@@ -127,6 +156,7 @@ class PlanCompiler:
         max_rows: int | None = None,
         resolved: Sequence[ResolvedValue] = (),
         support: Sequence[QueryStatement] = (),
+        layout: SourceLayout | None = None,
     ) -> None:
         if max_rows is not None and max_rows < 1:
             raise ValueError("max_rows must be at least 1")
@@ -141,6 +171,7 @@ class PlanCompiler:
             (entry.entity, entry.field, entry.text): entry.value for entry in resolved
         }
         self._support = tuple(support)
+        self._layout: SourceLayout = layout if layout is not None else UndeclaredLayout()
 
     @property
     def dialect(self) -> SQLDialectBase:
@@ -153,6 +184,10 @@ class PlanCompiler:
     @property
     def schema(self) -> SchemaSnapshot:
         return self._schema
+
+    @property
+    def layout(self) -> SourceLayout:
+        return self._layout
 
     # ---- public operation ---------------------------------------------------
 
@@ -573,22 +608,52 @@ class PlanCompiler:
 
     # ---- expression pieces --------------------------------------------------
 
-    def field_column(self, field: SemanticField) -> Column:
-        """One semantic field as a quoted column of the dialect."""
-        return Column(
+    def field_column(self, field: SemanticField) -> BaseExpression:
+        """One semantic field as a quoted column of the dialect.
+
+        A layout that declares a read cast for the physical column answers a
+        cast node instead of the bare column, so a ``text`` column the import
+        typed conservatively is aggregated, filtered and compared as the type
+        the field says it holds -- without rewriting a stored row.
+        """
+        column = Column(
             self.dialect,
             field.physical.column,
             table=field.physical.table,
+            schema_name=self._layout.schema,
         )
+        cast = self._layout.cast_of(field.physical.table, field.physical.column)
+        if cast is None:
+            return column
+        return column.cast(self.cast_type(cast))
+
+    def cast_type(self, cast: str) -> DataType:
+        """The dialect's data type one read-cast word names."""
+        factory = self.CAST_TYPES.get(cast)
+        if factory is None:
+            raise UnsupportedPlanFeatureError(
+                path="layout",
+                feature=f"read cast {cast!r}",
+                reason=(
+                    "the layout declared a cast this compiler has no type for; "
+                    f"declared: {sorted(self.CAST_TYPES)}"
+                ),
+            )
+        return factory(self.dialect)
 
     def relation(self, entity: SemanticEntity) -> NamedRelationRef:
         """The entity's table as this connection's FROM source.
 
         The table is the one the first field of the entity maps to: this slice
         binds one entity to one table, which the catalog's 1:1 mapping makes
-        explicit -- a field carries exactly one table and one column.
+        explicit -- a field carries exactly one table and one column. The
+        namespace comes from the layout, so the statement names the relation
+        unambiguously and never depends on a session ``search_path``.
         """
-        return NamedRelationRef(self.dialect, Table(self.dialect, self.table_of(entity)))
+        return NamedRelationRef(
+            self.dialect,
+            Table(self.dialect, self.table_of(entity), schema_name=self._layout.schema),
+        )
 
     def table_of(self, entity: SemanticEntity) -> str:
         """The one table every field of *entity* reads."""
