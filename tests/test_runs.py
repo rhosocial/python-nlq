@@ -413,11 +413,16 @@ async def test_a_measure_needs_its_aggregation_to_group(
 async def test_overrides_need_a_template_registry(
     target_database: str, store: AsyncNlqRunStore
 ) -> None:
+    """Without a registry the template path is a refusal, never a silent drop."""
     runs = service(target_database, store)
+    request = DryRunInput(
+        template_id="monthly",
+        overrides={"status": "paid"},
+        source="warehouse",
+        catalog_version=VERSION,
+    )
     with pytest.raises(TemplateUnavailableError):
-        await runs.dry_run(
-            dry_run_request(template_id="monthly", overrides={"status": "paid"}), PRINCIPAL
-        )
+        await runs.dry_run(request, PRINCIPAL)
 
 
 # ---- prepared reference reuse ------------------------------------------------

@@ -713,6 +713,7 @@ def create_nlq_task_runs(dialect: Any, *, if_not_exists: bool = True) -> CreateT
             NlqColumns.json(dialect, "manifest"),
             NlqColumns.json(dialect, "permissions"),
             NlqColumns.json(dialect, "parameters"),
+            NlqColumns.json(dialect, "annotations", nullable=True),
             NlqColumns.json(dialect, "wait", nullable=True),
             NlqColumns.json(dialect, "artifacts"),
             NlqColumns.json(dialect, "output", nullable=True),

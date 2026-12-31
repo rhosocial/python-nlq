@@ -178,7 +178,10 @@ and content hashing only, never an execution path.
   | plan changed since the dry run (dry-run again) | `plan_hash_mismatch` | 409 |
   | catalog version or object shapes moved (dry-run again) | `preparation_stale` | 409 |
   | no run with that id is visible | `run_not_found` | 404 |
-  | no task templates or prepared-reference overrides here | `template_unavailable` | 503 |
+  | this deployment publishes no usable task templates | `template_unavailable` | 503 |
+  | its template registry publishes no template with that id | `template_not_found` | 404 |
+  | an override names a slot the template does not declare as variable (`details["undeclared_slots"]`) | `undeclared_template_slot` | 422 |
+  | an override does not match the type the template declares for its slot | `template_override_invalid` | 422 |
   | statement cancelled before it answered | `query_cancelled` | 409 |
 
   The administration page is a **detail**, never a sentence: a refusal that a

@@ -57,7 +57,10 @@ from ..contracts.errors import (
     SemanticCatalogNotFoundError,
     SourceNotConfiguredError,
     SourceNotFoundError,
+    TemplateNotFoundError,
+    TemplateOverrideInvalidError,
     TemplateUnavailableError,
+    UndeclaredTemplateSlotError,
 )
 
 #: The administration page on which a person configures a source. It is the
@@ -84,6 +87,9 @@ class NlqWireCode(str, Enum):
     PREPARATION_STALE = "preparation_stale"
     RUN_NOT_FOUND = "run_not_found"
     TEMPLATE_UNAVAILABLE = "template_unavailable"
+    TEMPLATE_NOT_FOUND = "template_not_found"
+    UNDECLARED_TEMPLATE_SLOT = "undeclared_template_slot"
+    TEMPLATE_OVERRIDE_INVALID = "template_override_invalid"
     QUERY_CANCELLED = "query_cancelled"
 
 
@@ -229,10 +235,38 @@ class NlqErrorMapper:
             condition="template reuse unavailable",
             code=NlqWireCode.TEMPLATE_UNAVAILABLE,
             message=(
-                "this deployment offers no task templates or prepared-reference overrides; "
-                "ask with a question or with features and reuse the plan hash instead"
+                "this deployment publishes no usable task templates; ask with a question or "
+                "with features and reuse the plan hash instead"
             ),
             sources=(TemplateUnavailableError,),
+        ),
+        WireRefusal(
+            condition="template not found",
+            code=NlqWireCode.TEMPLATE_NOT_FOUND,
+            message=(
+                "this deployment's template registry publishes no template with that id; "
+                "ask the source description or the template list for the ids it offers"
+            ),
+            sources=(TemplateNotFoundError,),
+        ),
+        WireRefusal(
+            condition="override names an undeclared slot",
+            code=NlqWireCode.UNDECLARED_TEMPLATE_SLOT,
+            message=(
+                "an override names a slot this template does not declare as variable; the "
+                "undeclared_slots detail lists the names and variable_slots the ones it "
+                "accepts, and nothing was applied in their place"
+            ),
+            sources=(UndeclaredTemplateSlotError,),
+        ),
+        WireRefusal(
+            condition="override value does not fit its slot",
+            code=NlqWireCode.TEMPLATE_OVERRIDE_INVALID,
+            message=(
+                "an override does not match the type this template declares for its slot; "
+                "the problems detail names the slots and what they accept"
+            ),
+            sources=(TemplateOverrideInvalidError,),
         ),
         WireRefusal(
             condition="query cancelled",

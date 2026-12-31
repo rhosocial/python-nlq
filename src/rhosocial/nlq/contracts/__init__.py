@@ -84,7 +84,10 @@ from .errors import (
     SourceNotFoundError,
     StorageUnavailableError,
     TargetUnavailableError,
+    TemplateNotFoundError,
+    TemplateOverrideInvalidError,
     TemplateUnavailableError,
+    UndeclaredTemplateSlotError,
 )
 from .execution import ExecutionQuery, ExecutionStatus, ExecutionView
 from .inputs import NlqInput
@@ -269,6 +272,9 @@ __all__ = [
     "SuggestionInput",
     "TableSchema",
     "TargetUnavailableError",
+    "TemplateNotFoundError",
+    "TemplateOverrideInvalidError",
     "TemplateUnavailableError",
     "TimeRange",
+    "UndeclaredTemplateSlotError",
 ]

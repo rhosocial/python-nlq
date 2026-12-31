@@ -368,10 +368,44 @@ class RunNotFoundError(NlqError, NotFound):
 
 
 class TemplateUnavailableError(NlqError, ServiceUnavailable):
-    """The deployment has no task template registry to honour the request."""
+    """The deployment has no task template registry to honour the request.
+
+    A deployment that publishes no templates, or one whose published document
+    cannot be read as templates, answers this: the *registry* is what is missing
+    or unusable, not the template the caller named -- that one is
+    :class:`TemplateNotFoundError`.
+    """
 
     code = "template_unavailable"
+    declared_details: frozenset[str] | None = frozenset({"template_id", "variable"})
+
+
+class TemplateNotFoundError(NlqError, NotFound):
+    """The deployment's template registry publishes no template with that id."""
+
+    code = "template_not_found"
     declared_details: frozenset[str] | None = frozenset({"template_id"})
+
+
+class UndeclaredTemplateSlotError(NlqError, ValidationError):
+    """An override names a slot the template never declared as variable.
+
+    The whitelist is the template's own (its task type's ``variable_slots``);
+    a name outside it is refused with the declared slot list, never dropped
+    silently and never applied as if it had been declared.
+    """
+
+    code = "undeclared_template_slot"
+    declared_details: frozenset[str] | None = frozenset(
+        {"template_id", "undeclared_slots", "variable_slots"}
+    )
+
+
+class TemplateOverrideInvalidError(NlqError, ValidationError):
+    """A declared slot's override does not match the type the template declares."""
+
+    code = "template_override_invalid"
+    declared_details: frozenset[str] | None = frozenset({"template_id", "problems"})
 
 
 class JobContentUnavailableError(NlqError, StateConflict):

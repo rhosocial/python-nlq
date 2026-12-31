@@ -29,9 +29,11 @@ from rhosocial.activerecord.backend.expression.types import (
     TextType,
     VarCharType,
 )
+from rhosocial.activerecord.backend.type_adapter import JSONAdapter
 from rhosocial.activerecord.base import (
     FieldProxy,
     IdentityAttribute,
+    UseAdapter,
     UseColumn,
     UseColumnAttributes,
     UseConstraint,
@@ -193,9 +195,17 @@ class _SemanticFieldFields:
     description: Annotated[str, UseSqlType(TextType())] = ""
     kind: Annotated[str, UseSqlType(VarCharType(length=16))] = "dimension"
     value_type: Annotated[str, UseSqlType(VarCharType(length=16))] = "text"
-    allowed_operators: Annotated[list[str], UseSqlType(JsonType())] = []
+    allowed_operators: Annotated[
+        list[str],
+        UseSqlType(JsonType()),
+        UseAdapter(JSONAdapter(), str),
+    ] = []
     unit: Annotated[str, UseSqlType(VarCharType(length=50))] = ""
-    enum_labels: Annotated[list[dict[str, Any]], UseSqlType(JsonType())] = []
+    enum_labels: Annotated[
+        list[dict[str, Any]],
+        UseSqlType(JsonType()),
+        UseAdapter(JSONAdapter(), str),
+    ] = []
     aggregation: Annotated[str, UseSqlType(VarCharType(length=16))] = ""
     physical_table: Annotated[str, UseSqlType(VarCharType(length=200))] = ""
     physical_column: Annotated[str, UseSqlType(VarCharType(length=200))] = ""

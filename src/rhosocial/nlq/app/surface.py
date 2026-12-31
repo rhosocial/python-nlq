@@ -140,10 +140,13 @@ class DryRunInput(NlqInput):
 
     Exactly one of ``question`` (natural language) or ``features`` (semantic
     features: entity, fields, filters, time range, grouping, ordering, limit)
-    says what is wanted, unless ``prepared_ref`` reuses an existing
-    preparation -- then neither may be given, because a reused preparation is
-    already compiled and only has to be re-validated. ``overrides`` fill the
-    whitelisted variable slots of ``template_id`` and are flat scalars.
+    says what is wanted, unless a template or a prepared reference says it:
+    ``template_id`` supplies the features from the deployment's published
+    template, and ``prepared_ref`` reuses a preparation that is already compiled
+    and only has to be re-validated. ``overrides`` fill the whitelisted variable
+    slots of ``template_id`` and are flat scalars; on a reuse they are what may
+    vary (a filter's value, the row limit), never the entity, the projection or
+    an operator.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -221,21 +224,27 @@ class DryRunInput(NlqInput):
 
     @model_validator(mode="after")
     def validate_request(self) -> DryRunInput:
+        if self.overrides and self.template_id is None:
+            raise ValueError(
+                "overrides need a template_id: only a template declares the slots that "
+                "may be overridden"
+            )
         if self.prepared_ref is not None:
             if self.question is not None or self.features is not None:
                 raise ValueError(
                     "a reused preparation names neither question nor features: it is "
                     "already compiled and only re-validated"
                 )
-            if self.overrides:
-                raise ValueError("overrides belong to a fresh preparation, not to a reused one")
-        elif (self.question is None) == (self.features is None):
+            return self
+        if self.template_id is not None:
+            if self.question is not None or self.features is not None:
+                raise ValueError(
+                    "a template names the features: give neither question nor features, "
+                    "only the template id and the slots it may vary"
+                )
+            return self
+        if (self.question is None) == (self.features is None):
             raise ValueError("name exactly one of question or features")
-        if self.overrides and self.template_id is None:
-            raise ValueError(
-                "overrides need a template_id: only a template declares the slots that "
-                "may be overridden"
-            )
         return self
 
 
@@ -326,7 +335,13 @@ class RunQueryInput(NlqInput):
 
 
 class RunStatus(BaseModel):
-    """One run's state, its bound plan and the execution it links to."""
+    """One run's state, its bound plan and the execution it links to.
+
+    ``prepared_reused`` is the run's own record of *how* its plan hash was
+    produced: a reuse dry run (template plus an existing prepared reference)
+    rather than a fresh preparation. It is a fact about the run, never a
+    permission, and it travels because an operator reading a run needs it.
+    """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -335,6 +350,7 @@ class RunStatus(BaseModel):
     source: str = Field(default="", max_length=200)
     plan_hash: str | None = Field(default=None, max_length=200)
     prepared_ref: str | None = Field(default=None, max_length=200)
+    prepared_reused: bool = False
     execution_id: int | None = Field(default=None, ge=1)
     error_code: str | None = Field(default=None, max_length=100)
     error_message: str | None = Field(default=None, max_length=2_000)

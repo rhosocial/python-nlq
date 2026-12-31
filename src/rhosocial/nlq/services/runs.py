@@ -21,7 +21,15 @@ Three ports are injected, never invented here:
   needs. Without one, the caller's text is bound as it stands, which is right
   whenever a label *is* the stored value.
 
-A fourth, optional port states the *physical* side of a source: the schema its
+A fourth, optional port is the deployment's **reusable templates**
+(:class:`~rhosocial.nlq.services.templates.TemplateRegistry`): read-only
+documents the deployment publishes, exactly like its catalogs. Without one a
+request that names a template or an override is refused with
+``template_unavailable``; with one, a template supplies the features and its
+whitelisted slots supply the variation, so the reuse path never asks the model
+anything (zero clarification rounds).
+
+A fifth, optional port states the *physical* side of a source: the schema its
 relations live in and the read casts of columns an import typed conservatively
 (``generation.layout``). Without it a source is read the way the connection
 resolves it, and every column is read as stored.
@@ -107,11 +115,12 @@ from ..generation.draft import AsyncDraftParser, DraftPromptBuilder
 from ..generation.layout import LayoutProvider, SourceLayout, UndeclaredLayouts
 from .clarification_support import DraftAssessor
 from .run_lifecycle import LiveRuns
-from .run_store import RUN_CONFLICTS, AsyncRunStore, RunDigests, RunFactory
+from .run_store import PREPARED_REUSED, RUN_CONFLICTS, AsyncRunStore, RunDigests, RunFactory
 from .semantic_support import AllowAllSemantics, SemanticAuthorizer, SemanticMapping
 from .snapshots import SnapshotCache, SnapshotKey
 from .sources import AsyncSourceProvider, AsyncSourceSession, SourceDescriptor
-from .support import PayloadDigest
+from .support import PayloadDigest, SemanticNames
+from .templates import QueryTemplate, TemplateRegistry
 
 #: How many events one read of a run's stream answers.
 MAX_EVENTS = 200
@@ -180,6 +189,11 @@ class Preparation(BaseModel):
     reused dry run recompile from them and compare the content hash, so a cache
     entry can never serve a statement that was built from a different catalog,
     template or shape.
+
+    ``reused`` records how the plan hash was produced: a reuse dry run (the
+    caller named a template and an existing prepared reference) rather than a
+    fresh preparation. It is what the run opened from this hash carries as
+    ``prepared_reused`` -- a fact about the preparation, not a permission.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -192,6 +206,7 @@ class Preparation(BaseModel):
     template_hash: str = Field(min_length=1, max_length=200)
     object_shape_hash: str = Field(min_length=1, max_length=200)
     features: QueryDraft
+    reused: bool = False
 
     def key(self) -> str:
         """The convenience key: template, catalog version and object shapes."""
@@ -266,6 +281,7 @@ class RunViews:
             source=parameters.source,
             plan_hash=parameters.plan_hash,
             prepared_ref=parameters.prepared_ref or None,
+            prepared_reused=bool(record.run.annotations.values.get(PREPARED_REUSED)),
             execution_id=None,
             error_code=record.error_code,
             error_message=record.run.failure,
@@ -308,16 +324,20 @@ class RunViews:
     def detail(cls, entry: Any) -> str:
         """The bounded human detail of one event, never a statement or a name."""
         payload = getattr(entry, "payload", None)
-        for name in ("failure", "reason"):
+        for name in ("failure", "reason", "message"):
             text = getattr(payload, name, "") or ""
             if text:
                 return str(text)[:2_000]
+        code = getattr(payload, "code", "") or ""
+        if code:
+            return str(code)[:2_000]
         return {
             TaskEventKind.CREATED: "the run was opened",
             TaskEventKind.STARTED: "the statement started",
             TaskEventKind.COMPLETED: "the statement completed",
             TaskEventKind.CANCELLED: "the run was cancelled",
             TaskEventKind.EXPIRED: "the run passed its deadline",
+            TaskEventKind.NOTE: "the run recorded a note",
         }.get(entry.kind, "")
 
 
@@ -340,6 +360,7 @@ class NlqRunService:
         values: ValueResolver | None = None,
         authorizer: SemanticAuthorizer | None = None,
         layouts: LayoutProvider | None = None,
+        templates: TemplateRegistry | None = None,
         prepared: PreparedStore | None = None,
         live: LiveRuns | None = None,
         snapshots: SnapshotCache | None = None,
@@ -354,6 +375,7 @@ class NlqRunService:
         self._values: ValueResolver = values if values is not None else PassthroughValueResolver()
         self._authorizer = authorizer if authorizer is not None else AllowAllSemantics()
         self._layouts: LayoutProvider = layouts if layouts is not None else UndeclaredLayouts()
+        self._templates = templates
         self._prepared = prepared if prepared is not None else PreparedStore()
         self._live = live if live is not None else LiveRuns()
         self._snapshots = snapshots if snapshots is not None else SnapshotCache()
@@ -365,6 +387,16 @@ class NlqRunService:
     @property
     def sources(self) -> AsyncSourceProvider:
         return self._sources
+
+    @property
+    def catalogs(self) -> CatalogProvider:
+        """The deployment's immutable catalog versions, addressed by version."""
+        return self._catalogs
+
+    @property
+    def templates(self) -> TemplateRegistry | None:
+        """The deployment's reusable templates, or ``None`` when it publishes none."""
+        return self._templates
 
     @property
     def prepared(self) -> PreparedStore:
@@ -396,33 +428,104 @@ class NlqRunService:
     # ---- dry run ------------------------------------------------------------
 
     async def dry_run(self, request: DryRunInput, principal: PrincipalKey) -> DryRunResult:
-        """Prepare one request, or explain what the caller still has to answer."""
+        """Prepare one request, or explain what the caller still has to answer.
+
+        Four paths, one entry point:
+
+        * a template (with or without overrides) supplies the features, so no
+          question is parsed and no clarification round runs;
+        * a ``prepared_ref`` re-validates a cached preparation (and, with a
+          template, may also vary its declared slots);
+        * a question is parsed into features by the optional model;
+        * plain features are prepared as they stand.
+
+        Authorisation happens on every path: the catalog is fetched and trimmed
+        for this caller by ``_catalog`` on each call, never carried over from the
+        preparation being reused.
+        """
         descriptor = await self._sources.descriptor(request.source)
-        if request.overrides:
-            raise TemplateUnavailableError(
-                "this deployment has no task template registry to apply the overrides",
-                details={"template_id": request.template_id or ""},
+        template = await self.reuse_template(request)
+        if template is not None and template.source != request.source:
+            return self.stale(
+                request,
+                "this template is pinned to a different source than the one named",
+                slot="template_id",
             )
         catalog = await self._catalog(descriptor, request.catalog_version, principal)
+        if (
+            template is not None
+            and template.catalog_version
+            and template.catalog_version != request.catalog_version
+        ):
+            return self.stale(
+                request,
+                "the template was published for a different catalog version than this one",
+                slot="template_id",
+                changed=await self.changed_template_names(request, catalog, template, principal),
+            )
         if request.prepared_ref is not None:
-            return await self.reuse_preparation(request, principal, catalog)
+            return await self.reuse_preparation(request, principal, catalog, template)
+        if template is not None:
+            template_features = template.draft(template.declared_overrides(request.overrides or {}))
+            return await self.prepare(
+                request,
+                principal,
+                descriptor,
+                catalog,
+                template_features,
+                template=template,
+            )
         features = request.features
         if features is None:
             features = await self.parse_question(request, descriptor, catalog)
         return await self.prepare(request, principal, descriptor, catalog, features)
+
+    async def reuse_template(self, request: DryRunInput) -> QueryTemplate | None:
+        """The template the request reuses, or the refusal this deployment owes.
+
+        Without a registry the answer is :class:`TemplateUnavailableError`: this
+        deployment cannot honour a template or an override, and saying so is
+        better than ignoring the slots the request carries. With one, the
+        registry's own refusals travel as themselves -- an unknown id is
+        ``TemplateNotFoundError``, an undeclared override
+        ``UndeclaredTemplateSlotError`` -- and the app's single catalogue
+        supplies their sentences.
+        """
+        if self._templates is None:
+            if request.template_id is None:
+                return None
+            raise TemplateUnavailableError(
+                "this deployment has no task template registry to honour a template",
+                details={"template_id": request.template_id},
+            )
+        if request.template_id is None:
+            return None
+        return await self._templates.template(request.template_id)
 
     async def reuse_preparation(
         self,
         request: DryRunInput,
         principal: PrincipalKey,
         catalog: SemanticCatalog,
+        template: QueryTemplate | None = None,
     ) -> DryRunResult:
         """Re-validate one cached preparation instead of silently recompiling.
 
-        A reuse names a preparation; it never recompiles it into a different
-        plan silently. The same features are compiled again against the catalog
-        version and the shapes of *now*, and the answer is ``prepared_stale``
-        when the content moved -- the caller decides, not this cache.
+        A reuse names a preparation; it never recompiles it into a *different*
+        plan silently. The decision is fixed:
+
+        * the reference is not cached, or the source differs, or the catalog
+          version moved, or the template content moved, or the objects the
+          preparation reads moved -> ``prepared_stale``, carrying the semantic
+          names that moved in ``changed`` and the reason in the message;
+        * all of that still holds -> the merged features are compiled again
+          against the catalog and the shapes of *now*, and the answer is
+          ``ready`` with the **same** plan hash when nothing changed and with a
+          **new** one when the template's declared slots changed the plan.
+
+        Either way the compilation -- and with it the authorisation snapshot,
+        the schema snapshot and the validation -- is made fresh: nothing a
+        previous dry run established is trusted here.
         """
         preparation = self._prepared.by_ref(request.prepared_ref or "")
         if preparation is None:
@@ -436,31 +539,135 @@ class NlqRunService:
             return self.stale(
                 request,
                 "the catalog version changed since this preparation was compiled",
+                changed=await self.changed_catalog_names(preparation, request, catalog, principal),
             )
+        if template is not None and preparation.template_hash != template.content_hash():
+            return self.stale(
+                request,
+                "the template content changed since this preparation was compiled",
+                slot="template_id",
+                changed=self.changed_draft_names(preparation.features, template.draft()),
+            )
+        features = preparation.features
+        if template is not None:
+            features = template.draft(template.declared_overrides(request.overrides or {}))
         outcome = await self.compile_request(
             request,
             principal,
             await self._sources.descriptor(request.source),
             catalog,
-            preparation.features,
+            features,
+            # The plan hash is computed over the template the preparation was
+            # compiled with, so a reuse that does not name it must still
+            # reproduce the same compilation.
+            template_id=request.template_id or preparation.template_id,
         )
         if isinstance(outcome, DryRunResult):
             return outcome
         plan = outcome
-        if plan.content_hash() != preparation.plan_hash:
+        shape = self.object_shape(plan)
+        if shape != preparation.object_shape_hash:
+            return self.stale(
+                request,
+                "the objects this preparation reads moved since it was compiled",
+                changed=self.changed_draft_names(preparation.features, features),
+            )
+        if template is None and plan.content_hash() != preparation.plan_hash:
             return self.stale(
                 request,
                 "the compiled query changed since this preparation was compiled",
             )
+        prepared = self._prepared.put(
+            Preparation(
+                prepared_ref=self.preparation_ref(
+                    preparation.template_hash, request.catalog_version, shape, features
+                ),
+                plan_hash=plan.content_hash(),
+                source=request.source,
+                catalog_version=request.catalog_version,
+                template_id=request.template_id or preparation.template_id,
+                template_hash=preparation.template_hash,
+                object_shape_hash=shape,
+                features=features,
+                reused=True,
+            )
+        )
         return DryRunResult(
             state="ready",
             bound_source=request.source,
             catalog_version=request.catalog_version,
-            plan_hash=plan.content_hash(),
-            prepared_ref=preparation.prepared_ref,
-            template_id=request.template_id,
-            diagnostics=self.assumptions(preparation.features),
+            plan_hash=prepared.plan_hash,
+            prepared_ref=prepared.prepared_ref,
+            template_id=prepared.template_id,
+            diagnostics=self.assumptions(features),
             sql_preview=self.preview(plan, request.sql_mode),
+        )
+
+    async def trimmed_catalog(
+        self,
+        source: str,
+        version: str,
+        principal: PrincipalKey,
+    ) -> SemanticCatalog | None:
+        """One published version, trimmed for this caller; ``None`` when unpublished."""
+        try:
+            published = await self._catalogs.snapshot(source, version)
+        except SemanticCatalogNotFoundError:
+            return None
+        return SemanticMapping.select(
+            published,
+            principal=principal,
+            authorizer=self._authorizer,
+            limit=None,
+        )
+
+    async def changed_catalog_names(
+        self,
+        preparation: Preparation,
+        request: DryRunInput,
+        catalog: SemanticCatalog,
+        principal: PrincipalKey,
+    ) -> tuple[str, ...]:
+        """The semantic names that differ between the preparation's catalog and this one.
+
+        Both versions are the deployment's immutable documents, trimmed for the
+        same caller, so the difference is *read* rather than guessed. A version
+        the deployment no longer publishes cannot be compared: the refusal then
+        carries no names, which is the honest answer -- something moved and this
+        service cannot name it -- instead of an invented list.
+        """
+        entity = preparation.features.entity
+        if entity is None:
+            return ()
+        before = await self.trimmed_catalog(request.source, preparation.catalog_version, principal)
+        if before is None:
+            return ()
+        return SemanticNames.difference(
+            SemanticNames.of_catalog(before, entity),
+            SemanticNames.of_catalog(catalog, entity),
+        )
+
+    async def changed_template_names(
+        self,
+        request: DryRunInput,
+        catalog: SemanticCatalog,
+        template: QueryTemplate,
+        principal: PrincipalKey,
+    ) -> tuple[str, ...]:
+        """The names that differ between the template's catalog and the one named."""
+        before = await self.trimmed_catalog(request.source, template.catalog_version, principal)
+        if before is None:
+            return ()
+        return SemanticNames.difference(
+            SemanticNames.of_catalog(before, template.entity),
+            SemanticNames.of_catalog(catalog, template.entity),
+        )
+
+    @classmethod
+    def changed_draft_names(cls, before: QueryDraft, after: QueryDraft) -> tuple[str, ...]:
+        """The semantic names one draft speaks about and the other does not."""
+        return SemanticNames.difference(
+            SemanticNames.of_draft(before), SemanticNames.of_draft(after)
         )
 
     async def prepare(
@@ -470,13 +677,24 @@ class NlqRunService:
         descriptor: SourceDescriptor,
         catalog: SemanticCatalog,
         features: QueryDraft,
+        *,
+        template: QueryTemplate | None = None,
     ) -> DryRunResult:
-        """Compile one fresh request and answer a hash, diagnostics or a preview."""
+        """Compile one fresh request and answer a hash, diagnostics or a preview.
+
+        ``template_hash`` is the template's *content* digest when a template
+        supplied the features, so the prepared cache key pins the exact
+        published document; without a template it is the digest of the request's
+        template id and overrides, which is a constant for a feature-only
+        request.
+        """
         outcome = await self.compile_request(request, principal, descriptor, catalog, features)
         if isinstance(outcome, DryRunResult):
             return outcome
         plan = outcome
-        template_hash = self.template_hash(request)
+        template_hash = (
+            template.content_hash() if template is not None else self.template_hash(request)
+        )
         shape = self.object_shape(plan)
         preparation = Preparation(
             prepared_ref=self.preparation_ref(
@@ -509,8 +727,17 @@ class NlqRunService:
         descriptor: SourceDescriptor,
         catalog: SemanticCatalog,
         features: QueryDraft,
+        *,
+        template_id: str | None = None,
     ) -> ExpressionPlan | DryRunResult:
-        """Link, compile and validate; a refusal is a ``DryRunResult``."""
+        """Link, compile and validate; a refusal is a ``DryRunResult``.
+
+        ``template_id`` is the template the compiled plan is bound to. It defaults
+        to the request's own, and an caller that has the template in its cached
+        preparation (``execute``) passes it explicitly: the plan hash is computed
+        from it, so the same compilation must name the same template.
+        """
+        bound_template = request.template_id if template_id is None else template_id
         session = await self._sources.open(request.source)
         try:
             layout = self._layouts.layout(request.source)
@@ -528,7 +755,7 @@ class NlqRunService:
                     state="needs_input",
                     bound_source=request.source,
                     catalog_version=request.catalog_version,
-                    template_id=request.template_id,
+                    template_id=bound_template,
                     diagnostics=self.blocking(assessment),
                 )
             resolved, support = await self.resolve_values(
@@ -544,7 +771,7 @@ class NlqRunService:
                 snapshot,
                 source=request.source,
                 catalog_version=request.catalog_version,
-                template_id=request.template_id,
+                template_id=bound_template,
                 max_rows=descriptor.max_rows,
                 resolved=resolved,
                 support=support,
@@ -648,11 +875,15 @@ class NlqRunService:
             features=preparation.features,
             source=preparation.source,
             catalog_version=preparation.catalog_version,
-            template_id=preparation.template_id,
             sql_mode="none",
         )
         response = await self.compile_request(
-            request_model, principal, descriptor, catalog, preparation.features
+            request_model,
+            principal,
+            descriptor,
+            catalog,
+            preparation.features,
+            template_id=preparation.template_id,
         )
         if isinstance(response, DryRunResult):
             raise PlanHashMismatchError(
@@ -672,12 +903,17 @@ class NlqRunService:
             principal=principal,
             prepared_ref=preparation.prepared_ref,
             template_id=preparation.template_id or "",
+            template_hash=preparation.template_hash,
             project_id=preparation.source,
             row_cap=descriptor.max_rows or 1_000,
             idempotency_scope=scope,
         )
         record = await self._runs.open_run(
-            RunFactory.open_for(parameters, created_at=datetime.now(timezone.utc))
+            RunFactory.open_for(
+                parameters,
+                created_at=datetime.now(timezone.utc),
+                prepared_reused=preparation.reused,
+            )
         )
         live = self._live.enter(record.run_id)
         try:
@@ -1089,8 +1325,15 @@ class NlqRunService:
         )
         return SQLPreview(statements=statements, support=support)
 
-    def stale(self, request: DryRunInput, message: str) -> DryRunResult:
-        """A preparation that must be made again, with the reason."""
+    def stale(
+        self,
+        request: DryRunInput,
+        message: str,
+        *,
+        slot: str = "prepared_ref",
+        changed: tuple[str, ...] = (),
+    ) -> DryRunResult:
+        """A preparation that must be made again, with the reason and what moved."""
         return DryRunResult(
             state="prepared_stale",
             bound_source=request.source,
@@ -1098,9 +1341,10 @@ class NlqRunService:
             template_id=request.template_id,
             diagnostics=(
                 ClarificationIssue(
-                    slot="prepared_ref",
+                    slot=slot,
                     code="prepared_stale",
                     message=message[:500],
+                    changed=changed[:50],
                     question="Should I prepare this request again against the current catalog?",
                 ),
             ),

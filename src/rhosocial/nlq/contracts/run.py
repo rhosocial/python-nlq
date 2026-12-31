@@ -142,6 +142,8 @@ class NlqRunParameters(BaseModel):
     principal: PrincipalKey
     prepared_ref: str = Field(default="", max_length=200)
     template_id: str = Field(default="", max_length=200)
+    #: The content digest of the template the preparation came from, if any.
+    template_hash: str = Field(default="", max_length=200)
     project_id: str = Field(default="", max_length=200)
     row_cap: int = Field(default=1_000, ge=1)
     idempotency_scope: str | None = Field(default=None, max_length=64)

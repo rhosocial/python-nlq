@@ -83,6 +83,11 @@ class NlqMigrations:
             version=6,
             name="task-space runs and their event stream",
         ),
+        NlqMigration(
+            version=7,
+            name="application run annotations on task-space runs",
+            add_columns=(("nlq_task_runs", "annotations"),),
+        ),
     )
 
     @classmethod

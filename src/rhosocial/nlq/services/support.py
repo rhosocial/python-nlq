@@ -11,10 +11,12 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Sequence
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict
 
+from ..contracts.clarification import QueryDraft
 from ..contracts.connection import ConnectionView
 from ..contracts.errors import (
     CredentialCipherUnavailableError,
@@ -30,6 +32,7 @@ from ..contracts.principal import PrincipalKey
 from ..contracts.query import NamedQueryView, QueryAnswer, QueryDefinition
 from ..contracts.result import QueryResult
 from ..contracts.schema import SchemaSnapshot
+from ..contracts.semantics import SemanticCatalog
 from ..engine.errors import QueryTimeoutError, UnsupportedPlanFeatureError
 from ..engine.validator import PlanInvalidError
 from ..storage.cipher import CredentialCipher
@@ -76,6 +79,50 @@ class SchemaFingerprint:
     @classmethod
     def of(cls, snapshot: SchemaSnapshot) -> str:
         return PayloadDigest.digest(snapshot.model_dump(mode="json"))
+
+
+class SemanticNames:
+    """The semantic objects one draft, template or catalog entity speaks about.
+
+    A stale preparation answers *what* moved, and what moved is always expressed
+    in the one vocabulary this service has: entity, field and value names. No
+    class here reads a physical table or column.
+    """
+
+    @classmethod
+    def of_draft(cls, draft: QueryDraft) -> tuple[str, ...]:
+        """The entity, fields, filter fields, grouping, ordering and time field."""
+        names: list[str] = []
+        if draft.entity is not None:
+            names.append(draft.entity)
+        names.extend(item.name for item in draft.fields)
+        names.extend(item.field for item in draft.filters)
+        names.extend(draft.group_by)
+        names.extend(item.field for item in draft.order_by)
+        if draft.time_range is not None:
+            names.append(draft.time_range.field)
+        return tuple(sorted({name for name in names if name}))
+
+    @classmethod
+    def of_catalog(cls, catalog: SemanticCatalog, entity: str) -> tuple[str, ...]:
+        """One catalog version's names for the entity and its fields."""
+        names = [entity]
+        for candidate in catalog.entities:
+            if candidate.name == entity:
+                names.extend(field.name for field in candidate.fields)
+        return tuple(sorted({name for name in names if name}))
+
+    @classmethod
+    def difference(
+        cls,
+        before: Sequence[str],
+        after: Sequence[str],
+        *,
+        limit: int = 50,
+    ) -> tuple[str, ...]:
+        """The names present in exactly one of the two sets, bounded."""
+        changed = set(before) ^ set(after)
+        return tuple(sorted(changed))[:limit]
 
 
 class ConnectionMapping:

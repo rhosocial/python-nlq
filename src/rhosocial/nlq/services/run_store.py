@@ -22,14 +22,19 @@ addition is explained where it sits:
 * ``error_code`` -- the stable code (a Python error class name) of a failed run.
   The framework records a failure *message* only.
 * ``observed_outcome_after_cancel`` -- the late outcome a statement produced
-  after its run was already stopped, as a typed value beside the run. The
-  framework's event vocabulary is typed and closed, with no kind for an
-  application note, so it is a field of its own rather than an event that
-  misnames itself.
+  after its run was already stopped, as a typed value beside the run. It is a
+  record, not an event: it carries counts, truncation and an error code, and a
+  ``note`` event (the framework's neutral kind) carries only a short code and a
+  bounded message.
 
 Everything else -- plan hash, prepared reference, template id, catalog version,
 source, row cap, principal, result rows -- rides in the framework's own typed
-slots: ``parameters``, ``output``, ``failure``, ``manifest`` and ``permissions``.
+slots: ``parameters``, ``annotations``, ``output``, ``failure``, ``manifest``
+and ``permissions``. Reuse is recorded twice, in two typed places that say
+different things: the run's ``annotations`` carry the fact as one of the
+application's own run fields (bounded scalars, fixed at open), and a ``note``
+event carries it onto the run's stream, where an operator reading events sees
+it without having to know the annotation vocabulary.
 
 The store is asynchronous only, and deliberately so: the run service is
 asynchronous only (the protocol surfaces are), so a synchronous twin would have
@@ -45,6 +50,7 @@ dialect.
 from __future__ import annotations
 
 import hashlib
+import json
 import uuid
 from datetime import datetime, timedelta
 from enum import Enum
@@ -61,8 +67,10 @@ from rhosocial.agentplane.task_space import (
     TaskExecutionManifest,
     TaskExpiredEventPayload,
     TaskFailedEventPayload,
+    TaskNoteEventPayload,
     TaskPermissionSnapshot,
     TaskRun,
+    TaskRunAnnotations,
     TaskRunCommit,
     TaskRunOpen,
     TaskRunState,
@@ -93,6 +101,10 @@ SPACE_VERSION = 1
 RUN_TTL_SECONDS = 24 * 60 * 60
 #: How many events one read answers at most.
 MAX_EVENT_PAGE = 500
+#: The run annotation that records that an existing preparation was reused.
+PREPARED_REUSED = "nlq.prepared_reused"
+#: The note event code that records the same fact on the run's event stream.
+PREPARED_REUSED_NOTE = "nlq.prepared_reused"
 
 
 class RunStorageVendor(str, Enum):
@@ -203,15 +215,26 @@ class RunDigests:
 
 
 class NlqRunOpen(TaskRunOpen):
-    """The framework's run-open command plus this application's two fields."""
+    """The framework's run-open command plus this application's three fields.
+
+    ``notes`` are the framework's neutral ``note`` events this application wants
+    on the run's stream from the moment it opens (the preparation was reused
+    rather than built). They are typed payloads, bounded by the store, and never
+    a free-form dictionary -- a fact that needs a shape gets a typed event, not
+    a JSON blob in a payload.
+    """
 
     project_id: str = Field(default="", max_length=200)
     idempotency_scope: str | None = Field(default=None, max_length=64)
+    notes: tuple[TaskEventDraft, ...] = Field(default=(), max_length=8)
 
     @model_validator(mode="after")
     def validate_scope(self) -> NlqRunOpen:
         if self.idempotency_scope is not None and not RunDigests.is_digest(self.idempotency_scope):
             raise ValueError("idempotency_scope is the digest of (principal, key), not the key")
+        for note in self.notes:
+            if note.kind is not TaskEventKind.NOTE:
+                raise ValueError("only a note event may be opened with a run")
         return self
 
 
@@ -428,11 +451,53 @@ class NlqRunRecord(BaseModel):
 class RunFactory:
     """Building the open command of one prepared run.
 
-    The task-space binding, its manifest, the permission snapshot and the typed
-    parameters are decided in one place, so a run can never be opened with a
-    binding that disagrees with its own parameters -- ``TaskRunOpen`` validates
-    them against each other.
+    The task-space binding, its manifest, the permission snapshot, the run
+    annotations and the typed parameters are decided in one place, so a run can
+    never be opened with a binding that disagrees with its own parameters --
+    ``TaskRunOpen`` validates them against each other.
     """
+
+    #: The annotation keys this application writes onto its runs, and their
+    #: meaning. They are opaque to the framework: it validates their shape once
+    #: and never reads them.
+    ANNOTATIONS = (
+        PREPARED_REUSED,
+        "nlq.plan_hash",
+        "nlq.prepared_ref",
+        "nlq.template_hash",
+        "nlq.catalog_version",
+    )
+
+    @classmethod
+    def annotations(
+        cls, parameters: NlqRunParameters, *, prepared_reused: bool
+    ) -> TaskRunAnnotations:
+        """The application's own run fields: the binding a run was opened with."""
+        return TaskRunAnnotations(
+            values={
+                "nlq.plan_hash": parameters.plan_hash,
+                "nlq.prepared_ref": parameters.prepared_ref,
+                "nlq.template_hash": parameters.template_hash,
+                "nlq.catalog_version": parameters.catalog_version,
+                PREPARED_REUSED: prepared_reused,
+            }
+        )
+
+    @classmethod
+    def notes(cls, *, prepared_reused: bool, at: datetime) -> tuple[TaskEventDraft, ...]:
+        """The note events an open carries: the reuse fact, stated on the stream."""
+        if not prepared_reused:
+            return ()
+        return (
+            TaskEventDraft(
+                kind=TaskEventKind.NOTE,
+                at=at,
+                payload=TaskNoteEventPayload(
+                    code=PREPARED_REUSED_NOTE,
+                    message="the preparation was reused instead of prepared fresh",
+                ),
+            ),
+        )
 
     @classmethod
     def open_for(
@@ -459,7 +524,7 @@ class RunFactory:
             tool_specs_hash=tool_specs_hash,
             code_version=code_version,
             prepared_ref=parameters.prepared_ref,
-            template_hash=parameters.template_id,
+            template_hash=parameters.template_hash,
             prepared_reused=prepared_reused,
         )
         return NlqRunOpen(
@@ -469,6 +534,7 @@ class RunFactory:
             task_type_id=TASK_TYPE_ID,
             subject=subject,
             parameters=parameters.model_dump(mode="json"),
+            annotations=cls.annotations(parameters, prepared_reused=prepared_reused),
             entry_step_id=ENTRY_STEP_ID,
             created_at=created_at,
             expires_at=expires_at,
@@ -483,6 +549,7 @@ class RunFactory:
             prepared_ref=parameters.prepared_ref,
             project_id=parameters.project_id,
             idempotency_scope=parameters.idempotency_scope,
+            notes=cls.notes(prepared_reused=prepared_reused, at=created_at),
         )
 
 
@@ -493,7 +560,19 @@ class RunRows:
     inferred. Timestamps cross the boundary through :class:`~rhosocial.nlq.
     models.runs.RunTimes`, which keeps the column convention (naive UTC) and the
     edge convention (aware UTC).
+
+    ``JSON_ARRAY_COLUMNS`` names the columns whose value is a **list**. The
+    framework's bulk update (``update_all``, which is how a run's compare-and-swap
+    commit is made) binds its values without the model's field adapters, so a
+    Python list would reach PostgreSQL as an *array literal* (``{}``) in a JSON
+    column and be unreadable afterwards. This mapping therefore hands the
+    driver the JSON *text* those columns hold, on every commit. It is the same
+    text the column stores on either backend, and the field still declares the
+    JSON adapter for the insert and read paths.
     """
+
+    #: The JSON columns that hold a list; committed as JSON text, never as a list.
+    JSON_ARRAY_COLUMNS: tuple[str, ...] = ("artifacts",)
 
     @classmethod
     def record(cls, row: Any) -> NlqRunRecord:
@@ -508,6 +587,7 @@ class RunRows:
                     "task_type_id": row.task_type_id,
                     "subject": row.subject,
                     "parameters": dict(row.parameters or {}),
+                    "annotations": dict(row.annotations or {}),
                     "state": row.state,
                     "current_step_id": row.current_step_id,
                     "created_at": RunTimes.parsed(row.created_at),
@@ -551,6 +631,11 @@ class RunRows:
         )
 
     @classmethod
+    def json_text(cls, value: Any) -> str:
+        """One JSON-array column's value as the text a bulk update binds."""
+        return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+
+    @classmethod
     def values_from(
         cls,
         run: TaskRun,
@@ -577,8 +662,9 @@ class RunRows:
             "manifest": run.manifest.model_dump(mode="json"),
             "permissions": run.permissions.model_dump(mode="json"),
             "parameters": dict(run.parameters),
+            "annotations": run.annotations.model_dump(mode="json"),
             "wait": None if run.wait is None else run.wait.model_dump(mode="json"),
-            "artifacts": [item.model_dump(mode="json") for item in run.artifacts],
+            "artifacts": cls.json_text([item.model_dump(mode="json") for item in run.artifacts]),
             "output": run.output,
             "failure": run.failure,
             "created_at": RunTimes.stored(run.created_at),
@@ -707,7 +793,7 @@ class AsyncNlqRunStore:
     # ---- typed commands ------------------------------------------------------
 
     async def open_run(self, request: NlqRunOpen) -> NlqRunRecord:
-        """Persist one new pending run and its ``created`` event."""
+        """Persist one new pending run, its ``created`` event and its open notes."""
         run_id = uuid.uuid4()
         created = TaskEventDraft(
             kind=TaskEventKind.CREATED,
@@ -731,6 +817,7 @@ class AsyncNlqRunStore:
             manifest=request.manifest.model_dump(mode="json"),
             permissions=request.permissions.model_dump(mode="json"),
             parameters=dict(request.parameters),
+            annotations=request.annotations.model_dump(mode="json"),
             wait=None,
             artifacts=[],
             output=None,
@@ -746,7 +833,7 @@ class AsyncNlqRunStore:
         )
         async with self._storage.connection():
             await row.save()
-            await self.append_events(str(run_id), (created,), start=0)
+            await self.append_events(str(run_id), (created, *request.notes), start=0)
         stored = await self.record(str(run_id))
         if stored is None:
             raise RunRecordMissingError(str(run_id))

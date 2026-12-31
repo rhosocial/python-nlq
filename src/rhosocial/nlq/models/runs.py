@@ -31,9 +31,11 @@ from rhosocial.activerecord.backend.expression.types import (
     TextType,
     VarCharType,
 )
+from rhosocial.activerecord.backend.type_adapter import JSONAdapter
 from rhosocial.activerecord.base import (
     FieldProxy,
     IdentityAttribute,
+    UseAdapter,
     UseColumnAttributes,
     UseSqlType,
 )
@@ -105,8 +107,18 @@ class _RunFields:
     manifest: Annotated[dict[str, Any], UseSqlType(JsonType())] = {}
     permissions: Annotated[dict[str, Any], UseSqlType(JsonType())] = {}
     parameters: Annotated[dict[str, Any], UseSqlType(JsonType())] = {}
+    #: The application's own run fields (the framework's bounded scalar container).
+    annotations: Annotated[dict[str, Any] | None, UseSqlType(JsonType())] = None
     wait: Annotated[dict[str, Any] | None, UseSqlType(JsonType())] = None
-    artifacts: Annotated[list[dict[str, Any]], UseSqlType(JsonType())] = []
+    #: The run's artifact references. A JSON *array*, so the field declares the
+    #: JSON adapter: a bare ``list`` annotation would be routed to a driver's
+    #: array adapter by the framework's suggestion table, and an array literal
+    #: is not JSON.
+    artifacts: Annotated[
+        list[dict[str, Any]],
+        UseSqlType(JsonType()),
+        UseAdapter(JSONAdapter(), str),
+    ] = []
     output: Annotated[dict[str, Any] | None, UseSqlType(JsonType())] = None
     failure: Annotated[str | None, UseSqlType(TextType())] = None
     created_at: Annotated[datetime | None, UseSqlType(DateTimeType())] = None

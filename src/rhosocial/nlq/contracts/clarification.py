@@ -202,7 +202,10 @@ class ClarificationIssue(BaseModel):
     ``slot`` is the draft path that caused it (``entity``, ``fields[0]``,
     ``filters[1].operator``, ...), ``code`` the stable reason, ``candidates``
     the semantic options the caller may choose from and ``allowed_operators``
-    the operator set of the field at fault. ``question`` is an optional English
+    the operator set of the field at fault. ``changed`` names the semantic
+    objects that moved when a reused preparation no longer holds (a catalog
+    version or a template content change): a stale answer says *what* changed,
+    never only that something did. ``question`` is an optional English
     template a main-loop agent can paraphrase to the user. A message never
     names a physical table or column.
     """
@@ -214,6 +217,7 @@ class ClarificationIssue(BaseModel):
     message: str = Field(min_length=1, max_length=500)
     candidates: tuple[str, ...] = Field(default=(), max_length=50)
     allowed_operators: tuple[OperatorName, ...] = ()
+    changed: tuple[str, ...] = Field(default=(), max_length=50)
     question: str | None = Field(default=None, max_length=500)
 
 

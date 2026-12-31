@@ -289,6 +289,15 @@ def test_a_dry_run_names_one_way_to_say_what_is_wanted() -> None:
         DryRunInput.model_validate({**base, "question": "q", "prepared_ref": "ref-1"})
     with pytest.raises(ValueError):
         DryRunInput.model_validate({**base, "question": "q", "overrides": {"region": "emea"}})
+    # A template names the features: mixing the two would be a second request.
+    with pytest.raises(ValueError):
+        DryRunInput.model_validate(
+            {**base, "question": "top orders", "template_id": "monthly-report"}
+        )
+    with pytest.raises(ValueError):
+        DryRunInput.model_validate(
+            {**base, "features": {"entity": "order"}, "template_id": "monthly-report"}
+        )
 
     natural = DryRunInput.model_validate({**base, "question": "top orders"})
     assert natural.sql_mode == "none"
@@ -299,14 +308,19 @@ def test_a_dry_run_names_one_way_to_say_what_is_wanted() -> None:
     )
     assert reused.prepared_ref == "ref-1"
     templated = DryRunInput.model_validate(
-        {
-            **base,
-            "question": "top orders",
-            "template_id": "monthly-report",
-            "overrides": {"region": "emea", "month": 12},
-        }
+        {**base, "template_id": "monthly-report", "overrides": {"region": "emea", "month": 12}}
     )
     assert templated.overrides == {"region": "emea", "month": 12}
+    # A reuse may vary its declared slots: the template is what says which ones.
+    varied = DryRunInput.model_validate(
+        {
+            **base,
+            "prepared_ref": "ref-1",
+            "template_id": "monthly-report",
+            "overrides": {"region": "emea"},
+        }
+    )
+    assert varied.overrides == {"region": "emea"}
 
 
 def test_a_run_is_named_exactly_one_way() -> None:

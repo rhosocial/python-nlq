@@ -526,6 +526,49 @@ runs status / runs events / runs result / runs cancel
   configuration task page, never a connection: configuring it is a person's act
   in their own session, outside the model-facing surface.
 
+### Reusable templates and prepared references
+
+A deployment may publish **templates** (`TemplateRegistry` port; the bundled
+`JsonTemplateProvider` reads one published JSON document whose `content_sha256`
+is recomputed and compared on load, and `InMemoryTemplateRegistry` declares the
+same values in code). A template pins a `template_id`, the task type that
+declares its overridable `variable_slots`, the `catalog_version` it was
+published from, the source, the entity, the projection, the fixed filters with
+their default values, the ordering defaults and the row limit. NLQ stores none
+of it: templates belong to the deployment, exactly like catalogs.
+
+`overrides` may only name the template's declared `variable_slots`; a name
+outside them is `undeclared_template_slot` (`details["undeclared_slots"]`) and
+is never dropped silently. A declared slot is the row limit or the value of one
+fixed filter -- it cannot change the entity, the projection, an operator or the
+source, so an override can only vary *what* this query asks, never *which*
+query it is.
+
+The reuse decision is fixed:
+
+| Given | Answer |
+|---|---|
+| no registry, a `template_id` | `template_unavailable` (503) |
+| an unknown `template_id` | `template_not_found` (404) |
+| an undeclared override name | `undeclared_template_slot` (422) |
+| an override value the slot schema refuses | `template_override_invalid` (422) |
+| a template pinned to another source | `prepared_stale` (409, reason on the `template_id` slot) |
+| `template_id` + overrides, no `prepared_ref` | fresh preparation from the template's draft: no question is parsed, zero clarification rounds |
+| `prepared_ref` cached, source and catalog version and template content and object shapes unchanged | recompiled fresh: `ready` with the **same** `plan_hash` when nothing changed, a **new** one when the declared slots changed the plan |
+| the catalog version moved | `prepared_stale`, `changed` names the semantic objects that differ between the two versions |
+| the template content moved | `prepared_stale`, `changed` names the semantic objects one draft speaks about and the other does not |
+| the objects the preparation reads moved | `prepared_stale`, with the reason and (where they are nameable) the changed names |
+
+Every path re-authorises: the catalog is fetched and trimmed for the caller on
+each call and the schema snapshot is taken again, so a reused preparation never
+carries an earlier permission snapshot. `execute` accepts a plan hash produced
+by a reuse dry run exactly like any other (the TOCTOU recompile still applies),
+and the run records the fact twice, in two typed places: the run's
+`annotations` carry `nlq.prepared_reused` (one of the application's own run
+fields, bounded scalars, fixed at open) and a `note` event
+(`code="nlq.prepared_reused"`) carries it onto the run's stream. `status`
+projects it as `prepared_reused`.
+
 The boundary is the same on every surface: a parameter is a **scalar or natural
 language** (a source name, a catalog version, a template id, a prepared
 reference, a run id, a question, semantic features, flat slot overrides); SQL
@@ -614,7 +657,10 @@ own class code (`connection_disabled`, `quota_exceeded`, ...).
 | the plan changed since the dry run: dry-run again | `plan_hash_mismatch` | 409 |
 | the catalog version or object shapes moved: dry-run again | `preparation_stale` | 409 |
 | no run with that id is visible to this caller | `run_not_found` | 404 |
-| this deployment offers no task templates or overrides | `template_unavailable` | 503 |
+| this deployment publishes no usable task templates | `template_unavailable` | 503 |
+| its template registry publishes no template with that id | `template_not_found` | 404 |
+| an override names a slot the template does not declare as variable (`details["undeclared_slots"]`) | `undeclared_template_slot` | 422 |
+| an override does not match the type the template declares for its slot | `template_override_invalid` | 422 |
 | the statement was cancelled before it answered | `query_cancelled` | 409 |
 
 The administration page travels as that detail -- reduced to a path, so a refusal
