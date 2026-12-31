@@ -109,6 +109,7 @@ from .clarification_support import DraftAssessor
 from .run_lifecycle import LiveRuns
 from .run_store import RUN_CONFLICTS, AsyncRunStore, RunDigests, RunFactory
 from .semantic_support import AllowAllSemantics, SemanticAuthorizer, SemanticMapping
+from .snapshots import SnapshotCache, SnapshotKey
 from .sources import AsyncSourceProvider, AsyncSourceSession, SourceDescriptor
 from .support import PayloadDigest
 
@@ -341,6 +342,7 @@ class NlqRunService:
         layouts: LayoutProvider | None = None,
         prepared: PreparedStore | None = None,
         live: LiveRuns | None = None,
+        snapshots: SnapshotCache | None = None,
         chat: AsyncChatPort | None = None,
         model: str | None = None,
         max_output_tokens: int = 2_048,
@@ -354,6 +356,7 @@ class NlqRunService:
         self._layouts: LayoutProvider = layouts if layouts is not None else UndeclaredLayouts()
         self._prepared = prepared if prepared is not None else PreparedStore()
         self._live = live if live is not None else LiveRuns()
+        self._snapshots = snapshots if snapshots is not None else SnapshotCache()
         self._chat = chat
         self._model = model
         self._max_output_tokens = max_output_tokens
@@ -380,6 +383,15 @@ class NlqRunService:
     def live(self) -> LiveRuns:
         """The runs this process is executing right now (cancellation's reach)."""
         return self._live
+
+    @property
+    def snapshots(self) -> SnapshotCache:
+        """The reused schema snapshots: one introspection per catalog version."""
+        return self._snapshots
+
+    def invalidate_snapshots(self, source: str) -> int:
+        """Drop one source's snapshots: call it when that source changed."""
+        return self._snapshots.invalidate(source)
 
     # ---- dry run ------------------------------------------------------------
 
@@ -502,7 +514,13 @@ class NlqRunService:
         session = await self._sources.open(request.source)
         try:
             layout = self._layouts.layout(request.source)
-            snapshot = await self.schema_snapshot(session.backend, catalog, layout)
+            snapshot = await self.schema_snapshot(
+                session.backend,
+                catalog,
+                layout,
+                source=request.source,
+                catalog_version=request.catalog_version,
+            )
             dialect: SQLDialectBase = session.backend.dialect
             assessment = self._assessor.assess(features, catalog, snapshot)
             if not assessment.ready or assessment.resolved is None:
@@ -802,7 +820,11 @@ class NlqRunService:
         session = await self._sources.open(preparation.source)
         try:
             snapshot = await self.schema_snapshot(
-                session.backend, catalog, self._layouts.layout(preparation.source)
+                session.backend,
+                catalog,
+                self._layouts.layout(preparation.source),
+                source=preparation.source,
+                catalog_version=preparation.catalog_version,
             )
             executor = AsyncPlanExecutor(
                 session.backend,
@@ -942,16 +964,36 @@ class NlqRunService:
         backend: AsyncStorageBackend,
         catalog: SemanticCatalog,
         layout: SourceLayout,
+        *,
+        source: str,
+        catalog_version: str,
     ) -> SchemaSnapshot:
         """The schema of the objects this catalog version may read.
 
-        One snapshot per operation, narrowed to the catalog's own relations and
-        read from the layout's schema: a wide schema costs one column round trip
-        per relation, and a plan can only read a table the catalog maps anyway.
-        The schema comes from the layout, never from a session ``search_path``.
+        One introspection per ``(source, catalog version, relations, content
+        hash)``, then the same snapshot is reused -- by a dry run and by the
+        execute that follows it -- because nothing in a preparation changes the
+        schema (see ``services.snapshots`` for the whole invalidation rule).
+
+        Every snapshot is narrowed to the catalog's own relations and read from
+        the layout's schema: a wide schema costs one column round trip per
+        relation, and a plan can only read a table the catalog maps anyway. The
+        relations are part of the cache key, so a hit can never be wider or
+        narrower than the catalog that asked for it.
         """
+        key = SnapshotKey.from_catalog(
+            source=source,
+            catalog_version=catalog_version,
+            catalog=catalog,
+            layout_schema=layout.schema,
+        )
+        cached = self._snapshots.get(key)
+        if cached is not None:
+            return cached
         introspector = AsyncSchemaIntrospector(backend)
-        return await introspector.snapshot(schema=layout.schema, relations=self.relations(catalog))
+        snapshot = await introspector.snapshot(schema=layout.schema, relations=key.relations)
+        self._snapshots.put(key, snapshot)
+        return snapshot
 
     @classmethod
     def relations(cls, catalog: SemanticCatalog) -> tuple[str, ...]:
