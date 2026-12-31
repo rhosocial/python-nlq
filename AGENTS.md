@@ -8,7 +8,9 @@ of `python-llm-center`, `python-activerecord` or `python-agentplane`; it depends
 - App identity: `app_id="nlq"`, scopes under `nlq.*`; Keycloak client/audience `nlq`.
 - Dependencies: `rhosocial-activerecord` (schema introspection, expression building,
   execution over the ten backends), `rhosocial-llm-center` (LLM capability),
-  `rhosocial-agentplane` (domain application shells and console integration).
+  `rhosocial-agentplane` (domain application shells and console integration) and,
+  only in `local` identity mode, `rhosocial-user` (the bundled identity application,
+  imported lazily).
 - Knowledge base: `.claude/rules/`, `.claude/commands/`, `.claude/skills/`,
   `.claude/plan/` (plan is local-only, ignored by git).
 
@@ -160,13 +162,52 @@ never an execution path.
 - No model is hardcoded: `--models` names catalog ids, and the chat service is
   built from the `LLM_CENTER_*` environment by the CLI only.
 
+## Identity
+
+- One deployment selects exactly one identity system (`NLQ_IDENTITY_SYSTEM`,
+  `local` or `agentplane`) and never switches it per request, header or tool
+  argument. Startup refuses a mix of the two systems' settings, an unknown mode,
+  and (in `agentplane` mode) local identity settings; `NLQ_WEB_SESSION_KEY` is
+  required only in `agentplane` mode.
+- `agentplane` keeps Keycloak: JWTs verified locally against JWKS, and the Web
+  surface runs its own OIDC code + PKCE login with an HMAC-signed session cookie.
+- `local` uses the bundled rhosocial-user application. Its database is read
+  through that application's public helpers over a dedicated connection that
+  binds exactly `AsyncUser`, `AsyncUserInfo`, `AsyncUserSession` and
+  `AsyncUserAccessToken` (`NLQ_IDENTITY_CONNECTION` / `NLQ_IDENTITY_DB_*`,
+  defaulting to the application database; schema `public` by default). NLQ never
+  creates, migrates or writes identity tables, stores no credentials and defines
+  no second user system.
+- In `local` mode REST and MCP accept an opaque `Authorization: Bearer` access
+  token (validated by `authenticate_access_token_async`; scopes from the token
+  row), and the Web surface accepts the identity application's
+  `RHOSOCIAL_SESSION` cookie (validated by `authenticate_session_async`; revoked
+  sessions and disabled accounts are refused). The Web surface issues no second
+  session: it reads the validated cookie, projects the user's non-revoked
+  access-token scopes (fail closed when empty), takes step-up from the session's
+  `elevated_until`, and verifies CSRF by comparing the identity application's
+  `csrf_token` cookie with the digest stored on the session row. Anonymous
+  visitors are sent to `NLQ_IDENTITY_LOGIN_URL`.
+- The canonical subject is a string: `str(local user id)` under the fixed issuer
+  `local:nlq`, or the Keycloak `sub`. Principal columns keep their shape;
+  `PrincipalKey.from_local_user` is the local projection.
+- The manifest's identity descriptor is mode-dependent (`IdentitySystem`), and
+  the manifest doctor checks it like every other declared fact.
+- A delegated link token is a capability token, not an end-user session
+  credential: it is never accepted as a user identity for other tools. It may
+  be bound to MCP only when the action carries a scope requirement, the token
+  is single-use or expiring, and the output is bounded (`nlq.delegated.result`
+  is the only such surface: `credential="none"`, the token is the capability).
+
 ## Web surface
 
 - `web/` is the optional Web adapter over the same services (`NLQ_WEB_ENABLED`,
-  default off): server-rendered Jinja pages mounted on the FastAPI app, OIDC
-  code + PKCE login against Keycloak, one HMAC-signed HttpOnly session cookie and
-  CSRF on every POST. It never calls the REST surface over HTTP and changes
-  nothing for REST/MCP when off. `/health` stays the REST readiness alias.
+  default off): server-rendered Jinja pages mounted on the FastAPI app. In
+  `agentplane` mode it runs OIDC code + PKCE login against Keycloak, one
+  HMAC-signed HttpOnly session cookie and CSRF on every POST; in `local` mode it
+  trusts the identity application's session instead (see Identity). It never
+  calls the REST surface over HTTP and changes nothing for REST/MCP when off.
+  `/health` stays the REST readiness alias.
 - The playground is one question and one answer -- no chat loop, tools, MCP or
   skills -- and calls `AsyncQueryService.query` with the session principal.
 - Pages authorize on the server: anonymous goes to `/login`, a missing scope

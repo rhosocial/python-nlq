@@ -121,6 +121,33 @@ class StorageUnavailableError(NlqError):
     code = "storage_unavailable"
 
 
+class ModelUnavailableError(NlqError):
+    """The model capability cannot answer right now (transport, timeout, quota).
+
+    ``retry_after_seconds`` is the upstream hint when it gave one; the
+    protocol surfaces render it as ``Retry-After``. It never carries the
+    credential or the upstream response body.
+    """
+
+    code = "model_unavailable"
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        details: Mapping[str, Any] | None = None,
+        retry_after_seconds: float = 0.0,
+    ) -> None:
+        super().__init__(message, details=details)
+        self.retry_after_seconds = max(0.0, retry_after_seconds)
+
+
+class ModelRequestRejectedError(NlqError):
+    """The model capability refused the request itself (bad pin or parameters)."""
+
+    code = "model_request_rejected"
+
+
 class BackendDriverUnavailableError(NlqError):
     """The activerecord backend package (or its driver) is not installed.
 

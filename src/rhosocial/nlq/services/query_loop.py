@@ -21,8 +21,6 @@ names; neither track imports the other.
 
 from __future__ import annotations
 
-from rhosocial.llm_center.services.chat import ChatService
-
 from ..contracts.clarification import (
     LinkedQuery,
     LoopIssue,
@@ -30,6 +28,7 @@ from ..contracts.clarification import (
     QueryLoopResult,
     QueryLoopRound,
 )
+from ..contracts.completion import ChatPort
 from ..contracts.plan import QueryPlan
 from ..contracts.result import QueryResult
 from ..contracts.schema import SchemaSnapshot
@@ -51,7 +50,7 @@ class QueryLoop:
     def __init__(
         self,
         connections: ConnectionService,
-        chat: ChatService,
+        chat: ChatPort,
         *,
         model: str | None = None,
         max_output_tokens: int = 2_048,
@@ -72,7 +71,7 @@ class QueryLoop:
         return self._connections
 
     @property
-    def chat(self) -> ChatService:
+    def chat(self) -> ChatPort:
         return self._chat
 
     @property

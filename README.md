@@ -53,7 +53,11 @@ The P0 slice:
 - the agentplane REST/MCP surfaces and the manifest (`app/`);
 - the optional Web surface: OIDC login, signed session cookie, CSRF-checked
   forms, six-language pages, the one-question playground and the
-  administration pages (`web/`).
+  administration pages (`web/`);
+- one identity system per deployment (`identity/`): Keycloak JWT verification
+  (`agentplane`) or the bundled rhosocial-user application (`local`) with its
+  browser session, opaque access tokens and dedicated read-only identity
+  connection.
 
 The benchmark harness (`benchmark/`) and the optional Web portal (`web/`)
 are part of this slice.
@@ -67,9 +71,10 @@ src/rhosocial/nlq/
 ├── generation/         question + schema -> validated plan (llm-center)
 ├── storage/            activerecord records, schema, migrations, credential cipher
 ├── services/           connection and query services (sync and async twins)
-??? benchmark/          model comparison: datasets, reference answers, runner, report
-??? app/                agentplane ActionSpecs, REST/MCP mounting, manifest
-??? web/                optional Web surface: session, OIDC, CSRF, i18n, routes
+├── benchmark/          model comparison: datasets, reference answers, runner, report
+├── app/                agentplane ActionSpecs, REST/MCP mounting, manifest
+├── identity/           the one selected identity system (local or agentplane)
+└── web/                optional Web surface: session, OIDC, CSRF, i18n, routes
 ```
 
 ## Usage
@@ -429,13 +434,19 @@ suggestions; the execution row records the round count and the internal trace
 | Variable | Meaning |
 |---|---|
 | `NLQ_MASTER_KEY` | master key for stored credentials (at least 32 characters) |
+| `NLQ_IDENTITY_SYSTEM` | `agentplane` (default, Keycloak JWT) or `local` (rhosocial-user); one per deployment, never switched |
+| `NLQ_IDENTITY_CONNECTION` | named activerecord connection of the local identity database (default: the application database) |
+| `NLQ_IDENTITY_DB_*` | local identity database coordinates (`BACKEND`, `HOST`, `PORT`, `NAME`, `USERNAME`, `PASSWORD`, `SCHEMA`, `SSLMODE`, `PATH` for SQLite); exactly one of this block or `NLQ_IDENTITY_CONNECTION` |
+| `NLQ_IDENTITY_LOGIN_URL` | sign-in page of the local identity application (required for the Web surface in `local` mode) |
+| `NLQ_IDENTITY_SESSION_COOKIE` | browser session cookie of the identity application (default `RHOSOCIAL_SESSION`) |
+| `NLQ_IDENTITY_CSRF_COOKIE` | CSRF cookie of the identity application (default `csrf_token`) |
 | `NLQ_KEYCLOAK_ISSUER` | token issuer; without it the app resolves no principal |
 | `NLQ_KEYCLOAK_AUDIENCE` | expected audience, default `nlq` |
 | `NLQ_KEYCLOAK_JWKS_URI` | JWKS endpoint of the issuer |
 | `NLQ_PUBLIC_BASE_URL` | public base URL used by the manifest entry points |
 | `NLQ_NAME`, `NLQ_DOCS_ENABLED` | display name and FastAPI docs switch |
 | `NLQ_WEB_ENABLED` | mount the optional Web surface (default off) |
-| `NLQ_WEB_SESSION_KEY` | HMAC key of the signed session cookie (required when Web is on) |
+| `NLQ_WEB_SESSION_KEY` | HMAC key of the signed session cookie (`agentplane` mode only, required when Web is on) |
 | `NLQ_WEB_SESSION_MAX_AGE_SECONDS` | session lifetime, 300..86400 (default 28800) |
 | `NLQ_WEB_STEP_UP_SECONDS` | freshness window of `auth_time` for credential writes (default 300) |
 | `NLQ_WEB_CLIENT_ID`, `NLQ_WEB_CLIENT_SECRET` | OIDC client of the Web login (default `nlq-web`) |
@@ -444,6 +455,15 @@ suggestions; the execution row records the round count and the internal trace
 | `NLQ_RESULT_RETENTION` | `off` (default) or `on`: retain result rows (sealed internal storage; no public read surface) |
 | `NLQ_RESULT_TTL_SECONDS` | lifetime of one retained result, 60..604800 (default 3600) |
 | `NLQ_RESULT_MAX_BYTES` | plaintext size limit, 1024..67108864 (default 1048576); a larger result is not retained |
+
+One identity system per deployment: `local` reads the bundled rhosocial-user
+application (its database through `NLQ_IDENTITY_CONNECTION` / `NLQ_IDENTITY_DB_*`,
+defaulting to the application database) and accepts its `RHOSOCIAL_SESSION`
+browser session or an opaque bearer access token; `agentplane` keeps Keycloak JWT
+verification. Startup refuses a mix of the two systems' settings and an unknown
+mode. In `local` mode the identity package binds exactly four identity models
+(`AsyncUser`, `AsyncUserInfo`, `AsyncUserSession`, `AsyncUserAccessToken`) over a
+dedicated connection and never creates, migrates or writes identity tables.
 
 ### Protocol surfaces
 
@@ -498,17 +518,23 @@ in-process; they never call the REST surface over HTTP.
 | `/admin/connections` | `nlq.connections:admin` | stored connections + registration form |
 | `/admin/executions` | `nlq.executions:read` | every principal's execution metadata |
 | `/admin/permissions` | signed-in session (read-only; no single admin scope) | permission declaration page |
-| `/login`, `/callback`, `/logout` | -- | OIDC login, CSRF-checked logout |
+| `/login`, `/callback`, `/logout` | -- | sign-in (OIDC or the identity application), CSRF-checked logout |
 | `/health` | -- | the REST readiness alias (the Web surface does not shadow it) |
 
-- Login is the OIDC authorization-code flow with PKCE against Keycloak; the ID
-  token is verified locally against the issuer's JWKS and then dropped. No
-  access token is kept or forwarded.
-- The session is one HMAC-SHA256-signed cookie under
+- In `agentplane` mode, login is the OIDC authorization-code flow with PKCE
+  against Keycloak; the ID token is verified locally against the issuer's JWKS
+  and then dropped. No access token is kept or forwarded.
+- In `agentplane` mode, the session is one HMAC-SHA256-signed cookie under
   `NLQ_WEB_SESSION_KEY` (HttpOnly, `SameSite=Lax`, `Secure` under an https
   public base URL, bounded max age). It carries the principal key, scopes,
   issue and authentication times, the CSRF token and the language; there is no
   server-side session store. Every POST is CSRF-checked.
+- In `local` mode the Web surface runs no login flow of its own: it trusts the
+  identity application's validated `RHOSOCIAL_SESSION` cookie, sends anonymous
+  visitors to `NLQ_IDENTITY_LOGIN_URL`, projects the user's non-revoked
+  access-token scopes (an empty set grants nothing), takes step-up from the
+  session's `elevated_until`, and checks CSRF by comparing the `csrf_token`
+  cookie with the digest stored on the session row.
 - Six UN working languages are shipped as Babel `.po` catalogs (`en`,
   `zh_CN`, `ar`, `fr`, `ru`, `es`); Chinese is Simplified only and Arabic pages
   render `dir="rtl"`.

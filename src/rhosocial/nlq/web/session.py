@@ -19,7 +19,7 @@ import base64
 import hashlib
 import hmac
 from datetime import datetime, timedelta, timezone
-from typing import Protocol
+from typing import Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
 from rhosocial.agentplane.security.base import Principal
@@ -59,7 +59,10 @@ class WebSession(BaseModel):
     It is the session's whole state: no server-side store is needed, so the
     Web surface stays stateless like the REST one. ``auth_time`` is when the
     user actually authenticated (not when this cookie was issued) and drives
-    the step-up check for sensitive operations.
+    the step-up check for sensitive operations. In ``local`` identity mode the
+    browser session belongs to the rhosocial-user application instead:
+    ``elevated_until`` is its step-up deadline, and ``step_up_source`` says
+    which of the two answers the freshness question.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -68,12 +71,18 @@ class WebSession(BaseModel):
     scopes: frozenset[str] = frozenset()
     issued_at: datetime
     auth_time: datetime
-    csrf_token: str = Field(min_length=16, max_length=256)
+    csrf_token: str = Field(min_length=0, max_length=256)
     language: str = Field(default="en", max_length=35)
+    #: Step-up deadline of the local identity application (``local`` mode only).
+    elevated_until: datetime | None = None
+    #: Which evidence a step-up check must read.
+    step_up_source: Literal["auth_time", "elevated_until"] = "auth_time"
 
-    @field_validator("issued_at", "auth_time")
+    @field_validator("issued_at", "auth_time", "elevated_until")
     @classmethod
-    def aware_utc(cls, value: datetime) -> datetime:
+    def aware_utc(cls, value: datetime | None) -> datetime | None:
+        if value is None:
+            return None
         if value.tzinfo is None:
             raise ValueError("session times must be timezone-aware")
         return value.astimezone(timezone.utc)
@@ -92,17 +101,30 @@ class WebSession(BaseModel):
         """Whether the authentication is recent enough for a step-up operation."""
         return self.age_since_auth(now) <= max_age_seconds
 
+    def is_elevated(self, now: datetime) -> bool:
+        """Whether the identity application's step-up window is still open."""
+        return self.elevated_until is not None and self.elevated_until > now
+
+    def is_stepped_up(self, now: datetime, max_age_seconds: int) -> bool:
+        """The step-up answer from the evidence this session actually carries."""
+        if self.step_up_source == "elevated_until":
+            return self.is_elevated(now)
+        return self.is_fresh(now, max_age_seconds)
+
     def to_principal(self) -> Principal:
         """The agentplane identity the in-process services consume."""
+        claims = {
+            "principal_type": self.principal.principal_type,
+            "auth_time": int(self.auth_time.timestamp()),
+        }
+        if self.elevated_until is not None:
+            claims["elevated_until"] = int(self.elevated_until.timestamp())
         return Principal(
             self.principal.subject,
             self.scopes,
             issuer=self.principal.issuer,
             client_id=self.principal.client_id,
-            claims={
-                "principal_type": self.principal.principal_type,
-                "auth_time": int(self.auth_time.timestamp()),
-            },
+            claims=claims,
         )
 
 

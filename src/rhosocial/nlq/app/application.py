@@ -56,6 +56,13 @@ from ..contracts.semantics import (
     ReviewInput,
     SuggestionInput,
 )
+from ..identity.connection import LocalIdentityConnection
+from ..identity.contracts import LocalIdentityProvider
+from ..identity.local import (
+    LocalAccessTokenResolver,
+    LocalBrowserIdentity,
+    RhosocialUserIdentityProvider,
+)
 from ..services.connections_async import AsyncConnectionService
 from ..services.jobs_async import AsyncJobService
 from ..services.queries_async import AsyncQueryService
@@ -113,6 +120,9 @@ class NlqApp:
         semantics: AsyncSemanticService | None = None,
         storage: AsyncNlqStorageModule | None = None,
         web_identity: Any = None,
+        local_identity: LocalIdentityProvider | None = None,
+        local_identity_connection: LocalIdentityConnection | None = None,
+        local_token_resolver: LocalAccessTokenResolver | None = None,
     ) -> None:
         self._config = config
         self._application = application
@@ -123,6 +133,9 @@ class NlqApp:
         self._semantics = semantics
         self._storage = storage
         self._web_identity = web_identity
+        self._local_identity = local_identity
+        self._local_identity_connection = local_identity_connection
+        self._local_token_resolver = local_token_resolver
         self._schema_state: tuple[str, ...] | None = None
         self._manifest = NlqManifest.build(
             config,
@@ -166,12 +179,39 @@ class NlqApp:
         return self._web_identity
 
     @property
+    def local_identity(self) -> LocalIdentityProvider | None:
+        """The rhosocial-user adapter, only in ``local`` identity mode."""
+        return self._local_identity
+
+    @property
+    def local_identity_connection(self) -> LocalIdentityConnection | None:
+        return self._local_identity_connection
+
+    @property
+    def identity_system(self) -> str:
+        """The deployment's one identity system; never chosen per request."""
+        return self._config.identity_system
+
+    @property
     def manifest(self) -> AppManifest:
         return self._manifest
 
     @classmethod
-    def default_resolver(cls, config: NlqConfig) -> Any:
-        """Keycloak JWKS verification when configured, else a deny-all resolver."""
+    def default_resolver(
+        cls,
+        config: NlqConfig,
+        local_token_resolver: LocalAccessTokenResolver | None = None,
+    ) -> Any:
+        """The credential resolver of the deployment's one identity system.
+
+        ``local`` verifies opaque rhosocial-user access tokens; ``agentplane``
+        verifies Keycloak JWTs against JWKS when configured, else denies every
+        credential. Nothing is chosen per request.
+        """
+        if config.identity_system == "local":
+            if local_token_resolver is None:
+                raise ValueError("the local identity system needs a local token resolver")
+            return local_token_resolver
         if config.keycloak_issuer:
             keycloak = KeycloakConfig(
                 issuer=config.keycloak_issuer,
@@ -193,10 +233,37 @@ class NlqApp:
         resolver: Any = None,
         storage: AsyncNlqStorageModule | None = None,
         web_identity: Any = None,
+        local_identity: LocalIdentityProvider | None = None,
+        local_identity_connection: LocalIdentityConnection | None = None,
     ) -> NlqApp:
-        """Assemble the application; services may be absent for manifest-only use."""
+        """Assemble the application; services may be absent for manifest-only use.
+
+        ``local_identity`` is the rhosocial-user adapter of ``local`` mode; when
+        omitted there it is built over a dedicated identity connection (from
+        ``NLQ_IDENTITY_CONNECTION`` / ``NLQ_IDENTITY_DB_*``, or the application
+        database). Injecting it in ``agentplane`` mode is refused, so a
+        deployment can never carry both identity systems.
+        """
         settings = config or NlqConfig.from_env()
-        principal_resolver = resolver if resolver is not None else cls.default_resolver(settings)
+        identity_provider = local_identity
+        identity_connection = local_identity_connection
+        local_token_resolver: LocalAccessTokenResolver | None = None
+        if settings.identity_system == "local":
+            if identity_provider is None:
+                if identity_connection is None:
+                    identity_connection = cls.identity_connection_for(settings, storage)
+                identity_provider = RhosocialUserIdentityProvider(identity_connection)
+            local_token_resolver = LocalAccessTokenResolver(identity_provider)
+        elif identity_provider is not None or identity_connection is not None:
+            raise ValueError(
+                "a local identity provider cannot be injected when "
+                "NLQ_IDENTITY_SYSTEM=agentplane"
+            )
+        principal_resolver = (
+            resolver
+            if resolver is not None
+            else cls.default_resolver(settings, local_token_resolver)
+        )
         query_action = QueryInvokeAction(connections, queries)
         clarify_action = ClarifyAction(connections, queries)
         list_action = ConnectionsListAction(connections, queries)
@@ -253,6 +320,31 @@ class NlqApp:
             semantics=semantics,
             storage=storage,
             web_identity=web_identity,
+            local_identity=identity_provider,
+            local_identity_connection=identity_connection,
+            local_token_resolver=local_token_resolver,
+        )
+
+    @classmethod
+    def identity_connection_for(
+        cls,
+        config: NlqConfig,
+        storage: AsyncNlqStorageModule | None,
+    ) -> LocalIdentityConnection:
+        """The dedicated identity connection of ``local`` mode.
+
+        Explicit ``NLQ_IDENTITY_CONNECTION`` / ``NLQ_IDENTITY_DB_*`` coordinates
+        win; otherwise the application database is reused, because the identity
+        tables normally live beside the application's own schema.
+        """
+        database = config.identity_database
+        if database is not None and database.explicit:
+            return LocalIdentityConnection.from_settings(database)
+        if storage is not None and storage.backend_factory is not None:
+            return LocalIdentityConnection.from_storage(storage)
+        raise ValueError(
+            "NLQ_IDENTITY_SYSTEM=local needs NLQ_IDENTITY_CONNECTION / "
+            "NLQ_IDENTITY_DB_* or an application storage to read the identity database"
         )
 
     # ---- action specs -------------------------------------------------------
@@ -563,23 +655,39 @@ class NlqApp:
         if not self._config.web_enabled:
             return
         from ..web.identity import KeycloakIdentityProvider
+        from ..web.local_identity import LocalWebIdentity
         from ..web.routes import WebRoutes
 
         identity: Any = None
-        redirect_uri = self._config.web_redirect_uri_value()
-        issuer = self._config.web_issuer_value()
-        if self._web_identity is not None:
-            identity = self._web_identity
-        elif issuer and redirect_uri:
-            identity = KeycloakIdentityProvider(
-                issuer=issuer,
-                client_id=self._config.web_client_id,
-                client_secret=self._config.web_client_secret,
-                redirect_uri=redirect_uri,
+        local_identity: LocalWebIdentity | None = None
+        if self._config.identity_system == "local":
+            if self._local_identity is None:
+                raise ValueError(
+                    "the Web surface in local identity mode needs a local identity provider"
+                )
+            local_identity = LocalWebIdentity(
+                LocalBrowserIdentity(
+                    self._local_identity,
+                    session_cookie=self._config.identity_session_cookie_value(),
+                    csrf_cookie=self._config.identity_csrf_cookie_value(),
+                )
             )
+        else:
+            redirect_uri = self._config.web_redirect_uri_value()
+            issuer = self._config.web_issuer_value()
+            if self._web_identity is not None:
+                identity = self._web_identity
+            elif issuer and redirect_uri:
+                identity = KeycloakIdentityProvider(
+                    issuer=issuer,
+                    client_id=self._config.web_client_id,
+                    client_secret=self._config.web_client_secret,
+                    redirect_uri=redirect_uri,
+                )
         routes = WebRoutes(
             config=self._config,
             identity=identity,
+            local_identity=local_identity,
             connections=self._connections,
             queries=self._queries,
         )
@@ -590,12 +698,36 @@ class NlqApp:
         self._application.mount_mcp(server)
 
     def mcp_server(self, *, name: str | None = None, **kwargs: Any) -> Any:
-        """Mount the MCP-bound actions on the official SDK server."""
+        """Mount the MCP-bound actions on the official SDK server.
+
+        In ``local`` identity mode the server gets the same opaque-bearer
+        verifier the REST surface uses (plus the SDK's auth settings), so MCP
+        never grows a second credential check. In ``agentplane`` mode the
+        construction is unchanged.
+        """
         from mcp.server.mcpserver import MCPServer
 
+        if self._config.identity_system == "local":
+            from rhosocial.agentplane.shell.mcp import auth_settings
+
+            resource = self.mcp_resource()
+            issuer = resource[:-4] if resource.endswith("/mcp") else resource
+            kwargs.setdefault("auth", auth_settings(issuer, resource))
+            if self._local_token_resolver is not None:
+                kwargs.setdefault("token_verifier", self._local_token_resolver)
         server = MCPServer(name or self._config.name, **kwargs)
         self.mount_mcp(server)
         return server
+
+    def mcp_resource(self) -> str:
+        """The RFC 8707 resource identifier of the MCP endpoint."""
+        base = self._config.base_url()
+        return f"{base}/mcp" if base else "http://127.0.0.1/mcp"
+
+    async def aclose(self) -> None:
+        """Release the identity connection pool this deployment opened, if any."""
+        if self._local_identity_connection is not None:
+            await self._local_identity_connection.close()
 
     async def manifest_response(self) -> JSONResponse:
         return JSONResponse(self._manifest.to_mapping())

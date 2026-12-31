@@ -1,6 +1,6 @@
 # src/rhosocial/nlq/generation/generator.py
 
-"""Generating a validated query plan with rhosocial-llm-center.
+"""Generating a validated query plan through the model-completion Port.
 
 One question in, at most two chat calls out: the first answer, and -- only
 when it fails -- one repair round that shows the model its rejected answer and
@@ -15,9 +15,12 @@ recorded with the execution and never shown to a caller.
 
 from __future__ import annotations
 
-from rhosocial.llm_center.contracts.models import ChatRequest, ChatResponse, Message, TextPart
-from rhosocial.llm_center.services.chat import ChatService
-
+from ..contracts.completion import (
+    ChatCompletion,
+    ChatCompletionRequest,
+    ChatMessage,
+    ChatPort,
+)
 from ..contracts.schema import SchemaSnapshot
 from .facts import GenerationFactsCollector
 from .parsing import (
@@ -31,11 +34,11 @@ from .prompt import PlanPromptBuilder
 
 
 class PlanGenerator:
-    """Synchronous plan generation over a ``ChatService``."""
+    """Synchronous plan generation over a ``ChatPort``."""
 
     def __init__(
         self,
-        chat_service: ChatService,
+        chat_port: ChatPort,
         *,
         model: str | None = None,
         max_output_tokens: int = 2_048,
@@ -44,14 +47,14 @@ class PlanGenerator:
     ) -> None:
         if max_output_tokens < 1:
             raise ValueError("max_output_tokens must be at least 1")
-        self._chat = chat_service
+        self._chat = chat_port
         self._model = model
         self._max_output_tokens = max_output_tokens
         self._prompts = prompt_builder if prompt_builder is not None else PlanPromptBuilder()
         self._responses = response_parser if response_parser is not None else PlanResponseParser()
 
     @property
-    def chat_service(self) -> ChatService:
+    def chat_port(self) -> ChatPort:
         return self._chat
 
     def generate(self, question: str, schema: SchemaSnapshot) -> GeneratedPlan:
@@ -79,19 +82,15 @@ class PlanGenerator:
             )
         raise PlanGenerationError(issues)
 
-    def complete(self, prompt: str, *, system: str | None = None) -> ChatResponse:
+    def complete(self, prompt: str, *, system: str | None = None) -> ChatCompletion:
         """One chat call, returning the full typed response."""
-        request = ChatRequest(
+        request = ChatCompletionRequest(
             messages=(
-                Message(
+                ChatMessage(
                     role="system",
-                    content=(
-                        TextPart(
-                            text=system if system is not None else self._prompts.system_prompt()
-                        ),
-                    ),
+                    text=system if system is not None else self._prompts.system_prompt(),
                 ),
-                Message(role="user", content=(TextPart(text=prompt),)),
+                ChatMessage(role="user", text=prompt),
             ),
             model=self._model,
             max_output_tokens=self._max_output_tokens,
@@ -120,6 +119,6 @@ class PlanGenerator:
         return self.answer_text(self.complete(prompt))
 
     @staticmethod
-    def answer_text(response: ChatResponse) -> str:
-        """The model's visible text, joined across content parts."""
-        return "".join(part.text for part in response.message.content)
+    def answer_text(response: ChatCompletion) -> str:
+        """The model's visible text."""
+        return response.text
