@@ -425,10 +425,14 @@ class NlqObjects:
     """The named objects the statements are built on, placed by one rule.
 
     Every table, index and drop in this module names its object through here,
-    so the schema is decided once per statement and an index always carries the
-    schema of the table it serves. Qualification is the typed slot
+    so the schema is decided once per statement. Qualification is the typed slot
     (``schema_name=``) of :class:`Table` / :class:`Index`, never text glued onto
     a name.
+
+    A **table** carries the application schema. An **index** does not, and that
+    is not an oversight: ``CREATE INDEX`` takes a bare identifier and places the
+    index in the schema that owns the table, so a qualified index name is a
+    syntax error the server rejects rather than a place the caller can choose.
     """
 
     @staticmethod
@@ -438,8 +442,8 @@ class NlqObjects:
 
     @staticmethod
     def index(dialect: Any, name: str) -> IndexObject:
-        """One of this application's indexes, in the application schema."""
-        return IndexObject(dialect, name, schema_name=NlqSchemaPlacement.qualified_for(dialect))
+        """One of this application's indexes, named bare (its table places it)."""
+        return IndexObject(dialect, name, schema_name=None)
 
 
 # ---- named queries -----------------------------------------------------------
@@ -934,10 +938,15 @@ def create_nlq_index(
 ) -> CreateIndexStatement:
     """One ``CREATE INDEX``; ``columns`` is the comma-separated column list.
 
-    The index and the table it serves both carry the application schema, so the
-    index lives in the same namespace as the table that owns it. Indexes stay
-    idempotent (``IF NOT EXISTS``) because provisioning and every migration step
-    ask for them again; a repeated run adds nothing.
+    The **table** carries the application schema; the **index name** does not.
+    That is the engine's grammar rather than a shortcut: ``CREATE INDEX`` takes a
+    bare identifier and creates the index in the schema that owns the table, so a
+    qualified name there is a syntax error -- the server answers
+    ``syntax error at or near "."`` for ``CREATE INDEX "nlq"."ix" ON ...``. The
+    index still lives in ``nlq`` (PostgreSQL places it beside its table); naming
+    it bare is the only spelling that says so. Indexes stay idempotent
+    (``IF NOT EXISTS``) because provisioning and every migration step ask for
+    them again; a repeated run adds nothing.
     """
     return CreateIndexStatement(
         dialect,

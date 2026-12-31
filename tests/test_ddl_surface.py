@@ -72,3 +72,22 @@ def test_every_named_query_resolves_by_dotted_path() -> None:
     assert resolved_schema is not None
     assert resolved_schema.schema.name == SCHEMA
     assert resolved_schema.if_not_exists is True
+
+
+def test_a_create_index_names_the_index_bare_and_the_table_qualified() -> None:
+    """PostgreSQL's ``CREATE INDEX`` rejects a schema-qualified index name.
+
+    Verified against a live server: ``CREATE UNIQUE INDEX "nlq"."uq_x" ON ...``
+    answers ``syntax error at or near "."``, while a bare index name over a
+    qualified table is accepted and the index is stored in the table's schema
+    (``nlq``). So the table carries the schema and the index does not; the
+    statement says where the index lands without spelling a level the grammar
+    has no slot for.
+    """
+    from rhosocial.activerecord.backend.impl.postgres.dialect import PostgresDialect
+
+    dialect = PostgresDialect((19, 0, 0))
+    sql, _ = NlqDDL.index_statements(dialect)[0].to_sql()
+    assert sql.startswith('CREATE UNIQUE INDEX IF NOT EXISTS "uq_')
+    assert f'"{SCHEMA}"."uq_' not in sql
+    assert f' ON "{SCHEMA}"."nlq_connections"' in sql

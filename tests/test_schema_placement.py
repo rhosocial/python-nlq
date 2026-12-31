@@ -47,18 +47,26 @@ def test_every_create_statement_is_schema_qualified() -> None:
         assert sql.startswith(f'CREATE TABLE IF NOT EXISTS "{SCHEMA}"."{table}"'), sql
 
 
-def test_every_index_carries_the_schema_of_its_table() -> None:
-    """An index lives in the namespace of the table it serves, or the two drift."""
+def test_every_index_is_named_bare_and_its_table_carries_the_schema() -> None:
+    """The table says where the index lands; the index name cannot say it.
+
+    PostgreSQL's ``CREATE INDEX`` takes a bare identifier and places the index in
+    the schema that owns the table, so a schema-qualified index name there is a
+    syntax error the server rejects (verified live, see
+    ``.claude/plan/2027-01-01/walkthrough/``). The table is qualified and the
+    index name is not: that is the only spelling that names the same index.
+    """
     dialect = postgres_dialect()
     statements = NlqDDL.index_statements(dialect)
     assert len(statements) == len(NlqTables.INDEXES)
     known = set(NlqTables.table_names())
     for statement in statements:
         assert statement.table.name in known, statement.table.name
-        assert statement.index.schema_name == SCHEMA, statement.index.name
+        assert statement.index.schema_name is None, statement.index.name
         assert statement.table.schema_name == SCHEMA, statement.table.name
         sql, _params = statement.to_sql()
-        assert f'"{SCHEMA}"."{statement.index.name}"' in sql, sql
+        assert f'"{SCHEMA}"."{statement.index.name}"' not in sql, sql
+        assert f'INDEX IF NOT EXISTS "{statement.index.name}"' in sql, sql
         assert f'ON "{SCHEMA}"."{statement.table.name}"' in sql, sql
 
 
