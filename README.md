@@ -228,10 +228,12 @@ Tables live in the `nlq` PostgreSQL schema (SQLite in tests) and are created by
 `NlqStorageModule.provision()` or the versioned `NlqMigrator` /
 `AsyncNlqMigrator`:
 
-Provisioning builds typed DDL plans (`NlqDDL`) and applies them with
-activerecord's table DDL executor, which keeps each backend's own statement
-order and failure promise. A plan is a value, so rendering its statements with
-`to_sql()` previews exactly what a run would issue -- no hand-written SQL.
+Provisioning builds one typed DDL statement per object (`NlqDDL`): each is a
+named query -- a function that takes the dialect and returns
+`CreateTableStatement`, `CreateIndexStatement`, `DropTableStatement` and the
+like -- rendered with `to_sql()` and sent through the backend as DDL. A
+statement is a value, so rendering it previews exactly what a run would issue,
+and no DDL is hand-written SQL.
 
 | Table | Contents |
 |---|---|

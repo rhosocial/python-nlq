@@ -7,45 +7,66 @@ The models declare no schema of their own: a PostgreSQL deployment pins
 application schema. SQLite ignores the schema entirely, which is what makes the
 same models testable locally.
 
-:class:`NlqTables` is pure data shared by both tracks -- the table groups and
-the index declarations. :class:`NlqDDL` turns that data into typed DDL plans and
-never touches a backend: a plan is a value, and rendering one
-(``statement.to_sql()``) is the dry run. :class:`NlqSchema` and
-:class:`AsyncNlqSchema` are the synchronous and asynchronous provisioning twins
-with identical method names; neither imports the other, and each applies the
-same plans with the executor for its own track.
+:class:`NlqTables` is pure data shared by both tracks -- the table groups, the
+index declarations and the migration-added columns.
+
+Every statement is a **named query**: a module-level function that takes the
+dialect first and returns one typed DDL expression. ``python -m
+rhosocial.activerecord.backend.impl.postgres named-expression
+nlq.storage.schema.create_nlq_connections`` therefore renders exactly what a
+run issues, with no dialect or connection of its own. The columns are spelled
+out bottom-up -- one :class:`ColumnDefinition` per column, one
+:class:`ColumnConstraint` per constraint -- rather than derived from whatever
+a model currently declares: the operational schema is a reviewed artifact.
+:meth:`NlqDDL.guard_model_fields` pins it to the record declarations, so a
+field a model gains without a matching column fails in a test instead of at
+the first insert.
+
+:class:`NlqDDL` is the registry over those queries. :class:`NlqSchema` /
+:class:`AsyncNlqSchema` and the two migrators render one statement at a time
+and send it through the backend, so no class here formats SQL of its own and
+none holds a connection.
 
 Uniqueness is part of the design, not an optimization: one connection per
-name, one named query per name, one introspection row per connection and one
-idempotency key per principal.
+name, one named expression per table, one introspection row per connection and
+one idempotency key per principal.
 """
 
 from __future__ import annotations
 
-from typing import Any
+from collections.abc import Callable, Mapping
+from types import MappingProxyType
+from typing import Any, ClassVar
 
 from rhosocial.activerecord.backend.expression.objects import Index as IndexObject
 from rhosocial.activerecord.backend.expression.objects import Schema, Table
 from rhosocial.activerecord.backend.expression.statements import (
     AddColumnAction,
     AlterTableStatement,
+    ColumnConstraint,
+    ColumnDefaultConstraint,
+    ColumnDefinition,
+    ColumnNotNullConstraint,
+    ColumnPrimaryKeyConstraint,
     CreateIndexStatement,
     CreateSchemaStatement,
+    CreateTableStatement,
+    DropTableStatement,
+)
+from rhosocial.activerecord.backend.expression.types import (
+    BooleanType,
+    DataType,
+    DateTimeType,
+    DecimalType,
+    IntegerType,
+    JsonType,
+    TextType,
+    TimestampType,
+    VarCharType,
 )
 from rhosocial.activerecord.backend.options import ExecutionOptions
 from rhosocial.activerecord.backend.schema import StatementType
-from rhosocial.activerecord.backend.suggestion import (
-    chain_advisories,
-    dialect_transactional_ddl,
-    failure_policy,
-)
-from rhosocial.activerecord.base.ddl_execution import (
-    AsyncTableDDLExecutor,
-    TableDDLExecutor,
-    TableDDLOperation,
-    TableDDLPlan,
-)
-from rhosocial.activerecord.base.derivation import TableDeriver
+from rhosocial.activerecord.backend.suggestion import column_parts
 
 from .records import (
     AsyncNlqConnectionRecord,
@@ -76,6 +97,13 @@ from .records import (
 
 #: PostgreSQL schema holding every operational table.
 SCHEMA = "nlq"
+
+#: Money columns: exact decimal, never float -- 18 digits, 6 fractional.
+MONEY_PRECISION = 18
+MONEY_SCALE = 6
+
+#: Milliseconds, the largest timestamp precision every backend keeps.
+STAMP_PRECISION = 3
 
 #: ``(table, index name, columns)``.
 Index = tuple[str, str, tuple[str, ...]]
@@ -205,109 +233,629 @@ class NlqTables:
         raise KeyError(f"no record model for table {table!r}")
 
 
-class NlqDDL:
-    """The typed DDL plans this application provisions with (no I/O).
+class NlqColumns:
+    """The column vocabulary the named queries are written in (no I/O).
 
-    Both provisioning tracks read their plans from here, so the synchronous
-    and the asynchronous surfaces cannot disagree about which statements a
-    table needs. Nothing in this class talks to a backend: a plan is a value,
-    and rendering one (``statement.to_sql()``) is the dry run.
-
-    A table is an object graph, not one statement -- the backend answers with
-    the order and the strongest failure promise it can keep -- so a caller
-    executes the whole plan through ``TableDDLExecutor`` /
-    ``AsyncTableDDLExecutor`` instead of issuing statements one by one.
+    Each method returns one explicit :class:`ColumnDefinition`; nothing here
+    reads a model. The constraint order is the one a column clause reads in:
+    ``DEFAULT`` before ``NOT NULL``, the primary key before ``NOT NULL``.
     """
 
-    @classmethod
-    def create_plan(cls, model: Any, dialect: Any) -> TableDDLPlan:
-        """The ordered CREATE chain for one table declaration."""
-        plan: TableDDLPlan = TableDeriver(model, dialect).create_plan()
-        return plan
-
-    @classmethod
-    def drop_plan(cls, model: Any, dialect: Any, *, if_exists: bool = True) -> TableDDLPlan:
-        """The ordered DROP chain for one table declaration."""
-        plan: TableDDLPlan = TableDeriver(model, dialect).drop_plan(if_exists=if_exists)
-        return plan
-
-    @classmethod
-    def add_column_plan(cls, model: Any, dialect: Any, *, column: str) -> TableDDLPlan:
-        """The ALTER TABLE that adds one declared column to an existing table.
-
-        The column definition is the model's declaration rendered by the
-        dialect, so a migration and a fresh ``CREATE TABLE`` can never spell
-        the same column differently.
-        """
-        definition = next(
-            entry
-            for entry in TableDeriver(model, dialect).create_statement().columns
-            if entry.name == column
-        )
-        table = model.table_name()
-        statement = AlterTableStatement(
+    @staticmethod
+    def definition(
+        dialect: Any,
+        name: str,
+        data_type: DataType,
+        *,
+        nullable: bool = False,
+        default: Any = None,
+        primary_key: bool = False,
+        attributes: tuple[Any, ...] = (),
+    ) -> ColumnDefinition:
+        """One column with the constraints it declares, in clause order."""
+        constraints: list[Any] = []
+        if default is not None:
+            constraints.append(
+                ColumnConstraint(dialect, branch=ColumnDefaultConstraint(dialect, default))
+            )
+        if primary_key:
+            constraints.append(
+                ColumnConstraint(dialect, branch=ColumnPrimaryKeyConstraint(dialect))
+            )
+        if not nullable:
+            constraints.append(ColumnConstraint(dialect, branch=ColumnNotNullConstraint(dialect)))
+        return ColumnDefinition(
             dialect,
-            Table(dialect, table),
-            AddColumnAction(dialect, column=definition),
+            name,
+            data_type,
+            constraints=constraints,
+            attributes=list(attributes),
         )
-        return cls.chain(TableDDLOperation.ALTER, table, (statement,), dialect)
 
     @classmethod
-    def index_plans(
-        cls, dialect: Any, indexes: tuple[Index, ...] | None = None
-    ) -> tuple[TableDDLPlan, ...]:
-        """One CREATE INDEX chain per table that declares indexes.
+    def identifier(cls, dialect: Any, name: str = "id") -> ColumnDefinition:
+        """The database-generated key: the dialect's own storage type and mechanism."""
+        data_type, attributes = column_parts(dialect, IntegerType(dialect))
+        return cls.definition(
+            dialect, name, data_type, primary_key=True, attributes=tuple(attributes)
+        )
 
-        Indexes stay idempotent (``IF NOT EXISTS``) because provisioning and
-        every migration step ask for them again; a repeated run adds nothing.
-        """
+    @classmethod
+    def key(cls, dialect: Any, name: str) -> ColumnDefinition:
+        """A primary key the application supplies: a plain ``INTEGER PRIMARY KEY``."""
+        return cls.definition(dialect, name, IntegerType(dialect), primary_key=True)
+
+    @classmethod
+    def integer(
+        cls, dialect: Any, name: str, *, nullable: bool = False, default: Any = None
+    ) -> ColumnDefinition:
+        return cls.definition(
+            dialect, name, IntegerType(dialect), nullable=nullable, default=default
+        )
+
+    @classmethod
+    def boolean(cls, dialect: Any, name: str, *, nullable: bool = False) -> ColumnDefinition:
+        return cls.definition(dialect, name, BooleanType(dialect), nullable=nullable)
+
+    @classmethod
+    def string(
+        cls,
+        dialect: Any,
+        name: str,
+        length: int,
+        *,
+        nullable: bool = False,
+        default: Any = None,
+    ) -> ColumnDefinition:
+        return cls.definition(
+            dialect, name, VarCharType(dialect, length), nullable=nullable, default=default
+        )
+
+    @classmethod
+    def text(
+        cls, dialect: Any, name: str, *, nullable: bool = False, default: Any = None
+    ) -> ColumnDefinition:
+        return cls.definition(dialect, name, TextType(dialect), nullable=nullable, default=default)
+
+    @classmethod
+    def json(
+        cls, dialect: Any, name: str, *, nullable: bool = False, default: Any = None
+    ) -> ColumnDefinition:
+        return cls.definition(dialect, name, JsonType(dialect), nullable=nullable, default=default)
+
+    @classmethod
+    def moment(cls, dialect: Any, name: str, *, nullable: bool = False) -> ColumnDefinition:
+        """One date-time column at the driver's default precision."""
+        return cls.definition(dialect, name, DateTimeType(dialect), nullable=nullable)
+
+    @classmethod
+    def stamp(cls, dialect: Any, name: str) -> ColumnDefinition:
+        """A ``created_at`` / ``updated_at`` column: never null, millisecond precision."""
+        return cls.definition(
+            dialect, name, TimestampType(dialect, STAMP_PRECISION), nullable=False
+        )
+
+    @classmethod
+    def money(cls, dialect: Any, name: str, *, nullable: bool = False) -> ColumnDefinition:
+        return cls.definition(
+            dialect, name, DecimalType(dialect, MONEY_PRECISION, MONEY_SCALE), nullable=nullable
+        )
+
+
+# ---- named queries -----------------------------------------------------------
+#
+# One function per statement, dialect first, one typed expression out. These are
+# the registration primitives of this module: the backend CLI resolves them by
+# dotted path to render a provisioning step without a connection.
+
+
+def create_nlq_schema(
+    dialect: Any, *, schema: str = SCHEMA, if_not_exists: bool = True
+) -> CreateSchemaStatement:
+    """The ``CREATE SCHEMA`` for the application namespace.
+
+    PostgreSQL creates the namespace; SQLite has none and refuses the
+    statement rather than accepting SQL it cannot honour.
+    """
+    return CreateSchemaStatement(
+        dialect, schema=Schema(dialect, schema), if_not_exists=if_not_exists
+    )
+
+
+def create_nlq_connections(dialect: Any, *, if_not_exists: bool = True) -> CreateTableStatement:
+    """The ``CREATE TABLE`` for ``nlq_connections``."""
+    return CreateTableStatement(
+        dialect,
+        Table(dialect, "nlq_connections"),
+        [
+            NlqColumns.stamp(dialect, "created_at"),
+            NlqColumns.stamp(dialect, "updated_at"),
+            NlqColumns.string(dialect, "name", 200),
+            NlqColumns.string(dialect, "backend", 64),
+            NlqColumns.json(dialect, "config"),
+            NlqColumns.json(dialect, "credential"),
+            NlqColumns.string(dialect, "credential_fingerprint", 64),
+            NlqColumns.string(dialect, "credential_version", 16),
+            NlqColumns.boolean(dialect, "read_only"),
+            NlqColumns.integer(dialect, "max_rows"),
+            NlqColumns.integer(dialect, "timeout_seconds"),
+            NlqColumns.boolean(dialect, "enabled"),
+            NlqColumns.identifier(dialect),
+        ],
+        if_not_exists=if_not_exists,
+    )
+
+
+def create_nlq_queries(dialect: Any, *, if_not_exists: bool = True) -> CreateTableStatement:
+    """The ``CREATE TABLE`` for ``nlq_queries``."""
+    return CreateTableStatement(
+        dialect,
+        Table(dialect, "nlq_queries"),
+        [
+            NlqColumns.stamp(dialect, "created_at"),
+            NlqColumns.stamp(dialect, "updated_at"),
+            NlqColumns.string(dialect, "name", 200),
+            NlqColumns.integer(dialect, "connection_id"),
+            NlqColumns.json(dialect, "definition"),
+            NlqColumns.string(dialect, "created_by_issuer", 200),
+            NlqColumns.string(dialect, "created_by_subject", 200),
+            NlqColumns.string(dialect, "created_by_type", 16),
+            NlqColumns.boolean(dialect, "enabled"),
+            NlqColumns.identifier(dialect),
+        ],
+        if_not_exists=if_not_exists,
+    )
+
+
+def create_nlq_introspection(dialect: Any, *, if_not_exists: bool = True) -> CreateTableStatement:
+    """The ``CREATE TABLE`` for ``nlq_introspection``."""
+    return CreateTableStatement(
+        dialect,
+        Table(dialect, "nlq_introspection"),
+        [
+            NlqColumns.key(dialect, "connection_id"),
+            NlqColumns.string(dialect, "fingerprint", 64),
+            NlqColumns.json(dialect, "schema_snapshot"),
+            NlqColumns.moment(dialect, "captured_at", nullable=True),
+        ],
+        if_not_exists=if_not_exists,
+    )
+
+
+def create_nlq_executions(dialect: Any, *, if_not_exists: bool = True) -> CreateTableStatement:
+    """The ``CREATE TABLE`` for ``nlq_executions``."""
+    return CreateTableStatement(
+        dialect,
+        Table(dialect, "nlq_executions"),
+        [
+            NlqColumns.integer(dialect, "connection_id"),
+            NlqColumns.integer(dialect, "query_id", nullable=True),
+            NlqColumns.json(dialect, "plan"),
+            NlqColumns.string(dialect, "plan_hash", 64),
+            NlqColumns.string(dialect, "result_hash", 64),
+            NlqColumns.string(dialect, "model_id", 200),
+            NlqColumns.string(dialect, "provider", 64),
+            NlqColumns.string(dialect, "upstream_model", 200),
+            NlqColumns.string(dialect, "revision", 64),
+            NlqColumns.string(dialect, "price_version", 64),
+            NlqColumns.integer(dialect, "input_tokens"),
+            NlqColumns.integer(dialect, "output_tokens"),
+            NlqColumns.money(dialect, "cost_amount"),
+            NlqColumns.string(dialect, "cost_currency", 3),
+            NlqColumns.integer(dialect, "latency_ms"),
+            NlqColumns.integer(dialect, "row_count"),
+            NlqColumns.string(dialect, "status", 16),
+            NlqColumns.string(dialect, "error_code", 64),
+            NlqColumns.string(dialect, "idempotency_key", 256, nullable=True),
+            NlqColumns.integer(dialect, "rounds", default=0),
+            NlqColumns.json(dialect, "trace", default="{}"),
+            NlqColumns.moment(dialect, "created_at", nullable=True),
+            NlqColumns.string(dialect, "principal_issuer", 200),
+            NlqColumns.string(dialect, "principal_subject", 200),
+            NlqColumns.string(dialect, "principal_type", 16),
+            NlqColumns.string(dialect, "principal_client_id", 200),
+            NlqColumns.identifier(dialect),
+        ],
+        if_not_exists=if_not_exists,
+    )
+
+
+def create_nlq_jobs(dialect: Any, *, if_not_exists: bool = True) -> CreateTableStatement:
+    """The ``CREATE TABLE`` for ``nlq_jobs``."""
+    return CreateTableStatement(
+        dialect,
+        Table(dialect, "nlq_jobs"),
+        [
+            NlqColumns.integer(dialect, "execution_id", nullable=True),
+            NlqColumns.string(dialect, "principal_issuer", 200),
+            NlqColumns.string(dialect, "principal_subject", 200),
+            NlqColumns.string(dialect, "principal_type", 16),
+            NlqColumns.integer(dialect, "connection_id"),
+            NlqColumns.text(dialect, "question"),
+            NlqColumns.string(dialect, "question_fingerprint", 64),
+            NlqColumns.string(dialect, "model_hint", 200),
+            NlqColumns.string(dialect, "state", 16),
+            NlqColumns.moment(dialect, "lease_until", nullable=True),
+            NlqColumns.integer(dialect, "estimated_rows", nullable=True),
+            NlqColumns.money(dialect, "estimated_cost", nullable=True),
+            NlqColumns.string(dialect, "error_code", 64),
+            NlqColumns.moment(dialect, "created_at", nullable=True),
+            NlqColumns.moment(dialect, "started_at", nullable=True),
+            NlqColumns.moment(dialect, "finished_at", nullable=True),
+            NlqColumns.identifier(dialect),
+        ],
+        if_not_exists=if_not_exists,
+    )
+
+
+def create_nlq_job_limits(dialect: Any, *, if_not_exists: bool = True) -> CreateTableStatement:
+    """The ``CREATE TABLE`` for ``nlq_job_limits``."""
+    return CreateTableStatement(
+        dialect,
+        Table(dialect, "nlq_job_limits"),
+        [
+            NlqColumns.string(dialect, "principal_issuer", 200),
+            NlqColumns.string(dialect, "principal_subject", 200),
+            NlqColumns.string(dialect, "principal_type", 16),
+            NlqColumns.integer(dialect, "max_concurrent"),
+            NlqColumns.integer(dialect, "daily_max", nullable=True),
+            NlqColumns.integer(dialect, "priority"),
+            NlqColumns.identifier(dialect),
+        ],
+        if_not_exists=if_not_exists,
+    )
+
+
+def create_nlq_schema_migrations(
+    dialect: Any, *, if_not_exists: bool = True
+) -> CreateTableStatement:
+    """The ``CREATE TABLE`` for the migration history ``nlq_schema_migrations``."""
+    return CreateTableStatement(
+        dialect,
+        Table(dialect, "nlq_schema_migrations"),
+        [
+            NlqColumns.key(dialect, "version"),
+            NlqColumns.string(dialect, "name", 200),
+            NlqColumns.moment(dialect, "applied_at", nullable=True),
+        ],
+        if_not_exists=if_not_exists,
+    )
+
+
+def create_nlq_semantic_entities(
+    dialect: Any, *, if_not_exists: bool = True
+) -> CreateTableStatement:
+    """The ``CREATE TABLE`` for ``nlq_semantic_entities``."""
+    return CreateTableStatement(
+        dialect,
+        Table(dialect, "nlq_semantic_entities"),
+        [
+            NlqColumns.stamp(dialect, "created_at"),
+            NlqColumns.stamp(dialect, "updated_at"),
+            NlqColumns.integer(dialect, "connection_id"),
+            NlqColumns.integer(dialect, "version"),
+            NlqColumns.string(dialect, "state", 16),
+            NlqColumns.string(dialect, "name", 200),
+            NlqColumns.string(dialect, "label", 200),
+            NlqColumns.text(dialect, "description"),
+            NlqColumns.string(dialect, "created_by_issuer", 200),
+            NlqColumns.string(dialect, "created_by_subject", 200),
+            NlqColumns.string(dialect, "created_by_type", 16),
+            NlqColumns.identifier(dialect),
+        ],
+        if_not_exists=if_not_exists,
+    )
+
+
+def create_nlq_semantic_fields(dialect: Any, *, if_not_exists: bool = True) -> CreateTableStatement:
+    """The ``CREATE TABLE`` for ``nlq_semantic_fields``."""
+    return CreateTableStatement(
+        dialect,
+        Table(dialect, "nlq_semantic_fields"),
+        [
+            NlqColumns.stamp(dialect, "created_at"),
+            NlqColumns.stamp(dialect, "updated_at"),
+            NlqColumns.integer(dialect, "connection_id"),
+            NlqColumns.integer(dialect, "version"),
+            NlqColumns.integer(dialect, "entity_id"),
+            NlqColumns.string(dialect, "state", 16),
+            NlqColumns.string(dialect, "name", 200),
+            NlqColumns.string(dialect, "label", 200),
+            NlqColumns.text(dialect, "description"),
+            NlqColumns.string(dialect, "kind", 16),
+            NlqColumns.string(dialect, "value_type", 16),
+            NlqColumns.json(dialect, "allowed_operators"),
+            NlqColumns.string(dialect, "unit", 50),
+            NlqColumns.json(dialect, "enum_labels"),
+            NlqColumns.string(dialect, "aggregation", 16),
+            NlqColumns.string(dialect, "physical_table", 200),
+            NlqColumns.string(dialect, "physical_column", 200),
+            NlqColumns.string(dialect, "created_by_issuer", 200),
+            NlqColumns.string(dialect, "created_by_subject", 200),
+            NlqColumns.string(dialect, "created_by_type", 16),
+            NlqColumns.identifier(dialect),
+        ],
+        if_not_exists=if_not_exists,
+    )
+
+
+def create_nlq_semantic_relations(
+    dialect: Any, *, if_not_exists: bool = True
+) -> CreateTableStatement:
+    """The ``CREATE TABLE`` for ``nlq_semantic_relations``."""
+    return CreateTableStatement(
+        dialect,
+        Table(dialect, "nlq_semantic_relations"),
+        [
+            NlqColumns.stamp(dialect, "created_at"),
+            NlqColumns.stamp(dialect, "updated_at"),
+            NlqColumns.integer(dialect, "connection_id"),
+            NlqColumns.integer(dialect, "version"),
+            NlqColumns.string(dialect, "state", 16),
+            NlqColumns.integer(dialect, "from_entity_id"),
+            NlqColumns.integer(dialect, "to_entity_id"),
+            NlqColumns.string(dialect, "cardinality", 24),
+            NlqColumns.json(dialect, "join_fields"),
+            NlqColumns.string(dialect, "created_by_issuer", 200),
+            NlqColumns.string(dialect, "created_by_subject", 200),
+            NlqColumns.string(dialect, "created_by_type", 16),
+            NlqColumns.identifier(dialect),
+        ],
+        if_not_exists=if_not_exists,
+    )
+
+
+def create_nlq_semantic_reviews(
+    dialect: Any, *, if_not_exists: bool = True
+) -> CreateTableStatement:
+    """The ``CREATE TABLE`` for ``nlq_semantic_reviews``."""
+    return CreateTableStatement(
+        dialect,
+        Table(dialect, "nlq_semantic_reviews"),
+        [
+            NlqColumns.stamp(dialect, "created_at"),
+            NlqColumns.stamp(dialect, "updated_at"),
+            NlqColumns.integer(dialect, "connection_id"),
+            NlqColumns.integer(dialect, "version"),
+            NlqColumns.string(dialect, "target_kind", 16),
+            NlqColumns.string(dialect, "target_name", 200),
+            NlqColumns.string(dialect, "field_name", 200),
+            NlqColumns.string(dialect, "decision", 16),
+            NlqColumns.string(dialect, "previous_state", 16),
+            NlqColumns.string(dialect, "new_state", 16),
+            NlqColumns.string(dialect, "note", 500),
+            NlqColumns.json(dialect, "detail"),
+            NlqColumns.string(dialect, "reviewer_issuer", 200),
+            NlqColumns.string(dialect, "reviewer_subject", 200),
+            NlqColumns.string(dialect, "reviewer_type", 16),
+            NlqColumns.identifier(dialect),
+        ],
+        if_not_exists=if_not_exists,
+    )
+
+
+def create_nlq_results(dialect: Any, *, if_not_exists: bool = True) -> CreateTableStatement:
+    """The ``CREATE TABLE`` for ``nlq_results``."""
+    return CreateTableStatement(
+        dialect,
+        Table(dialect, "nlq_results"),
+        [
+            NlqColumns.integer(dialect, "execution_id"),
+            NlqColumns.text(dialect, "envelope"),
+            NlqColumns.integer(dialect, "size_bytes"),
+            NlqColumns.moment(dialect, "expires_at", nullable=True),
+            NlqColumns.moment(dialect, "created_at", nullable=True),
+            NlqColumns.identifier(dialect),
+        ],
+        if_not_exists=if_not_exists,
+    )
+
+
+def drop_nlq_table(dialect: Any, *, table: str, if_exists: bool = True) -> DropTableStatement:
+    """The ``DROP TABLE`` for one of the tables this application owns."""
+    return DropTableStatement(dialect, Table(dialect, table), if_exists=if_exists)
+
+
+def add_nlq_executions_rounds(dialect: Any) -> AlterTableStatement:
+    """``ALTER TABLE nlq_executions ADD COLUMN rounds`` (migration 4)."""
+    return AlterTableStatement(
+        dialect,
+        Table(dialect, "nlq_executions"),
+        AddColumnAction(dialect, column=NlqColumns.integer(dialect, "rounds", default=0)),
+    )
+
+
+def add_nlq_executions_trace(dialect: Any) -> AlterTableStatement:
+    """``ALTER TABLE nlq_executions ADD COLUMN trace`` (migration 4)."""
+    return AlterTableStatement(
+        dialect,
+        Table(dialect, "nlq_executions"),
+        AddColumnAction(dialect, column=NlqColumns.json(dialect, "trace", default="{}")),
+    )
+
+
+def create_nlq_index(
+    dialect: Any,
+    *,
+    table: str,
+    name: str,
+    columns: str,
+    unique: bool = False,
+    if_not_exists: bool = True,
+) -> CreateIndexStatement:
+    """One ``CREATE INDEX``; ``columns`` is the comma-separated column list.
+
+    Indexes stay idempotent (``IF NOT EXISTS``) because provisioning and every
+    migration step ask for them again; a repeated run adds nothing.
+    """
+    return CreateIndexStatement(
+        dialect,
+        index=IndexObject(dialect, name),
+        table=Table(dialect, table),
+        columns=[column.strip() for column in columns.split(",") if column.strip()],
+        unique=unique,
+        if_not_exists=if_not_exists,
+    )
+
+
+class NlqDDL:
+    """The named queries this application provisions with, as one registry.
+
+    Nothing here talks to a backend: each accessor returns one typed statement,
+    and rendering it (``statement.to_sql()``) is the dry run.
+    """
+
+    SCHEMA = SCHEMA
+
+    #: ``table name`` -> the named query that creates it.
+    CREATE: ClassVar[Mapping[str, Callable[..., CreateTableStatement]]] = MappingProxyType(
+        {
+            "nlq_connections": create_nlq_connections,
+            "nlq_queries": create_nlq_queries,
+            "nlq_introspection": create_nlq_introspection,
+            "nlq_executions": create_nlq_executions,
+            "nlq_jobs": create_nlq_jobs,
+            "nlq_job_limits": create_nlq_job_limits,
+            "nlq_schema_migrations": create_nlq_schema_migrations,
+            "nlq_semantic_entities": create_nlq_semantic_entities,
+            "nlq_semantic_fields": create_nlq_semantic_fields,
+            "nlq_semantic_relations": create_nlq_semantic_relations,
+            "nlq_semantic_reviews": create_nlq_semantic_reviews,
+            "nlq_results": create_nlq_results,
+        }
+    )
+
+    #: ``(table, column)`` -> the named query that adds that column.
+    ADD_COLUMN: ClassVar[Mapping[tuple[str, str], Callable[..., AlterTableStatement]]] = (
+        MappingProxyType(
+            {
+                ("nlq_executions", "rounds"): add_nlq_executions_rounds,
+                ("nlq_executions", "trace"): add_nlq_executions_trace,
+            }
+        )
+    )
+
+    @classmethod
+    def create_statement(
+        cls, dialect: Any, table: str, *, if_not_exists: bool = True
+    ) -> CreateTableStatement:
+        """The ``CREATE TABLE`` a table's named query spells."""
+        query = cls.CREATE.get(table)
+        if query is None:
+            raise KeyError(f"no named CREATE query for table {table!r}")
+        return query(dialect, if_not_exists=if_not_exists)
+
+    @classmethod
+    def drop_statement(
+        cls, dialect: Any, table: str, *, if_exists: bool = True
+    ) -> DropTableStatement:
+        """The ``DROP TABLE`` for one table this application owns."""
+        return drop_nlq_table(dialect, table=table, if_exists=if_exists)
+
+    @classmethod
+    def add_column_statement(cls, dialect: Any, table: str, column: str) -> AlterTableStatement:
+        """The ``ALTER TABLE ... ADD COLUMN`` a migration step asks for."""
+        query = cls.ADD_COLUMN.get((table, column))
+        if query is None:
+            raise KeyError(f"no named ADD COLUMN query for {table}.{column}")
+        return query(dialect)
+
+    @classmethod
+    def schema_statement(
+        cls, dialect: Any, schema: str, *, if_not_exists: bool = True
+    ) -> CreateSchemaStatement:
+        """The ``CREATE SCHEMA`` for one namespace."""
+        return create_nlq_schema(dialect, schema=schema, if_not_exists=if_not_exists)
+
+    @classmethod
+    def index_statements(
+        cls, dialect: Any, indexes: tuple[Index, ...] | None = None
+    ) -> tuple[CreateIndexStatement, ...]:
+        """One ``CREATE INDEX`` per declared index."""
         selected = indexes if indexes is not None else NlqTables.INDEXES
         unique = {(table, name) for table, name, _ in NlqTables.UNIQUE_INDEXES}
-        per_table: dict[str, list[Any]] = {}
-        for table, name, columns in selected:
-            per_table.setdefault(table, []).append(
-                CreateIndexStatement(
-                    dialect,
-                    index=IndexObject(dialect, name),
-                    table=Table(dialect, table),
-                    columns=list(columns),
-                    unique=(table, name) in unique,
-                    if_not_exists=True,
-                )
-            )
         return tuple(
-            cls.chain(TableDDLOperation.CREATE, table, tuple(statements), dialect)
-            for table, statements in per_table.items()
+            create_nlq_index(
+                dialect,
+                table=table,
+                name=name,
+                columns=",".join(columns),
+                unique=(table, name) in unique,
+            )
+            for table, name, columns in selected
         )
 
     @classmethod
-    def schema_statement(cls, dialect: Any, schema: str) -> Any:
-        """The typed ``CREATE SCHEMA IF NOT EXISTS`` for one namespace."""
-        return CreateSchemaStatement(dialect, schema=Schema(dialect, schema), if_not_exists=True)
+    def guard_model_fields(cls, dialect: Any) -> tuple[str, ...]:
+        """Every place a named query and a record declaration disagree.
 
-    @classmethod
-    def chain(
-        cls,
-        operation: TableDDLOperation,
-        table: str,
-        statements: tuple[Any, ...],
-        dialect: Any,
-    ) -> TableDDLPlan:
-        """A plan for a chain that is not a model's own table graph.
-
-        Indexes and single ALTER actions are not table lifecycles of their
-        own, so they carry the operation and the backend's failure promise
-        explicitly instead of borrowing a table plan's.
+        The columns are written here and the fields are declared on the
+        records; the two sets must be equal per table, or a query selects a
+        column the schema never created. Returns the disagreements (empty when
+        they agree) so a test can report all of them at once.
         """
-        transactional = dialect_transactional_ddl(dialect)
-        return TableDDLPlan(
-            operation=operation,
-            table_name=table,
-            statements=statements,
-            transactional_ddl=transactional,
-            failure_policy=failure_policy(transactional, len(statements)),
-            advisories=chain_advisories(transactional, len(statements)),
-        )
+        mismatches: list[str] = []
+        for model in NlqTables.MODELS:
+            table = model.table_name()
+            statement = cls.create_statement(dialect, table)
+            written = {column.name for column in statement.columns}
+            declared = {model.column_name(field) for field in model.ddl_field_names()}
+            for column in sorted(declared - written):
+                mismatches.append(f"{table}.{column}: declared by the model, missing from DDL")
+            for column in sorted(written - declared):
+                mismatches.append(f"{table}.{column}: created by DDL, not declared by the model")
+        return tuple(mismatches)
+
+
+class NlqStatementRunner:
+    """Send one typed DDL statement through a backend (synchronous track).
+
+    A schema change invalidates the introspection snapshot whatever its
+    outcome: a failed step may have changed half of what it promised, and a
+    cached "table missing" would then lie about the database.
+    """
+
+    def __init__(self, backend: Any) -> None:
+        self.backend = backend
+
+    def execute(self, statement: Any) -> None:
+        """Render the statement and run it as DDL."""
+        sql, params = statement.to_sql()
+        try:
+            self.backend.execute(sql, params, options=ExecutionOptions(stmt_type=StatementType.DDL))
+        finally:
+            self.invalidate_introspection()
+
+    def invalidate_introspection(self) -> None:
+        """Drop every cached introspected scope."""
+        introspector = getattr(self.backend, "introspector", None)
+        if introspector is None:
+            return
+        introspector.invalidate_cache()
+
+
+class AsyncNlqStatementRunner:
+    """Send one typed DDL statement through a backend (asynchronous track)."""
+
+    def __init__(self, backend: Any) -> None:
+        self.backend = backend
+
+    async def execute(self, statement: Any) -> None:
+        """Render the statement and run it as DDL."""
+        sql, params = statement.to_sql()
+        try:
+            await self.backend.execute(
+                sql, params, options=ExecutionOptions(stmt_type=StatementType.DDL)
+            )
+        finally:
+            self.invalidate_introspection()
+
+    def invalidate_introspection(self) -> None:
+        """Drop every cached introspected scope."""
+        introspector = getattr(self.backend, "introspector", None)
+        if introspector is None:
+            return
+        introspector.invalidate_cache()
 
 
 class NlqSchema:
@@ -323,22 +871,21 @@ class NlqSchema:
         refuses it instead of failing on a hand-written string.
         """
         target = schema or cls.SCHEMA
-        sql, params = NlqDDL.schema_statement(backend.dialect, target).to_sql()
-        backend.execute(sql, params, options=ExecutionOptions(stmt_type=StatementType.DDL))
+        NlqStatementRunner(backend).execute(NlqDDL.schema_statement(backend.dialect, target))
 
     @classmethod
     def create_tables(cls, backend: Any, models: tuple[Any, ...] | None = None) -> None:
-        """Create each requested table from its model declaration."""
-        executor = TableDDLExecutor(backend)
+        """Create each requested table from its named query."""
+        runner = NlqStatementRunner(backend)
         for model in models if models is not None else NlqTables.MODELS:
-            executor.execute(NlqDDL.create_plan(model, backend.dialect))
+            runner.execute(NlqDDL.create_statement(backend.dialect, model.table_name()))
 
     @classmethod
     def create_indexes(cls, backend: Any, indexes: tuple[Index, ...] | None = None) -> None:
         """Create the requested indexes (all of them by default)."""
-        executor = TableDDLExecutor(backend)
-        for plan in NlqDDL.index_plans(backend.dialect, indexes):
-            executor.execute(plan)
+        runner = NlqStatementRunner(backend)
+        for statement in NlqDDL.index_statements(backend.dialect, indexes):
+            runner.execute(statement)
 
     @classmethod
     def create_all(cls, backend: Any, *, create_schema: bool = False) -> None:
@@ -351,9 +898,9 @@ class NlqSchema:
     @classmethod
     def drop_tables(cls, backend: Any, models: tuple[Any, ...] | None = None) -> None:
         """Drop each requested table, its indexes included."""
-        executor = TableDDLExecutor(backend)
+        runner = NlqStatementRunner(backend)
         for model in models if models is not None else NlqTables.MODELS:
-            executor.execute(NlqDDL.drop_plan(model, backend.dialect, if_exists=True))
+            runner.execute(NlqDDL.drop_statement(backend.dialect, model.table_name()))
 
     @classmethod
     def drop_all(cls, backend: Any) -> None:
@@ -379,22 +926,23 @@ class AsyncNlqSchema:
     async def create_schema(cls, backend: Any, schema: str | None = None) -> None:
         """Create the application schema (PostgreSQL only; SQLite has none)."""
         target = schema or cls.SCHEMA
-        sql, params = NlqDDL.schema_statement(backend.dialect, target).to_sql()
-        await backend.execute(sql, params, options=ExecutionOptions(stmt_type=StatementType.DDL))
+        await AsyncNlqStatementRunner(backend).execute(
+            NlqDDL.schema_statement(backend.dialect, target)
+        )
 
     @classmethod
     async def create_tables(cls, backend: Any, models: tuple[Any, ...] | None = None) -> None:
-        """Create each requested table from its model declaration."""
-        executor = AsyncTableDDLExecutor(backend)
+        """Create each requested table from its named query."""
+        runner = AsyncNlqStatementRunner(backend)
         for model in models if models is not None else NlqTables.ASYNC_MODELS:
-            await executor.execute(NlqDDL.create_plan(model, backend.dialect))
+            await runner.execute(NlqDDL.create_statement(backend.dialect, model.table_name()))
 
     @classmethod
     async def create_indexes(cls, backend: Any, indexes: tuple[Index, ...] | None = None) -> None:
         """Create the requested indexes (all of them by default)."""
-        executor = AsyncTableDDLExecutor(backend)
-        for plan in NlqDDL.index_plans(backend.dialect, indexes):
-            await executor.execute(plan)
+        runner = AsyncNlqStatementRunner(backend)
+        for statement in NlqDDL.index_statements(backend.dialect, indexes):
+            await runner.execute(statement)
 
     @classmethod
     async def create_all(cls, backend: Any, *, create_schema: bool = False) -> None:
@@ -407,9 +955,9 @@ class AsyncNlqSchema:
     @classmethod
     async def drop_tables(cls, backend: Any, models: tuple[Any, ...] | None = None) -> None:
         """Drop each requested table, its indexes included."""
-        executor = AsyncTableDDLExecutor(backend)
+        runner = AsyncNlqStatementRunner(backend)
         for model in models if models is not None else NlqTables.ASYNC_MODELS:
-            await executor.execute(NlqDDL.drop_plan(model, backend.dialect, if_exists=True))
+            await runner.execute(NlqDDL.drop_statement(backend.dialect, model.table_name()))
 
     @classmethod
     async def drop_all(cls, backend: Any) -> None:

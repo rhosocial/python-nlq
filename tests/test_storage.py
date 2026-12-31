@@ -40,22 +40,28 @@ def test_cipher_from_secret_is_none_without_a_key() -> None:
     assert CredentialCipher.from_secret(SecretStr("x" * 32)) is not None
 
 
-def test_provisioning_plans_render_without_a_database() -> None:
-    """Plans are values: every statement renders before anything executes."""
+def test_named_queries_render_without_a_database() -> None:
+    """Named queries are values: every statement renders before anything executes."""
     dialect = sqlite_dialect()
-    creates = tuple(NlqDDL.create_plan(model, dialect) for model in NlqTables.MODELS)
-    assert tuple(plan.table_name for plan in creates) == NlqTables.table_names()
-    assert all(plan.operation.value == "create" for plan in creates)
-    for plan in creates:
-        assert plan.statements, plan.table_name
-        for statement in plan.statements:
-            sql, _params = statement.to_sql()
-            assert plan.table_name in sql
-    index_plans = NlqDDL.index_plans(dialect)
-    assert {plan.table_name for plan in index_plans} == {
+    creates = tuple(NlqDDL.create_statement(dialect, table) for table in NlqTables.table_names())
+    assert tuple(statement.table.name for statement in creates) == NlqTables.table_names()
+    for statement in creates:
+        sql, _params = statement.to_sql()
+        assert sql.startswith("CREATE TABLE IF NOT EXISTS")
+        assert f'"{statement.table.name}"' in sql
+    indexes = NlqDDL.index_statements(dialect)
+    assert {statement.table.name for statement in indexes} == {
         table for table, _name, _columns in NlqTables.INDEXES
     }
-    assert sum(len(plan.statements) for plan in index_plans) == len(NlqTables.INDEXES)
+    assert len(indexes) == len(NlqTables.INDEXES)
+    assert len({statement.index.name for statement in indexes}) == len(NlqTables.INDEXES)
+    assert all(statement.if_not_exists for statement in indexes)
+
+
+def test_named_queries_cover_every_declared_field() -> None:
+    """The columns are written by hand, so the two sets must still agree."""
+    dialect = sqlite_dialect()
+    assert NlqDDL.guard_model_fields(dialect) == ()
 
 
 def test_provisioning_and_migration_are_idempotent(storage: NlqStorageModule) -> None:
