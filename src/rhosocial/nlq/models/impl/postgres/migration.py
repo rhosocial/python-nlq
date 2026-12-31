@@ -79,6 +79,10 @@ class NlqMigrations:
             version=5,
             name="governed result retention",
         ),
+        NlqMigration(
+            version=6,
+            name="task-space runs and their event stream",
+        ),
     )
 
     @classmethod

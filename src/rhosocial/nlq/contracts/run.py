@@ -21,8 +21,11 @@ from __future__ import annotations
 
 from datetime import datetime
 from enum import Enum
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from .principal import PrincipalKey
 
 
 class RunPhase(str, Enum):
@@ -120,8 +123,50 @@ class NlqRunObservation(BaseModel):
         return self
 
 
+class NlqRunParameters(BaseModel):
+    """What one run is bound to, as the typed task parameters it persists.
+
+    These are the run's *parameters*, not a second table: the framework's
+    ``TaskRun.parameters`` is the slot for exactly this, and it is written and
+    read as this model. ``project_id`` is a name rather than an id because a
+    project in this deployment *is* a source: one catalog version, its objects
+    and its runs. ``idempotency_scope`` is the digest of the caller's key, never
+    the key.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    plan_hash: str = Field(min_length=1, max_length=200)
+    source: str = Field(min_length=1, max_length=200)
+    catalog_version: str = Field(min_length=1, max_length=200)
+    principal: PrincipalKey
+    prepared_ref: str = Field(default="", max_length=200)
+    template_id: str = Field(default="", max_length=200)
+    project_id: str = Field(default="", max_length=200)
+    row_cap: int = Field(default=1_000, ge=1)
+    idempotency_scope: str | None = Field(default=None, max_length=64)
+
+
+class NlqRunOutcome(BaseModel):
+    """The rows one run produced: what a completed run answers.
+
+    It is the run's *output* in the framework's sense -- typed, JSON-safe by the
+    executor's own validation, and never carrying a statement, a plan or a
+    schema.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    columns: tuple[str, ...] = ()
+    rows: tuple[dict[str, Any], ...] = ()
+    row_count: int = Field(default=0, ge=0)
+    truncated: bool = False
+
+
 __all__ = [
     "NlqRunObservation",
+    "NlqRunOutcome",
+    "NlqRunParameters",
     "RunOutcomePhase",
     "RunPhase",
     "RunTransitions",

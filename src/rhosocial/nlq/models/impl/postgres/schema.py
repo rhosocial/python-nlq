@@ -95,6 +95,12 @@ from ...records import (
     NlqSemanticRelationRecord,
     NlqSemanticReviewRecord,
 )
+from ...runs import (
+    AsyncNlqTaskRunEventRecord,
+    AsyncNlqTaskRunRecord,
+    NlqTaskRunEventRecord,
+    NlqTaskRunRecord,
+)
 
 #: PostgreSQL schema holding every operational table.
 SCHEMA = "nlq"
@@ -129,6 +135,8 @@ class NlqTables:
         NlqSemanticRelationRecord,
         NlqSemanticReviewRecord,
         NlqResultRecord,
+        NlqTaskRunRecord,
+        NlqTaskRunEventRecord,
     )
 
     #: The asynchronous record twins, in the same table order.
@@ -145,6 +153,8 @@ class NlqTables:
         AsyncNlqSemanticRelationRecord,
         AsyncNlqSemanticReviewRecord,
         AsyncNlqResultRecord,
+        AsyncNlqTaskRunRecord,
+        AsyncNlqTaskRunEventRecord,
     )
 
     #: ``(table, index name, columns)`` enforced by the database, not by hope.
@@ -182,6 +192,12 @@ class NlqTables:
             ("connection_id", "version", "from_entity_id", "to_entity_id"),
         ),
         ("nlq_results", "uq_nlq_results_execution", ("execution_id",)),
+        (
+            "nlq_task_run_events",
+            "uq_nlq_task_run_events_seq",
+            ("run_id", "seq"),
+        ),
+        ("nlq_task_runs", "uq_nlq_task_runs_idempotency", ("idempotency_scope",)),
     )
 
     #: Non-unique indexes serving the reads the services actually make.
@@ -215,6 +231,18 @@ class NlqTables:
             ("connection_id", "version", "created_at"),
         ),
         ("nlq_results", "ix_nlq_results_expires", ("expires_at",)),
+        (
+            "nlq_task_runs",
+            "ix_nlq_task_runs_project",
+            ("project_id", "created_at"),
+        ),
+        (
+            "nlq_task_runs",
+            "ix_nlq_task_runs_subject",
+            ("subject", "created_at"),
+        ),
+        ("nlq_task_runs", "ix_nlq_task_runs_state", ("state", "expires_at")),
+        ("nlq_task_run_events", "ix_nlq_task_run_events_run", ("run_id", "seq")),
     )
 
     INDEXES: tuple[Index, ...] = UNIQUE_INDEXES + SECONDARY_INDEXES
@@ -285,6 +313,11 @@ class NlqColumns:
     def key(cls, dialect: Any, name: str) -> ColumnDefinition:
         """A primary key the application supplies: a plain ``INTEGER PRIMARY KEY``."""
         return cls.definition(dialect, name, IntegerType(dialect), primary_key=True)
+
+    @classmethod
+    def text_key(cls, dialect: Any, name: str, length: int) -> ColumnDefinition:
+        """A primary key the application supplies as bounded text (a run id)."""
+        return cls.definition(dialect, name, VarCharType(dialect, length), primary_key=True)
 
     @classmethod
     def integer(
@@ -652,6 +685,72 @@ def create_nlq_results(dialect: Any, *, if_not_exists: bool = True) -> CreateTab
     )
 
 
+def create_nlq_task_runs(dialect: Any, *, if_not_exists: bool = True) -> CreateTableStatement:
+    """The ``CREATE TABLE`` for ``nlq_task_runs``.
+
+    The columns are the framework's task-run contract (``TaskRun`` and its
+    manifest, permission snapshot, parameters, wait, artifacts, output and
+    failure) plus this application's four extensions; the run id is the
+    framework's own primary key, so no second run table exists.
+    """
+    return CreateTableStatement(
+        dialect,
+        Table(dialect, "nlq_task_runs"),
+        [
+            NlqColumns.text_key(dialect, "run_id", 36),
+            NlqColumns.string(dialect, "agent_id", 200),
+            NlqColumns.integer(dialect, "space_version"),
+            NlqColumns.string(dialect, "content_hash", 64),
+            NlqColumns.string(dialect, "task_type_id", 64),
+            NlqColumns.string(dialect, "subject", 200),
+            NlqColumns.string(dialect, "state", 16),
+            NlqColumns.string(dialect, "current_step_id", 64, nullable=True),
+            NlqColumns.integer(dialect, "revision"),
+            NlqColumns.integer(dialect, "steps_completed"),
+            NlqColumns.integer(dialect, "tool_calls"),
+            NlqColumns.string(dialect, "template_id", 200),
+            NlqColumns.string(dialect, "prepared_ref", 200),
+            NlqColumns.json(dialect, "manifest"),
+            NlqColumns.json(dialect, "permissions"),
+            NlqColumns.json(dialect, "parameters"),
+            NlqColumns.json(dialect, "wait", nullable=True),
+            NlqColumns.json(dialect, "artifacts"),
+            NlqColumns.json(dialect, "output", nullable=True),
+            NlqColumns.text(dialect, "failure", nullable=True),
+            NlqColumns.moment(dialect, "created_at", nullable=True),
+            NlqColumns.moment(dialect, "updated_at", nullable=True),
+            NlqColumns.moment(dialect, "expires_at", nullable=True),
+            NlqColumns.moment(dialect, "finished_at", nullable=True),
+            NlqColumns.string(dialect, "project_id", 200),
+            NlqColumns.string(dialect, "idempotency_scope", 64, nullable=True),
+            NlqColumns.string(dialect, "error_code", 100),
+            NlqColumns.json(dialect, "observed_outcome_after_cancel", nullable=True),
+        ],
+        if_not_exists=if_not_exists,
+    )
+
+
+def create_nlq_task_run_events(dialect: Any, *, if_not_exists: bool = True) -> CreateTableStatement:
+    """The ``CREATE TABLE`` for ``nlq_task_run_events``.
+
+    One contiguous, append-only stream per run: ``(run_id, seq)`` is unique and
+    the payload is the framework's typed event payload, stored as JSON.
+    """
+    return CreateTableStatement(
+        dialect,
+        Table(dialect, "nlq_task_run_events"),
+        [
+            NlqColumns.string(dialect, "run_id", 36),
+            NlqColumns.integer(dialect, "seq"),
+            NlqColumns.string(dialect, "kind", 32),
+            NlqColumns.moment(dialect, "at", nullable=True),
+            NlqColumns.json(dialect, "payload"),
+            NlqColumns.identifier(dialect),
+        ],
+        if_not_exists=if_not_exists,
+    )
+
+
 def drop_nlq_table(dialect: Any, *, table: str, if_exists: bool = True) -> DropTableStatement:
     """The ``DROP TABLE`` for one of the tables this application owns."""
     return DropTableStatement(dialect, Table(dialect, table), if_exists=if_exists)
@@ -723,6 +822,8 @@ class NlqDDL:
             "nlq_semantic_relations": create_nlq_semantic_relations,
             "nlq_semantic_reviews": create_nlq_semantic_reviews,
             "nlq_results": create_nlq_results,
+            "nlq_task_runs": create_nlq_task_runs,
+            "nlq_task_run_events": create_nlq_task_run_events,
         }
     )
 

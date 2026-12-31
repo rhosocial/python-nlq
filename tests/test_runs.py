@@ -40,7 +40,9 @@ from rhosocial.nlq.contracts.errors import (
 )
 from rhosocial.nlq.contracts.principal import PrincipalKey
 from rhosocial.nlq.contracts.semantics import SemanticCatalog
-from rhosocial.nlq.services.runs import NlqRunService, PreparedStore, RunLog
+from rhosocial.nlq.models.module import AsyncNlqStorageModule
+from rhosocial.nlq.services.run_store import AsyncNlqRunStore
+from rhosocial.nlq.services.runs import NlqRunService, PreparedStore
 from rhosocial.nlq.services.sources import (
     AsyncSourceProvider,
     AsyncSourceSession,
@@ -53,6 +55,12 @@ OTHER = PrincipalKey(issuer="https://id.example", subject="user-2")
 
 VERSION = "2027-01-01"
 LATER = "2027-02-01"
+
+
+@pytest.fixture
+async def store(async_storage: AsyncNlqStorageModule) -> AsyncNlqRunStore:
+    """The deployment's run store: durable, over one provisioned database."""
+    return AsyncNlqRunStore(async_storage)
 
 
 def catalog(total_column: str = "total") -> SemanticCatalog:
@@ -257,11 +265,11 @@ def features(**overrides) -> QueryDraft:
 
 def service(
     target_database: str,
+    store: AsyncNlqRunStore,
     *,
     snapshots: dict[str, SemanticCatalog] | None = None,
     configured: bool = True,
     prepared: PreparedStore | None = None,
-    runs: RunLog | None = None,
     provider: AsyncSourceProvider | None = None,
 ) -> NlqRunService:
     source = (
@@ -272,7 +280,7 @@ def service(
     catalogs = FakeCatalogProvider(
         snapshots if snapshots is not None else {VERSION: catalog(), LATER: catalog()}
     )
-    return NlqRunService(source, catalogs, prepared=prepared, runs=runs)
+    return NlqRunService(source, catalogs, store, prepared=prepared)
 
 
 def dry_run_request(**overrides) -> DryRunInput:
@@ -299,14 +307,16 @@ async def test_the_directory_lists_and_describes_sources() -> None:
     assert described.configuration_task_url is None
 
 
-async def test_an_unconfigured_source_hands_back_the_page_not_a_connection() -> None:
+async def test_an_unconfigured_source_hands_back_the_page_not_a_connection(
+    store: AsyncNlqRunStore,
+) -> None:
     directory = SourceDirectory(FakeSourceProvider(database=":memory:", configured=False))
     described = await directory.describe_source(SourceDescribeInput(source="warehouse"), PRINCIPAL)
     assert described.configured is False
     assert described.configuration_task_url == "/admin/connections"
     assert SourceListInput(limit=1, offset=0).limit == 1
     with pytest.raises(SourceNotConfiguredError):
-        await service(":memory:", configured=False).dry_run(dry_run_request(), PRINCIPAL)
+        await service(":memory:", store, configured=False).dry_run(dry_run_request(), PRINCIPAL)
 
 
 async def test_an_unknown_source_is_a_typed_refusal() -> None:
@@ -320,8 +330,9 @@ async def test_an_unknown_source_is_a_typed_refusal() -> None:
 
 async def test_a_dry_run_answers_a_plan_hash_for_a_ready_request(
     target_database: str,
+    store: AsyncNlqRunStore,
 ) -> None:
-    runs = service(target_database)
+    runs = service(target_database, store)
     result = await runs.dry_run(dry_run_request(), PRINCIPAL)
     assert result.state == "ready"
     assert result.plan_hash and len(result.plan_hash) == 64
@@ -334,8 +345,9 @@ async def test_a_dry_run_answers_a_plan_hash_for_a_ready_request(
 
 async def test_a_rendered_preview_is_the_dialect_text_of_the_expression(
     target_database: str,
+    store: AsyncNlqRunStore,
 ) -> None:
-    runs = service(target_database)
+    runs = service(target_database, store)
     result = await runs.dry_run(dry_run_request(sql_mode="rendered"), PRINCIPAL)
     assert result.sql_preview is not None
     main = result.sql_preview.statements[0]
@@ -347,8 +359,9 @@ async def test_a_rendered_preview_is_the_dialect_text_of_the_expression(
 
 async def test_an_unknown_field_is_a_diagnostic_without_a_plan(
     target_database: str,
+    store: AsyncNlqRunStore,
 ) -> None:
-    runs = service(target_database)
+    runs = service(target_database, store)
     result = await runs.dry_run(
         dry_run_request(features=features(fields=[{"name": "nope"}])), PRINCIPAL
     )
@@ -360,8 +373,10 @@ async def test_an_unknown_field_is_a_diagnostic_without_a_plan(
     assert "SELECT" not in payload
 
 
-async def test_an_invalid_filter_value_is_a_diagnostic(target_database: str) -> None:
-    runs = service(target_database)
+async def test_an_invalid_filter_value_is_a_diagnostic(
+    target_database: str, store: AsyncNlqRunStore
+) -> None:
+    runs = service(target_database, store)
     result = await runs.dry_run(
         dry_run_request(
             features=features(filters=[{"field": "status", "operator": "eq", "value": ["a", "b"]}])
@@ -372,15 +387,19 @@ async def test_an_invalid_filter_value_is_a_diagnostic(target_database: str) -> 
     assert result.diagnostics
 
 
-async def test_a_request_without_a_field_is_a_diagnostic(target_database: str) -> None:
-    runs = service(target_database)
+async def test_a_request_without_a_field_is_a_diagnostic(
+    target_database: str, store: AsyncNlqRunStore
+) -> None:
+    runs = service(target_database, store)
     result = await runs.dry_run(dry_run_request(features=features(fields=[])), PRINCIPAL)
     assert result.state == "needs_input"
     assert any(issue.code == "missing_field" for issue in result.diagnostics)
 
 
-async def test_a_measure_needs_its_aggregation_to_group(target_database: str) -> None:
-    runs = service(target_database)
+async def test_a_measure_needs_its_aggregation_to_group(
+    target_database: str, store: AsyncNlqRunStore
+) -> None:
+    runs = service(target_database, store)
     request = dry_run_request(
         features=features(
             fields=[{"name": "status"}, {"name": "amount", "aggregation": "sum"}],
@@ -391,8 +410,10 @@ async def test_a_measure_needs_its_aggregation_to_group(target_database: str) ->
     assert result.plan_hash is not None
 
 
-async def test_overrides_need_a_template_registry(target_database: str) -> None:
-    runs = service(target_database)
+async def test_overrides_need_a_template_registry(
+    target_database: str, store: AsyncNlqRunStore
+) -> None:
+    runs = service(target_database, store)
     with pytest.raises(TemplateUnavailableError):
         await runs.dry_run(
             dry_run_request(template_id="monthly", overrides={"status": "paid"}), PRINCIPAL
@@ -404,8 +425,9 @@ async def test_overrides_need_a_template_registry(target_database: str) -> None:
 
 async def test_a_prepared_reference_re_validates_the_same_preparation(
     target_database: str,
+    store: AsyncNlqRunStore,
 ) -> None:
-    runs = service(target_database)
+    runs = service(target_database, store)
     first = await runs.dry_run(dry_run_request(), PRINCIPAL)
     reused = await runs.dry_run(
         DryRunInput(
@@ -423,8 +445,9 @@ async def test_a_prepared_reference_re_validates_the_same_preparation(
 
 async def test_a_catalog_version_change_makes_the_preparation_stale(
     target_database: str,
+    store: AsyncNlqRunStore,
 ) -> None:
-    runs = service(target_database)
+    runs = service(target_database, store)
     first = await runs.dry_run(dry_run_request(), PRINCIPAL)
     stale = await runs.dry_run(
         DryRunInput(
@@ -439,8 +462,10 @@ async def test_a_catalog_version_change_makes_the_preparation_stale(
     assert stale.plan_hash is None
 
 
-async def test_an_unknown_prepared_reference_is_stale(target_database: str) -> None:
-    runs = service(target_database)
+async def test_an_unknown_prepared_reference_is_stale(
+    target_database: str, store: AsyncNlqRunStore
+) -> None:
+    runs = service(target_database, store)
     stale = await runs.dry_run(
         DryRunInput(
             prepared_ref="0" * 64, source="warehouse", catalog_version=VERSION, sql_mode="none"
@@ -456,8 +481,9 @@ async def test_an_unknown_prepared_reference_is_stale(target_database: str) -> N
 
 async def test_execute_runs_the_preparation_and_answers_a_run(
     target_database: str,
+    store: AsyncNlqRunStore,
 ) -> None:
-    runs = service(target_database)
+    runs = service(target_database, store)
     preparation = await runs.dry_run(dry_run_request(), PRINCIPAL)
     ticket = await runs.execute(ExecuteInput(plan_hash=preparation.plan_hash or ""), PRINCIPAL)
     assert ticket.replayed is False
@@ -467,15 +493,17 @@ async def test_execute_runs_the_preparation_and_answers_a_run(
     assert status.source == "warehouse"
     events = await runs.events(RunQueryInput(run_id=ticket.run_id), PRINCIPAL, is_admin=False)
     kinds = [entry.kind for entry in events.events]
-    assert "prepared" in kinds and "executed" in kinds
+    assert kinds == ["created", "started", "completed"]
     assert all("SELECT" not in entry.detail for entry in events.events)
     result = await runs.result(RunQueryInput(run_id=ticket.run_id), PRINCIPAL, is_admin=False)
     assert result.row_count == 3
     assert result.columns == ("status",)
 
 
-async def test_execute_is_idempotent_with_a_key(target_database: str) -> None:
-    runs = service(target_database)
+async def test_execute_is_idempotent_with_a_key(
+    target_database: str, store: AsyncNlqRunStore
+) -> None:
+    runs = service(target_database, store)
     preparation = await runs.dry_run(dry_run_request(), PRINCIPAL)
     request = ExecuteInput(plan_hash=preparation.plan_hash or "", idempotency_key="once")
     first = await runs.execute(request, PRINCIPAL)
@@ -484,17 +512,20 @@ async def test_execute_is_idempotent_with_a_key(target_database: str) -> None:
     assert second.replayed is True
 
 
-async def test_an_unknown_plan_hash_is_refused(target_database: str) -> None:
-    runs = service(target_database)
+async def test_an_unknown_plan_hash_is_refused(
+    target_database: str, store: AsyncNlqRunStore
+) -> None:
+    runs = service(target_database, store)
     with pytest.raises(PlanHashMismatchError):
         await runs.execute(ExecuteInput(plan_hash="f" * 64), PRINCIPAL)
 
 
 async def test_execute_refuses_a_preparation_whose_content_changed(
     target_database: str,
+    store: AsyncNlqRunStore,
 ) -> None:
     shared = PreparedStore()
-    original = service(target_database, prepared=shared)
+    original = service(target_database, store, prepared=shared)
     measured = features(
         fields=[{"name": "status"}, {"name": "amount", "aggregation": "sum"}],
     )
@@ -504,6 +535,7 @@ async def test_execute_refuses_a_preparation_whose_content_changed(
     # refused instead of running something the caller was never shown.
     changed = service(
         target_database,
+        store,
         prepared=shared,
         snapshots={VERSION: catalog(total_column="id"), LATER: catalog()},
     )
@@ -513,8 +545,9 @@ async def test_execute_refuses_a_preparation_whose_content_changed(
 
 async def test_another_principal_cannot_read_someone_elses_run(
     target_database: str,
+    store: AsyncNlqRunStore,
 ) -> None:
-    runs = service(target_database)
+    runs = service(target_database, store)
     preparation = await runs.dry_run(dry_run_request(), PRINCIPAL)
     ticket = await runs.execute(ExecuteInput(plan_hash=preparation.plan_hash or ""), PRINCIPAL)
     with pytest.raises(RunNotFoundError):
@@ -523,8 +556,10 @@ async def test_another_principal_cannot_read_someone_elses_run(
     assert status.run_id == ticket.run_id
 
 
-async def test_cancel_leaves_a_finished_run_unchanged(target_database: str) -> None:
-    runs = service(target_database)
+async def test_cancel_leaves_a_finished_run_unchanged(
+    target_database: str, store: AsyncNlqRunStore
+) -> None:
+    runs = service(target_database, store)
     preparation = await runs.dry_run(dry_run_request(), PRINCIPAL)
     ticket = await runs.execute(ExecuteInput(plan_hash=preparation.plan_hash or ""), PRINCIPAL)
     cancelled = await runs.cancel(CancelInput(run_id=ticket.run_id), PRINCIPAL, is_admin=False)
@@ -532,8 +567,10 @@ async def test_cancel_leaves_a_finished_run_unchanged(target_database: str) -> N
     assert cancelled.state == "completed"
 
 
-async def test_an_unknown_run_is_a_typed_refusal(target_database: str) -> None:
-    runs = service(target_database)
+async def test_an_unknown_run_is_a_typed_refusal(
+    target_database: str, store: AsyncNlqRunStore
+) -> None:
+    runs = service(target_database, store)
     with pytest.raises(RunNotFoundError):
         await runs.status(RunQueryInput(run_id="nope"), PRINCIPAL, is_admin=False)
 
@@ -543,11 +580,13 @@ async def test_an_unknown_run_is_a_typed_refusal(target_database: str) -> None:
 
 async def test_cancel_reaches_the_statement_and_the_run_stays_cancelled(
     target_database: str,
+    store: AsyncNlqRunStore,
 ) -> None:
     """A cancel cancels the task that awaits the driver, and it stays cancelled."""
     gates = Gates()
     runs = service(
         target_database,
+        store,
         provider=GatedSourceProvider(database=target_database, gates=gates, hold_statement=True),
     )
     preparation = await runs.dry_run(dry_run_request(), PRINCIPAL)
@@ -569,14 +608,16 @@ async def test_cancel_reaches_the_statement_and_the_run_stays_cancelled(
     status = await runs.status(RunQueryInput(run_id=run_id), PRINCIPAL, is_admin=False)
     assert status.state == "cancelled"
     events = await runs.events(RunQueryInput(run_id=run_id), PRINCIPAL, is_admin=False)
-    assert [entry.kind for entry in events.events] == ["prepared", "cancelled"]
+    assert [entry.kind for entry in events.events] == ["created", "started", "cancelled"]
     # A cancelled run never answers rows to its caller.
     result = await runs.result(RunQueryInput(run_id=run_id), PRINCIPAL, is_admin=False)
     assert result.rows == () and result.row_count == 0
     assert runs.live.live_ids == ()
 
 
-async def test_a_late_outcome_never_overwrites_a_cancelled_run(target_database: str) -> None:
+async def test_a_late_outcome_never_overwrites_a_cancelled_run(
+    target_database: str, store: AsyncNlqRunStore
+) -> None:
     """A second service instance cancels; the executor records an observation.
 
     This is the walkthrough finding: the cancel arrived from another process,
@@ -585,13 +626,14 @@ async def test_a_late_outcome_never_overwrites_a_cancelled_run(target_database: 
     never a state the statement can flip back.
     """
     gates = Gates()
-    log = RunLog()
     first = service(
         target_database,
-        runs=log,
+        store,
         provider=GatedSourceProvider(database=target_database, gates=gates, hold_close=True),
     )
-    second = service(target_database, runs=log)
+    # The second service is another process: the same durable store, its own
+    # (empty) registry of live tasks, so its cancel cannot interrupt anything.
+    second = service(target_database, store)
     preparation = await first.dry_run(dry_run_request(), PRINCIPAL)
     running = asyncio.create_task(
         first.execute(ExecuteInput(plan_hash=preparation.plan_hash or ""), PRINCIPAL)
@@ -608,23 +650,28 @@ async def test_a_late_outcome_never_overwrites_a_cancelled_run(target_database: 
     assert ticket.run_id == run_id
     status = await first.status(RunQueryInput(run_id=run_id), PRINCIPAL, is_admin=False)
     assert status.state == "cancelled"
-    record = log.by_id(run_id)
+    record = await store.record(run_id)
     assert record is not None
     observation = record.observed_outcome_after_cancel
     assert observation is not None
     assert observation.outcome.value == "completed"
     assert observation.row_count == 3
+    # The run's own stream never gained a "completed" entry for a stopped run.
     events = await first.events(RunQueryInput(run_id=run_id), PRINCIPAL, is_admin=False)
-    assert "observed_after_cancel" in [entry.kind for entry in events.events]
+    assert [entry.kind for entry in events.events] == ["created", "started", "cancelled"]
     result = await first.result(RunQueryInput(run_id=run_id), PRINCIPAL, is_admin=False)
     assert result.rows == () and result.row_count == 0
 
 
-async def test_cancel_is_idempotent_and_reports_the_terminal_phase(target_database: str) -> None:
+async def test_cancel_is_idempotent_and_reports_the_terminal_phase(
+    target_database: str,
+    store: AsyncNlqRunStore,
+) -> None:
     """Cancelling twice, or a terminal run, reports its phase and changes nothing."""
     gates = Gates()
     runs = service(
         target_database,
+        store,
         provider=GatedSourceProvider(database=target_database, gates=gates, hold_statement=True),
     )
     preparation = await runs.dry_run(dry_run_request(), PRINCIPAL)
@@ -643,4 +690,48 @@ async def test_cancel_is_idempotent_and_reports_the_terminal_phase(target_databa
     assert third.cancelled is False
     assert third.state == "cancelled"
     events = await runs.events(RunQueryInput(run_id=run_id), PRINCIPAL, is_admin=False)
-    assert [entry.kind for entry in events.events] == ["prepared", "cancelled"]
+    assert [entry.kind for entry in events.events] == ["created", "started", "cancelled"]
+
+
+# ---- durability --------------------------------------------------------------
+
+
+async def test_a_restarted_service_reads_an_old_run_by_id_and_by_project(
+    target_database: str,
+    async_storage: AsyncNlqStorageModule,
+) -> None:
+    """A new service over the same store answers every read of an old run.
+
+    This is the restart finding: the run log used to be process state, so a
+    restart lost the run and a project-addressed read was "not found". The run
+    now lives in the deployment's task-space store, so a second service -- a
+    second process, in a deployment -- reads its status, its events and its
+    rows, and finds it by project as well as by id.
+    """
+    first = service(target_database, AsyncNlqRunStore(async_storage))
+    preparation = await first.dry_run(dry_run_request(), PRINCIPAL)
+    ticket = await first.execute(ExecuteInput(plan_hash=preparation.plan_hash or ""), PRINCIPAL)
+    restarted = service(target_database, AsyncNlqRunStore(async_storage))
+    query = RunQueryInput(run_id=ticket.run_id)
+    status = await restarted.status(query, PRINCIPAL, is_admin=False)
+    assert status.state == "completed"
+    assert status.plan_hash == preparation.plan_hash
+    assert status.source == "warehouse"
+    events = await restarted.events(query, PRINCIPAL, is_admin=False)
+    assert [entry.kind for entry in events.events] == ["created", "started", "completed"]
+    result = await restarted.result(query, PRINCIPAL, is_admin=False)
+    assert result.row_count == 3
+    assert result.columns == ("status",)
+    # The same run, addressed through the project it belongs to: this
+    # deployment's project *is* the source its catalog version describes.
+    by_project = await restarted.status(
+        RunQueryInput(project_id="warehouse"), PRINCIPAL, is_admin=False
+    )
+    assert by_project.run_id == ticket.run_id
+    # A project name is not a permission: another principal's read is not found,
+    # and an administrator's is.
+    with pytest.raises(RunNotFoundError):
+        await restarted.status(RunQueryInput(project_id="warehouse"), OTHER, is_admin=False)
+    assert (
+        await restarted.status(RunQueryInput(project_id="warehouse"), OTHER, is_admin=True)
+    ).run_id == ticket.run_id
