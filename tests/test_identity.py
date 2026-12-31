@@ -498,7 +498,7 @@ class IdentitySchema:
         return LocalIdentityConnection.models()
 
     async def user(self) -> Any:
-        from rhosocial.user.identity.models import AsyncUser
+        from rhosocial.user.models.identity.models import AsyncUser
 
         user = AsyncUser()
         await user.save()
@@ -541,7 +541,7 @@ async def identity_connection(
 async def test_identity_connection_binds_exactly_four_models(
     identity_schema: IdentitySchema, identity_connection: LocalIdentityConnection
 ) -> None:
-    from rhosocial.user.rbac.models import AsyncRole
+    from rhosocial.user.models.rbac.models import AsyncRole
 
     names = {model.__name__ for model in LocalIdentityConnection.models()}
     assert names == {
