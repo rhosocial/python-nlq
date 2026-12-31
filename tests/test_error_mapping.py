@@ -392,17 +392,17 @@ def test_another_nlq_refusal_travels_as_itself() -> None:
 
 
 def test_a_quota_refusal_keeps_its_retry_hint_on_every_surface() -> None:
-    """429 on REST, ``unavailable`` for the CLI: the family places it, the code says why."""
+    """429 on REST, exit 6 for the CLI: the family places it, the class says retry."""
     error = QuotaExceededError("over the daily allowance", retry_after_seconds=30.0)
     translated = NlqErrorMapper.translate(error)
     assert translated is error
     assert translated.family is ErrorFamily.UNAVAILABLE
     assert Refusal.of(translated).retry_after == 30.0
     assert status_for(translated) == 429
-    # ``quota_exceeded`` is this service's own code, so no framework exact-code
-    # override applies; the family places it, and a script branches on the code.
-    assert exit_code(translated) == FAMILY_EXITS[ErrorFamily.UNAVAILABLE]
-    assert exit_code(translated) != RATE_LIMITED_EXIT
+    # ``quota_exceeded`` is this service's own code. The framework's class rule
+    # answers "is this a rate limit" from the class, so the exit code stays 6
+    # whatever the code is called; the payload still says why.
+    assert exit_code(translated) == RATE_LIMITED_EXIT
 
 
 # ---- the shells ------------------------------------------------------------
