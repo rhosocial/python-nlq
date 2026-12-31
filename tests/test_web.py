@@ -652,7 +652,15 @@ async def test_language_switch_sets_the_cookie(
 
 @pytest.mark.parametrize(
     "path",
-    ["/", "/query", "/executions", "/executions/1", "/admin/connections", "/admin/executions"],
+    [
+        "/",
+        "/query",
+        "/executions",
+        "/executions/1",
+        "/admin/connections",
+        "/admin/executions",
+        "/admin/permissions",
+    ],
 )
 async def test_anonymous_pages_redirect_to_login(
     async_storage: AsyncNlqStorageModule,
@@ -681,6 +689,8 @@ async def test_anonymous_pages_redirect_to_login(
         ("/admin/connections", NlqScopes.CONNECTIONS_ADMIN, 200),
         ("/admin/executions", None, 403),
         ("/admin/executions", NlqScopes.EXECUTIONS_READ, 200),
+        # The permission declaration is readable by any signed-in session.
+        ("/admin/permissions", None, 200),
     ],
 )
 async def test_page_authorization_matrix(

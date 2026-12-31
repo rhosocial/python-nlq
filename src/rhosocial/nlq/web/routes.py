@@ -741,7 +741,7 @@ class WebRoutes:
         and executions:read), so the page uses the explicit fallback from the
         permission-declaration norm: signed-in session, no invented scope.
         """
-        session = self.require_session(self.session(request), next_path=request.url.path)
+        session = self.require_session(await self.session(request), next_path=request.url.path)
         labels = NlqManifest.permission_labels()
         rows = []
         for declared in declarations():
