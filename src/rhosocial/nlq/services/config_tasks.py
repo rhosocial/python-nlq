@@ -236,8 +236,17 @@ class ConfigTaskRows:
             created_at=row.created_at,
             expires_at=row.expires_at,
             completed_at=row.completed_at,
+            completed_by=cls.completed_by(row, state),
             declined_at=row.declined_at,
         )
+
+    @staticmethod
+    def completed_by(row: Any, state: ConfigTaskState) -> str | None:
+        """The subject that performed the action, for a completed task only."""
+        if state != STATE_COMPLETED:
+            return None
+        recorded = str(row.completed_by or "")
+        return recorded or None
 
     @staticmethod
     def principal(row: Any) -> PrincipalKey:

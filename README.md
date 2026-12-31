@@ -765,6 +765,18 @@ into a working URL, and only one completion ends it.
   accepted by a form. A terminal or expired page renders the answer it reached and
   offers no submit control, so a refresh or a back button cannot run the action
   twice.
+- **The typed answer**: the same three handlers answer JSON when a request asks
+  for it (`Accept: application/json`, or `X-Requested-With: XMLHttpRequest`, the
+  framework's task-page rule). A read or a submission answers `TaskViewResponse`
+  (reference, action id, read-only target, intent, state, `source` / `outcome`,
+  the completing moment and subject); a failure answers `TaskRefusal` (code,
+  family, message, declared details, the state it reached, and a `redirect` only
+  when signing in again is what unblocks it) with the status its family declares.
+  The checks are written once, so both representations enforce the same CSRF,
+  ownership, scope and step-up rules; an anonymous fetch gets 401 rather than a
+  login redirect, a repeated submission or terminal read answers the state already
+  reached, and a form error is a 422 refusal instead of an HTML page. No answer
+  carries an address, a credential, a schema name or a physical table name.
 - **The fields** are the driver's own `PostgresConnectionConfig` fields (`host`,
   `port`, `database`, `username`, `password`, `sslmode`, `sslrootcert`,
   `default_schema`), validated by `TaskConnectionForm`; the password is typed on

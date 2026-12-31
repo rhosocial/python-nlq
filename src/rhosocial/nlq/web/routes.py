@@ -30,16 +30,18 @@ from typing import Any, cast
 from urllib.parse import quote, urlencode
 
 from fastapi import FastAPI, Query, Request
-from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from jinja2 import Environment
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError, field_validator
+from rhosocial.agentplane.errors import Refusal
 from rhosocial.agentplane.shell.rest.errors import status_for
 from rhosocial.agentplane.shell.web.base import Page, environment, render_page
 from rhosocial.webui import WebUIAssets
 
 from ..app.catalog import declarations
 from ..app.config import NlqConfig
+from ..app.errors import NlqErrorMapper
 from ..app.manifest import NlqManifest
 from ..app.scopes import NlqScopes
 from ..contracts.connection import (
@@ -52,11 +54,20 @@ from ..contracts.connection import (
 from ..contracts.errors import NlqError, StorageUnavailableError
 from ..contracts.execution import ExecutionView
 from ..contracts.query import QueryAnswer, QueryRequest
-from ..contracts.task import ConfigTaskView
+from ..contracts.task import ConfigTaskState, ConfigTaskView
 from ..services.config_tasks import AsyncConfigTaskService
 from ..services.connections_async import AsyncConnectionService
 from ..services.queries_async import AsyncQueryService
-from .config_tasks import SSLMODES, ConfigTaskScreen, TaskConnectionForm
+from .config_tasks import (
+    SSLMODES,
+    ConfigTaskScreen,
+    TaskConnectionForm,
+    TaskPageMedia,
+    TaskPageRefusal,
+    TaskPageRefusals,
+    TaskRefusal,
+    TaskViewResponse,
+)
 from .csrf import CsrfProtector, CsrfRejectedError
 from .i18n import WebI18n
 from .identity import IdentityError, IdentityProvider, LoginTransaction, Pkce, WebIdentity
@@ -112,6 +123,25 @@ class PageErrorMapping:
     def status(cls, exc: NlqError) -> int:
         """The status for *exc*, from the family its class declares."""
         return status_for(exc)
+
+
+#: Which declared refusal a task-page request answers for each condition it can
+#: meet. The conditions are the page's own failures -- no session, not the owner,
+#: stale evidence, a foreign form token -- plus every NLQ refusal the service
+#: raises, which travels through the app's catalogue instead (see
+#: :meth:`WebRoutes.task_refusal_parts`). Both representations read this tuple,
+#: so a condition cannot be a 401 on one and a 500 on the other.
+TASK_REFUSAL_CONDITIONS: tuple[tuple[type[Exception], TaskPageRefusal], ...] = (
+    (LoginRequiredError, TaskPageRefusals.UNAUTHENTICATED),
+    (ForbiddenPageError, TaskPageRefusals.FORBIDDEN),
+    (StepUpRequiredError, TaskPageRefusals.STEP_UP),
+    (CsrfRejectedError, TaskPageRefusals.CSRF),
+)
+
+#: Every failure one task-page request can answer as a typed refusal.
+TASK_PAGE_REFUSALS: tuple[type[Exception], ...] = tuple(
+    kind for kind, _ in TASK_REFUSAL_CONDITIONS
+) + (NlqError,)
 
 
 class QueryForm(BaseModel):
@@ -541,6 +571,23 @@ class WebRoutes:
         separator = "&" if "?" in base else "?"
         return f"{base}{separator}{urlencode(params)}"
 
+    def login_path(self, next_path: str) -> str:
+        """Where a person signs in, returning to *next_path*.
+
+        One answer for both representations: the page redirects here, and a
+        fetch is handed the same destination in ``redirect`` instead of a 303
+        it would follow into HTML.
+        """
+        if self._local_identity is not None:
+            return self.local_login_redirect(next_path)
+        return f"/login?next={quote(self.safe_next(next_path), safe='')}"
+
+    def step_up_path(self, next_path: str) -> str:
+        """Where a person proves a fresh authentication, returning to *next_path*."""
+        if self._local_identity is not None:
+            return self.local_login_redirect(next_path, step_up=True)
+        return f"/login?max_age=0&next={quote(self.safe_next(next_path), safe='')}"
+
     # ---- developer pages ---------------------------------------------------
 
     async def index(self, request: Request) -> Response:
@@ -726,17 +773,26 @@ class WebRoutes:
 
         The page exists exactly for the principal that asked for the task (or an
         administrator of this surface, who may read it but not act on it), and it
-        renders its current state: a task that already ended shows its answer and
+        answers its current state: a task that already ended shows its answer and
         offers no submit control, so a bookmark cannot re-run anything.
+
+        The checks below run once, whichever representation is asked for; only
+        the answer differs (see :meth:`task_answer`).
         """
-        session = self.require_session(await self.session(request), next_path=request.url.path)
-        view = await self.require_tasks().view(
-            reference,
-            session.principal,
-            is_admin=session.has_scope(NlqScopes.CONNECTIONS_ADMIN),
-        )
-        self.require_task_owner(session, view)
-        return self.config_task_screen(request, session, reference, view)
+        machine = TaskPageMedia.wants_json(request.headers)
+        try:
+            session = self.require_session(await self.session(request), next_path=request.url.path)
+            view = await self.require_tasks().view(
+                reference,
+                session.principal,
+                is_admin=session.has_scope(NlqScopes.CONNECTIONS_ADMIN),
+            )
+            self.require_task_owner(session, view)
+        except TASK_PAGE_REFUSALS as exc:
+            if machine:
+                return self.task_refusal(request, reference, exc)
+            raise
+        return self.task_answer(request, session, reference, view, machine=machine)
 
     async def config_task_submit(self, request: Request, reference: str) -> Response:
         """Run the task's one action -- once -- in the person's own session.
@@ -745,64 +801,175 @@ class WebRoutes:
         step-up evidence, then the typed form. A terminal task answers the state
         it reached instead of executing again, which is what makes a refresh,
         a back button or a duplicated submission harmless.
+
+        The submission itself is unchanged by the answer's media type: a fetch
+        posts the same form (or the same ``X-CSRF-Token`` header) and passes the
+        same checks, because the checks are written once, below, and only the
+        answer is chosen at the end.
         """
-        session = self.require_session(await self.session(request), next_path=request.url.path)
-        form_data = await request.form()
-        CsrfProtector.require(
-            session,
-            form_token=self.form_value(form_data, CsrfProtector.FIELD),
-            header_token=request.headers.get(CsrfProtector.HEADER),
-        )
-        view = await self.require_tasks().view(reference, session.principal, is_admin=True)
-        self.require_task_owner(session, view)
-        self.require_scope(session, NlqScopes.CONNECTIONS_ADMIN, next_path=request.url.path)
-        if view.terminal:
-            return self.config_task_screen(request, session, reference, view)
-        self.require_fresh(session, next_path=self.task_path(reference))
+        machine = TaskPageMedia.wants_json(request.headers)
         try:
-            submitted = TaskConnectionForm.model_validate(dict(form_data))
-        except ValidationError as exc:
-            return self.config_task_screen(
-                request,
+            session = self.require_session(await self.session(request), next_path=request.url.path)
+            form_data = await request.form()
+            CsrfProtector.require(
                 session,
-                reference,
-                view,
-                values={},
-                error=PageError(code="invalid_request", message=self.validation_message(exc)),
+                form_token=self.form_value(form_data, CsrfProtector.FIELD),
+                header_token=request.headers.get(CsrfProtector.HEADER),
             )
-        try:
-            settled = await self.require_tasks().complete(
-                reference, session.principal, submitted.registration(view.target.source)
-            )
-        except NlqError as exc:
-            # A refusal is a form error, not a state: nothing was written and the
-            # task is still pending, so the person can correct the form and retry.
-            return self.config_task_screen(
-                request,
-                session,
-                reference,
-                view,
-                values=submitted.echo(),
-                error=PageError(code=exc.code, message=exc.message),
-            )
-        return self.config_task_screen(request, session, reference, settled)
+            view = await self.require_tasks().view(reference, session.principal, is_admin=True)
+            self.require_task_owner(session, view)
+            self.require_scope(session, NlqScopes.CONNECTIONS_ADMIN, next_path=request.url.path)
+            if view.terminal:
+                return self.task_answer(request, session, reference, view, machine=machine)
+            self.require_fresh(session, next_path=self.task_path(reference))
+            try:
+                submitted = TaskConnectionForm.model_validate(dict(form_data))
+            except ValidationError as exc:
+                if machine:
+                    return self.task_form_refusal(request, reference, exc)
+                return self.config_task_screen(
+                    request,
+                    session,
+                    reference,
+                    view,
+                    values={},
+                    error=PageError(code="invalid_request", message=self.validation_message(exc)),
+                )
+            try:
+                settled = await self.require_tasks().complete(
+                    reference, session.principal, submitted.registration(view.target.source)
+                )
+            except NlqError as exc:
+                # A refusal is a form error, not a state: nothing was written and
+                # the task is still pending, so the person can correct the form
+                # and retry.
+                if machine:
+                    return self.task_refusal(request, reference, exc, state=view.state)
+                return self.config_task_screen(
+                    request,
+                    session,
+                    reference,
+                    view,
+                    values=submitted.echo(),
+                    error=PageError(code=exc.code, message=exc.message),
+                )
+            return self.task_answer(request, session, reference, settled, machine=machine)
+        except TASK_PAGE_REFUSALS as exc:
+            if machine:
+                return self.task_refusal(request, reference, exc)
+            raise
 
     async def config_task_decline(self, request: Request, reference: str) -> Response:
         """Record the person's refusal: a first-class action, not a timeout."""
-        session = self.require_session(await self.session(request), next_path=request.url.path)
-        form_data = await request.form()
-        CsrfProtector.require(
-            session,
-            form_token=self.form_value(form_data, CsrfProtector.FIELD),
-            header_token=request.headers.get(CsrfProtector.HEADER),
+        machine = TaskPageMedia.wants_json(request.headers)
+        try:
+            session = self.require_session(await self.session(request), next_path=request.url.path)
+            form_data = await request.form()
+            CsrfProtector.require(
+                session,
+                form_token=self.form_value(form_data, CsrfProtector.FIELD),
+                header_token=request.headers.get(CsrfProtector.HEADER),
+            )
+            view = await self.require_tasks().view(reference, session.principal, is_admin=True)
+            self.require_task_owner(session, view)
+            self.require_scope(session, NlqScopes.CONNECTIONS_ADMIN, next_path=request.url.path)
+            if view.terminal:
+                return self.task_answer(request, session, reference, view, machine=machine)
+            declined = await self.require_tasks().decline(reference, session.principal)
+        except TASK_PAGE_REFUSALS as exc:
+            if machine:
+                return self.task_refusal(request, reference, exc)
+            raise
+        return self.task_answer(request, session, reference, declined, machine=machine)
+
+    def task_answer(
+        self,
+        request: Request,
+        session: WebSession,
+        reference: str,
+        task: ConfigTaskView,
+        *,
+        machine: bool,
+    ) -> Response:
+        """The one answer both representations carry: a typed read, or its page."""
+        if machine:
+            return self.json_response(TaskViewResponse.of(reference, task))
+        return self.config_task_screen(request, session, reference, task)
+
+    def task_refusal(
+        self,
+        request: Request,
+        reference: str,
+        exc: Exception,
+        *,
+        state: ConfigTaskState | None = None,
+    ) -> Response:
+        """The typed refusal one failed task-page request answers a fetch.
+
+        A browser keeps the page's error rendering (the exception is re-raised
+        into the page handlers); a fetch is told what happened, with the family
+        and status the framework's own table gives that condition -- never an
+        HTML error page parsed as JSON.
+        """
+        refusal, status, redirect = self.task_refusal_parts(request, exc)
+        answer = TaskRefusal.of(refusal, reference=reference, state=state, redirect=redirect)
+        return self.json_response(answer, status=status)
+
+    def task_form_refusal(self, request: Request, reference: str, exc: ValidationError) -> Response:
+        """A submitted form that does not validate: a typed refusal, task pending."""
+        message = self.validation_message(exc)
+        condition = TaskPageRefusals.INVALID_FORM
+        answer = TaskRefusal.of(
+            condition.refusal(message),
+            reference=reference,
+            state="pending",
         )
-        view = await self.require_tasks().view(reference, session.principal, is_admin=True)
-        self.require_task_owner(session, view)
-        self.require_scope(session, NlqScopes.CONNECTIONS_ADMIN, next_path=request.url.path)
-        if view.terminal:
-            return self.config_task_screen(request, session, reference, view)
-        declined = await self.require_tasks().decline(reference, session.principal)
-        return self.config_task_screen(request, session, reference, declined)
+        return self.json_response(answer, status=condition.status(message))
+
+    def task_refusal_parts(
+        self, request: Request, exc: Exception
+    ) -> tuple[Refusal, int, str | None]:
+        """The refusal value, its status and the one navigation it allows."""
+        if isinstance(exc, NlqError):
+            rendered = NlqErrorMapper.translate(exc)
+            return rendered.refusal(), status_for(rendered), None
+        condition = self.task_refusal_condition(exc)
+        message = self.task_refusal_message(request, exc)
+        return (
+            condition.refusal(message),
+            condition.status(message),
+            self.task_refusal_redirect(exc),
+        )
+
+    @staticmethod
+    def task_refusal_condition(exc: Exception) -> TaskPageRefusal:
+        """Which declared refusal *exc* is answered as."""
+        for kind, condition in TASK_REFUSAL_CONDITIONS:
+            if isinstance(exc, kind):
+                return condition
+        raise exc
+
+    def task_refusal_message(self, request: Request, exc: Exception) -> str:
+        """The sentence a refusal carries: the page's own wording, translated."""
+        if isinstance(exc, LoginRequiredError):
+            return self.translate(request, "Sign in")
+        if isinstance(exc, StepUpRequiredError):
+            return self.translate(request, "Step-up authentication is required for this operation.")
+        if isinstance(exc, CsrfRejectedError):
+            return self.translate(
+                request, "The form token is missing or does not match this session."
+            )
+        return self.translate(
+            request, "This page requires the scope: %(scope)s.", scope=NlqScopes.CONNECTIONS_ADMIN
+        )
+
+    def task_refusal_redirect(self, exc: Exception) -> str | None:
+        """Where a person signs in again, when that is what unblocks the request."""
+        if isinstance(exc, LoginRequiredError):
+            return self.login_path(exc.next_path)
+        if isinstance(exc, StepUpRequiredError):
+            return self.step_up_path(exc.next_path)
+        return None
 
     def config_task_screen(
         self,
@@ -987,6 +1154,15 @@ class WebRoutes:
             media_type=page.content_type,
         )
 
+    @staticmethod
+    def json_response(answer: TaskViewResponse | TaskRefusal, *, status: int = 200) -> Response:
+        """One typed answer as JSON: no store, no caching, no HTML fallback."""
+        return JSONResponse(
+            answer.payload(),
+            status_code=status,
+            headers={"Cache-Control": "no-store"},
+        )
+
     async def error_page(
         self,
         request: Request,
@@ -1013,15 +1189,7 @@ class WebRoutes:
 
     async def login_required(self, request: Request, exc: Exception) -> Response:
         assert isinstance(exc, LoginRequiredError)
-        if self._local_identity is not None:
-            return RedirectResponse(
-                self.local_login_redirect(exc.next_path),
-                status_code=303,
-            )
-        return RedirectResponse(
-            f"/login?next={quote(exc.next_path, safe='')}",
-            status_code=303,
-        )
+        return RedirectResponse(self.login_path(exc.next_path), status_code=303)
 
     async def forbidden(self, request: Request, exc: Exception) -> Response:
         assert isinstance(exc, ForbiddenPageError)
@@ -1038,11 +1206,7 @@ class WebRoutes:
 
     async def step_up_required(self, request: Request, exc: Exception) -> Response:
         assert isinstance(exc, StepUpRequiredError)
-        action_href = (
-            self.local_login_redirect(exc.next_path, step_up=True)
-            if self._local_identity is not None
-            else f"/login?max_age=0&next={quote(exc.next_path, safe='')}"
-        )
+        action_href = self.step_up_path(exc.next_path)
         return await self.error_page(
             request,
             status=403,

@@ -19,11 +19,24 @@ into the page.
 (whose target the page may show but never accept), the form values, and an
 optional refusal. There is no page-level state beyond it, which is what makes the
 page testable by rendering the real template with no server and no browser.
+
+**The same page answers a fetch.** A request that asks for
+``application/json`` (the framework's task-page rule, :class:`TaskPageMedia`)
+receives :class:`TaskViewResponse` -- the typed read of the task, carrying the
+reference, the action, the read-only target, the reason, the state and, for a
+completed task, the ``source``, ``outcome``, moment and subject. A failure
+answers :class:`TaskRefusal`, the application's own refusal vocabulary (code,
+family, message, declared details) plus the state it reached and the one
+navigation it allows. Neither answer carries a byte of the configuration the
+person types: the address, the credential, the schema and the certificate path
+stay between the browser and the cipher that seals them.
 """
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
 from pydantic import (
@@ -34,13 +47,31 @@ from pydantic import (
     field_validator,
     model_validator,
 )
+from rhosocial.agentplane.errors import (
+    AgentplaneError,
+    PermissionDenied,
+    ReauthenticationRequired,
+    Refusal,
+    Unauthenticated,
+)
+from rhosocial.agentplane.errors import ValidationError as AgentplaneValidationError
+from rhosocial.agentplane.shell.rest.errors import status_for
+from rhosocial.agentplane.shell.web.delegated_json import wants_json
 
 from ..contracts.connection import (
     ConnectionCredential,
     ConnectionRegistration,
     ConnectionSettings,
 )
-from ..contracts.task import ConfigTaskAction, ConfigTaskView
+from ..contracts.task import (
+    ConfigTaskAction,
+    ConfigTaskIntent,
+    ConfigTaskOutcome,
+    ConfigTaskSource,
+    ConfigTaskState,
+    ConfigTaskTarget,
+    ConfigTaskView,
+)
 
 #: The SSL modes the PostgreSQL driver accepts, in its own vocabulary.
 SSLMODES: tuple[str, ...] = (
@@ -178,8 +209,198 @@ class ConfigTaskScreen:
         return ConfigTaskAction.REGISTER
 
 
+class TaskPageMedia:
+    """Which representation one task-page request asks for.
+
+    The rule is the framework's own (``wants_json`` in the agentplane web
+    shell), shared with the family's task pages so a client learns it once: an
+    explicit ``application/json`` or ``+json`` in ``Accept``, or
+    ``X-Requested-With: XMLHttpRequest``. A browser navigation sends
+    ``text/html`` -- or no ``Accept`` at all, or ``*/*`` -- and keeps the page,
+    so the HTML path needs no change and no client is surprised by JSON.
+    """
+
+    @staticmethod
+    def wants_json(headers: Mapping[str, str]) -> bool:
+        """Whether this request asked for the machine-readable answer."""
+        return wants_json(headers)
+
+
+class TaskViewResponse(BaseModel):
+    """The machine-readable answer a configuration task gives a fetch.
+
+    It is the **typed read** of the task, and nothing else: the reference the
+    caller was handed, the one declared action, the read-only target, the
+    stated reason, the state, and -- for a completed task -- how it ended
+    (``source``, ``outcome``), the moment and the subject that performed it.
+
+    It is deliberately a projection of :class:`~rhosocial.nlq.contracts.task.
+    ConfigTaskView`, not the view itself: the row's id, the principal columns
+    and the creation moment are not part of the answer, and neither is any
+    field of the configuration the person types -- no host, no port, no
+    database, no schema, no user name, no password, no certificate path. A
+    caller that can read this answer learns which action is asked for and how
+    it ended; it never learns how to reach the source.
+
+    Every key is present on every answer (a pending task answers
+    ``source: null``), so a client needs no probing, and the cross-field rule is
+    stated here as well: only a completed task names a source and an outcome.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    reference: str = Field(min_length=1, max_length=200)
+    action_id: str = Field(min_length=1, max_length=64)
+    target: ConfigTaskTarget
+    intent: str = Field(default="", max_length=ConfigTaskIntent.MAX_LENGTH)
+    state: ConfigTaskState
+    source: ConfigTaskSource | None = None
+    outcome: ConfigTaskOutcome | None = None
+    expires_at: datetime | None = None
+    completed_at: datetime | None = None
+    completed_by: str | None = Field(default=None, max_length=200)
+
+    @model_validator(mode="after")
+    def terminal_answer_is_consistent(self) -> TaskViewResponse:
+        if self.state == "completed":
+            if self.source is None or self.outcome is None:
+                raise ValueError("a completed task names its source and its outcome")
+        elif self.source is not None or self.outcome is not None or self.completed_by is not None:
+            raise ValueError(f"a {self.state} task carries no source, no outcome and no completer")
+        return self
+
+    @classmethod
+    def of(cls, reference: str, task: ConfigTaskView) -> TaskViewResponse:
+        """The answer for one task, read by the caller the page was issued to."""
+        return cls(
+            reference=reference,
+            action_id=task.action_id,
+            target=task.target,
+            intent=task.intent,
+            state=task.state,
+            source=task.source,
+            outcome=task.outcome,
+            expires_at=task.expires_at,
+            completed_at=task.completed_at,
+            completed_by=task.completed_by,
+        )
+
+    def payload(self) -> dict[str, Any]:
+        """The JSON object a fetch reads: datetimes as ISO strings, no bytes."""
+        return self.model_dump(mode="json")
+
+
+class TaskRefusal(BaseModel):
+    """The typed refusal a task page answers a fetch with.
+
+    It is the application's existing refusal vocabulary -- ``code``, ``family``,
+    ``message`` and the declared ``details`` of
+    :class:`rhosocial.agentplane.errors.Refusal`, the same projection REST and
+    MCP carry -- plus the two fields a task page needs on its own:
+
+    * ``state``: the task's state when the request reached it (a form-level
+      failure leaves a ``pending`` task), ``null`` when it did not (CSRF,
+      step-up, an anonymous request);
+    * ``redirect``: the one navigation a person may still make -- the sign-in
+      page, or the step-up sign-in page, as a path on this service. It is
+      present only when signing in again is what unblocks the request; a
+      machine client assigns it rather than following a 303 into HTML.
+
+    The status is never stored here: it is read from the family's own class by
+    :class:`TaskPageRefusal`, which is the framework's one status table.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    reference: str = Field(min_length=1, max_length=200)
+    state: ConfigTaskState | None = None
+    code: str = Field(min_length=1, max_length=100)
+    family: str = Field(min_length=1, max_length=32)
+    message: str
+    details: dict[str, Any] = Field(default_factory=dict)
+    redirect: str | None = None
+    retry_after: float | None = None
+
+    @classmethod
+    def of(
+        cls,
+        refusal: Refusal,
+        *,
+        reference: str,
+        state: ConfigTaskState | None = None,
+        redirect: str | None = None,
+    ) -> TaskRefusal:
+        """Project one refusal value onto a task page's answer."""
+        return cls(
+            reference=reference,
+            state=state,
+            code=refusal.code,
+            family=refusal.family.value,
+            message=refusal.message,
+            details=dict(refusal.details),
+            redirect=redirect,
+            retry_after=refusal.retry_after,
+        )
+
+    def payload(self) -> dict[str, Any]:
+        """The JSON object a fetch reads."""
+        return self.model_dump(mode="json")
+
+
+@dataclass(frozen=True)
+class TaskPageRefusal:
+    """One condition a task page can refuse, and the framework class it answers as.
+
+    ``code`` is this application's own wire code -- the one the page already
+    renders (``csrf_rejected``, ``forbidden``, ...) or the framework class's
+    own code where the two agree. The *family* and the *status* are **not**
+    written here: they are read from ``kind``, an agentplane error class, so the
+    page keeps using the framework's one status table
+    (:func:`rhosocial.agentplane.shell.rest.errors.status_for`) instead of a
+    table of its own.
+    """
+
+    code: str
+    kind: type[AgentplaneError]
+
+    def refusal(self, message: str) -> Refusal:
+        """The refusal value this condition answers with, family included."""
+        declared = self.kind(message)
+        return Refusal.of_text(self.code, declared.family, message)
+
+    def status(self, message: str) -> int:
+        """The HTTP status of this condition, from the framework's table."""
+        return status_for(self.kind(message))
+
+
+class TaskPageRefusals:
+    """The refusals a task-page request answers, one per condition.
+
+    They mirror the page's own error rendering, condition for condition: the
+    same check produces the same code, message and status on both
+    representations, because both read these entries.
+    """
+
+    #: No signed-in session: the REST surface's 401, so a fetch is told to
+    #: authenticate instead of being handed a login page it cannot parse.
+    UNAUTHENTICATED = TaskPageRefusal(code="unauthorized", kind=Unauthenticated)
+    #: The session exists and is not the task's owner.
+    FORBIDDEN = TaskPageRefusal(code="forbidden", kind=PermissionDenied)
+    #: The write needs a fresh authentication; ``redirect`` carries the way.
+    STEP_UP = TaskPageRefusal(code="reauthentication_required", kind=ReauthenticationRequired)
+    #: The request did not echo the session's form token.
+    CSRF = TaskPageRefusal(code="csrf_rejected", kind=PermissionDenied)
+    #: The submitted form did not validate; the task stays pending.
+    INVALID_FORM = TaskPageRefusal(code="validation_error", kind=AgentplaneValidationError)
+
+
 __all__ = [
     "SSLMODES",
     "ConfigTaskScreen",
     "TaskConnectionForm",
+    "TaskPageMedia",
+    "TaskPageRefusal",
+    "TaskPageRefusals",
+    "TaskRefusal",
+    "TaskViewResponse",
 ]

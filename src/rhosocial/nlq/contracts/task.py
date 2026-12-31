@@ -222,6 +222,11 @@ class ConfigTaskView(BaseModel):
     created_at: datetime | None = None
     expires_at: datetime | None = None
     completed_at: datetime | None = None
+    #: The subject that performed the action, when the row recorded one. It is
+    #: the same principal that asked for the task in every transition this
+    #: service performs, and a row that never recorded it reads ``None`` -- the
+    #: answer does not invent one.
+    completed_by: str | None = Field(default=None, max_length=200)
     declined_at: datetime | None = None
 
     @model_validator(mode="after")
@@ -229,8 +234,8 @@ class ConfigTaskView(BaseModel):
         if self.state == "completed":
             if self.source is None or self.outcome is None:
                 raise ValueError("a completed task names its source and its outcome")
-        elif self.source is not None or self.outcome is not None:
-            raise ValueError(f"a {self.state} task carries no source and no outcome")
+        elif self.source is not None or self.outcome is not None or self.completed_by is not None:
+            raise ValueError(f"a {self.state} task carries no source, no outcome and no completer")
         if self.state == "declined" and self.declined_at is None:
             raise ValueError("a declined task carries the moment it was declined")
         return self

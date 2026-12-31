@@ -367,6 +367,18 @@ and content hashing only, never an execution path.
   → `completed` (`executed` / `observed`, `succeeded` / `failed`), `declined`,
   `expired`; `observed` means the action's own postcondition -- a stored read-only
   connection for that source -- already holds.
+- The same three handlers answer the **machine-readable representation** when a
+  request asks for it (the framework's task-page rule, `agentplane`'s
+  `wants_json`: `Accept: application/json` / `+json`, or `X-Requested-With:
+  XMLHttpRequest`): `TaskViewResponse` (reference, action id, read-only target,
+  intent, state, `source`/`outcome` and the completing moment and subject) or
+  `TaskRefusal` (the app's own refusal vocabulary: code, family, message,
+  declared details) with the family's status. The checks are written once, so a
+  JSON request passes the same CSRF, ownership, scope and step-up checks and
+  answers 401 (not a login redirect a fetch cannot parse) when anonymous; a
+  repeated submission or terminal read answers the state already reached. A form
+  error is a 422 refusal naming the field, never an HTML page. Neither answer
+  carries an address, a credential, a schema name or a physical table name.
 - `/admin/permissions` is the human-readable permission declaration (read-only,
   no secrets, no DB lookup, no console callback). Access rule: any signed-in
   session (this service has no single admin/operator scope; administration is
