@@ -134,10 +134,11 @@ and content hashing only, never an execution path.
   REST route, no MCP tool, no CLI command, because configuring a source is a
   person's act on the administration page. The CLI tree is generated from the
   specs' `CliBinding`s by `NlqApp.cli_shell()`, so a command exists exactly where
-  a spec declares one; `--token` supplies a credential and `--json` the payload
-  form, but the shell resolves no principal of its own, so a principal-gated
-  action answers `unauthorized` from the CLI until the framework shell carries
-  one.
+  a spec declares one; `--token` supplies a credential (a root option, before the
+  subcommand) and `--json` the payload form. The shell has no identity path of its
+  own: the credential goes through the deployment's resolver like every other
+  surface's, so a token it does not know answers `unauthorized` (exit 3) before a
+  service runs, and a known one reaches the service and its refusal.
 
   The boundary is stated once for every surface: a parameter is a scalar or
   natural language (source, catalog version, template id, prepared reference,
@@ -151,17 +152,27 @@ and content hashing only, never an execution path.
   the admin page). Agentplane errors are mapped in the app layer (`NlqErrorMapper`),
   never in the services.
 - The refusals of that surface are declared once, in
-  `NlqErrorMapper.CODE_CATALOGUE` (`app/errors.py`): a code per condition, the
-  agentplane error family that decides the HTTP status, and the one sentence a
-  caller ever sees (written in the table, so a driver message, an address, a path
-  or a physical name cannot reach an answer; `details` is an allow-list per entry).
-  REST puts the code in `error.code`, MCP prefixes the tool error with it, the CLI
-  prints `code: message` -- one tag on every surface the action declares.
+  `NlqErrorMapper.CODE_CATALOGUE` (`app/errors.py`): one entry per condition, naming
+  the domain class it is raised as and the one sentence a caller ever sees (written
+  in the table, so a driver message, an address, a path or a physical name cannot
+  reach an answer). The entry declares **no code and no family of its own**: every
+  NLQ refusal is already an agentplane error, so the code is its class's `code`, the
+  family comes from the class's agentplane base (`NotFound` / `StateConflict` /
+  `ValidationError` / `RateLimited` / `ServiceUnavailable` / `DuplicateObject`), and
+  the detail keys that travel are the class's `declared_details` allow-list, applied
+  by the framework. REST reads its status from that family, MCP returns an
+  `isError` result whose `structuredContent` is `{code, family, message, details}`,
+  the CLI derives its exit code from the family (1 internal, 2 validation, 3
+  unauthenticated/unauthorized, 4 not found, 5 conflict, 7 unavailable) and prints
+  `code: message` in human mode, and the Web page's status comes from the same
+  framework table. A refusal outside the catalogue travels as itself: its own class
+  supplies `code` and family (`connection_disabled`, `quota_exceeded`, ...), with no
+  `details["nlq_code"]` second vocabulary.
 
   | Condition | Code | Status |
   |---|---|---|
   | no source with that name | `source_not_found` | 404 |
-  | source not configured yet (the answer names `/admin/connections`) | `source_not_configured` | 409 |
+  | source not configured yet (`details["configuration_task_url"]` carries `/admin/connections`) | `source_not_configured` | 409 |
   | no such catalog version for that source | `semantic_catalog_not_found` | 404 |
   | stored connection settings cannot describe a reachable backend | `invalid_connection_settings` | 422 |
   | plan changed since the dry run (dry-run again) | `plan_hash_mismatch` | 409 |
@@ -170,11 +181,17 @@ and content hashing only, never an execution path.
   | no task templates or prepared-reference overrides here | `template_unavailable` | 503 |
   | statement cancelled before it answered | `query_cancelled` | 409 |
 
+  The administration page is a **detail**, never a sentence: a refusal that a
+  caller supplies an absolute URL for is reduced to the URL's path, so no refusal
+  sentence or detail names a host. The sentence keeps a short, host-free hint and
+  the key name, so a text-only client learns that there is a page and where to read
+  its path; a machine client reads `details["configuration_task_url"]`.
+
   A cancelled statement is a refusal, not a failure: a driver cancellation
-  (`QueryCanceledError` / `QueryCanceled`, SQLSTATE `57014`) answers
-  `query_cancelled`, while any other target failure stays `service_unavailable`.
-  Every other refusal keeps the older `MAPPING` table and travels with
-  `details["nlq_code"]`.
+  (`QueryCanceledError` / `QueryCanceled`, SQLSTATE `57014`, declared on
+  `QueryCanceledError` itself) answers `query_cancelled` as a state conflict, while
+  any other target failure answers the target-unavailable refusal of the
+  `unavailable` family.
 - The semantic layer keeps the physical mapping server-side: `SemanticField` carries
   the 1:1 `PhysicalMapping`, and the public views (`CatalogView`, `EntityView`,
   `FieldView`, `ResolveCandidate`) never do. A suggestion run never overwrites a

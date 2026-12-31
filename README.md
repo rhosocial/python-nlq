@@ -579,9 +579,11 @@ source is a person's act on the administration page and never a tool call.
 The CLI tree is the same table: `NlqApp.cli_shell()` builds every command from the
 spec's own `CliBinding`, so a command exists exactly where a spec declares one and
 the Web-only registration never appears. `--token` supplies a credential and
-`--json` switches the payload to JSON; the shell has no principal resolver of its
-own yet, so an action that requires a principal answers `unauthorized` before it
-reaches a service.
+`--json` the payload form; the shell has no identity path of its own — the
+credential goes through the deployment's resolver like every other surface's, so a
+token it does not know answers `unauthorized` (exit 3) before a service runs,
+while a known one reaches the service and its refusal. `--token` is a root option
+and comes before the subcommand.
 
 Job reads and cancels are principal-filtered; a caller holding
 `nlq.jobs:admin` sees and cancels any principal's jobs.
@@ -589,16 +591,24 @@ Job reads and cancels are principal-filtered; a caller holding
 ### Refusals
 
 Every refusal of the sources / preparation / runs surface is declared once in
-`app/errors.py` (`NlqErrorMapper.CODE_CATALOGUE`): one code per condition, the
-error family that decides the status, and the one sentence a caller sees. REST
-puts the code in `error.code`, MCP prefixes the tool error with it, and the CLI
-prints `code: message`. The sentence is written in that table, so a driver
-message, an address, a path or a physical name cannot reach an answer.
+`app/errors.py` (`NlqErrorMapper.CODE_CATALOGUE`): one entry per condition naming
+the domain class it is raised as and the one sentence a caller sees. The code and
+the family are not restated there: every NLQ refusal is an agentplane error, so the
+code is its class's `code`, the family its class's agentplane base, and the detail
+keys that travel are the class's `declared_details` allow-list. REST answers that
+family's status with `{"error": {code, message, details}}`; MCP returns an
+`isError` result whose `structuredContent` is `{"code", "family", "message",
+"details"}` plus the sentence as its one text block; the CLI derives its exit code
+from the family (1 internal, 2 validation, 3 authentication, 4 not found,
+5 conflict, 7 unavailable) and prints `--json` or `code: message`. The sentence is
+written in that table, so a driver message, an address, a path or a physical name
+cannot reach an answer; a refusal outside the catalogue travels as itself with its
+own class code (`connection_disabled`, `quota_exceeded`, ...).
 
 | Condition | Code | Status |
 |---|---|---|
 | the deployment offers no source with that name | `source_not_found` | 404 |
-| the source has no connection configured yet (the answer names `/admin/connections`) | `source_not_configured` | 409 |
+| the source has no connection configured yet (`details["configuration_task_url"]` carries `/admin/connections`) | `source_not_configured` | 409 |
 | no such catalog version is published for that source | `semantic_catalog_not_found` | 404 |
 | the stored connection settings cannot describe a reachable backend | `invalid_connection_settings` | 422 |
 | the plan changed since the dry run: dry-run again | `plan_hash_mismatch` | 409 |
@@ -607,9 +617,14 @@ message, an address, a path or a physical name cannot reach an answer.
 | this deployment offers no task templates or overrides | `template_unavailable` | 503 |
 | the statement was cancelled before it answered | `query_cancelled` | 409 |
 
+The administration page travels as that detail -- reduced to a path, so a refusal
+never names a host -- and the sentence only says that a page exists; a text-only
+client therefore learns the detail key, a machine client reads its value.
+
 A cancellation is a refusal, not a failure: a driver that reports a cancelled
 statement (`QueryCanceledError` / `QueryCanceled`, or SQLSTATE `57014`) answers
-`query_cancelled`, while any other target failure stays a service error.
+`query_cancelled` (409, exit 5), while any other target failure answers the
+target-unavailable refusal of the `unavailable` family.
 
 
 `POST /v1/query` takes `{"question": ..., "connection" | "query": ..., "model": ...,

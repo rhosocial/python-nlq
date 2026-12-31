@@ -20,6 +20,7 @@ from ..contracts.errors import (
     CredentialCipherUnavailableError,
     JobContentUnavailableError,
     NlqError,
+    QueryCanceledError,
     QueryGenerationFailedError,
     TargetUnavailableError,
 )
@@ -285,11 +286,21 @@ class ExecutionErrors:
             return "plan_unsupported"
         if isinstance(exc, QueryTimeoutError):
             return "query_timeout"
+        if QueryCanceledError.driver_name(exc) is not None:
+            return QueryCanceledError.code
         return "target_error"
 
     @classmethod
     def refusal(cls, exc: BaseException) -> NlqError:
-        """The typed refusal a caller sees for a failed execution."""
+        """The typed refusal a caller sees for a failed execution.
+
+        A statement the target cancelled answers ``query_cancelled`` (a state
+        conflict), never a target failure: the two are told apart by the driver's
+        class through the refusal's own declaration, not by a second list here.
+        """
+        cancelled = QueryCanceledError.for_driver(exc)
+        if cancelled is not None:
+            return cancelled
         if isinstance(exc, (PlanInvalidError, UnsupportedPlanFeatureError)):
             return QueryGenerationFailedError(
                 "the generated plan could not be executed",

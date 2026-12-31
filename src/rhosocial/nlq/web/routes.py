@@ -34,6 +34,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from jinja2 import Environment
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError, field_validator
+from rhosocial.agentplane.shell.rest.errors import status_for
 from rhosocial.agentplane.shell.web.base import Page, environment, render_page
 from rhosocial.webui import WebUIAssets
 
@@ -48,23 +49,7 @@ from ..contracts.connection import (
     ConnectionRegistration,
     ConnectionSettings,
 )
-from ..contracts.errors import (
-    ConnectionDisabledError,
-    ConnectionNotFoundError,
-    CredentialCipherUnavailableError,
-    DuplicateConnectionError,
-    DuplicateNamedQueryError,
-    ExecutionNotFoundError,
-    IdempotentReplayFailedError,
-    InvalidConnectionSettingsError,
-    InvalidQueryDefinitionError,
-    NamedQueryDisabledError,
-    NamedQueryNotFoundError,
-    NlqError,
-    QueryGenerationFailedError,
-    StorageUnavailableError,
-    TargetUnavailableError,
-)
+from ..contracts.errors import NlqError, StorageUnavailableError
 from ..contracts.execution import ExecutionView
 from ..contracts.query import QueryAnswer, QueryRequest
 from ..services.connections_async import AsyncConnectionService
@@ -112,33 +97,18 @@ class PageError(BaseModel):
 
 
 class PageErrorMapping:
-    """The HTTP status a rendered page gives one NLQ refusal."""
+    """The HTTP status a rendered page gives one NLQ refusal.
 
-    #: Most specific first; the first matching source wins.
-    STATUS: tuple[tuple[type[NlqError], int], ...] = (
-        (ConnectionNotFoundError, 404),
-        (NamedQueryNotFoundError, 404),
-        (ExecutionNotFoundError, 404),
-        (DuplicateConnectionError, 409),
-        (DuplicateNamedQueryError, 409),
-        (ConnectionDisabledError, 409),
-        (NamedQueryDisabledError, 409),
-        (IdempotentReplayFailedError, 409),
-        (CredentialCipherUnavailableError, 503),
-        (TargetUnavailableError, 503),
-        (StorageUnavailableError, 503),
-        (QueryGenerationFailedError, 422),
-        (InvalidConnectionSettingsError, 422),
-        (InvalidQueryDefinitionError, 422),
-    )
+    A page is HTTP too, so it reads the framework's one status table rather than
+    keeping a per-class list of its own: every NLQ refusal is an agentplane error,
+    and its family already decides 404 / 409 / 422 / 429 / 503. An unclassified
+    failure is a 500 -- a bug, never something the visitor can correct.
+    """
 
     @classmethod
     def status(cls, exc: NlqError) -> int:
-        """The status for *exc*; an unmapped refusal is a generic 400."""
-        for source, status in cls.STATUS:
-            if isinstance(exc, source):
-                return status
-        return 400
+        """The status for *exc*, from the family its class declares."""
+        return status_for(exc)
 
 
 class QueryForm(BaseModel):

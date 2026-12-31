@@ -1,19 +1,41 @@
 ﻿# src/rhosocial/nlq/app/errors.py
 
-"""One mapping from NLQ refusals to agentplane's semantic errors.
+"""One catalogue of NLQ refusals for every shell to project.
 
 Services raise :class:`~rhosocial.nlq.contracts.errors.NlqError` values and stay
-protocol-neutral; the application's dispatch translates them once, so every
-shell (REST, MCP, CLI) maps the same refusal to its own wire meaning.
+protocol-neutral. Those errors are **already** agentplane errors: the class
+declares the wire code and, through its bases, the *family* -- so REST's status,
+MCP's ``family``, the CLI's exit code and the Web page's status are all read from
+the class, and no surface (this one included) keeps a class-to-status table.
 
-The refusals of the sources / preparation / runs surface are declared **once**,
-in :attr:`NlqErrorMapper.CODE_CATALOGUE`: one code per condition, the framework
-error *family* that decides the HTTP status, and the one human sentence a caller
-ever sees. The sentence is written in this table, never taken from the domain
-error, so a driver message, a connection coordinate, a filesystem path or a
-physical table name cannot reach a response; the same table also names which
-detail keys survive translation. Every other refusal keeps the older
-``MAPPING`` (its code travels as ``details["nlq_code"]``).
+What this module adds is the part a domain layer must not know: the **one
+sentence** a caller ever sees, and the defaults a refusal is answered with. The
+refusals of the sources / preparation / runs surface are declared once, in
+:attr:`NlqErrorMapper.CODE_CATALOGUE`: one entry per condition, naming the domain
+class it is raised as, its sentence and any detail it is filled in with. The code
+is restated there only so the surface has one enum a client can read; it repeats
+the class's own ``code`` and a guard test keeps the two equal, so it is not a
+second vocabulary. The sentence is written in the table, never taken from the
+domain error, so a driver message, a connection coordinate, a filesystem path or
+a physical table name cannot reach a response. The detail keys that travel are
+the domain class's ``declared_details`` allow-list, applied by the framework
+itself (:meth:`AgentplaneError.reported_details`), so a refusal rendered without
+this catalogue still cannot leak them.
+
+**Where the administration page lives.** A refusal may not put a location on the
+wire inside a sentence: MCP keeps the sentence as the text block a dumb client
+prints, and a path in prose is a path no machine can follow. ``source_not_configured``
+and ``invalid_connection_settings`` therefore carry it as
+``details["configuration_task_url"]``, the declared detail key, and a refusal
+that a caller supplies an absolute URL for is reduced to that URL's path -- a
+refusal never names a host. The sentence keeps a short, host-free hint instead
+("the page itself is the ``configuration_task_url`` detail"): a text-only client
+learns *that* there is a page and *where to read its path* (the detail key),
+never a host, a port or a path.
+
+Every other NLQ refusal travels as itself: it is an agentplane error whose own
+class declares its code and family, so ``details["nlq_code"]`` -- the second
+vocabulary that older releases needed -- is gone.
 """
 
 from __future__ import annotations
@@ -21,51 +43,20 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import Enum
 from typing import Any
+from urllib.parse import urlsplit
 
-from rhosocial.agentplane.errors import (
-    AgentplaneError,
-    DuplicateObject,
-    NotFound,
-    RateLimited,
-    ServiceUnavailable,
-    StateConflict,
-    ValidationError,
-)
+from rhosocial.agentplane.errors import AgentplaneError, ErrorFamily
 
 from ..contracts.errors import (
-    BackendDriverUnavailableError,
-    ConnectionDisabledError,
-    ConnectionNotFoundError,
-    CredentialCipherUnavailableError,
-    DuplicateConnectionError,
-    DuplicateNamedQueryError,
-    DuplicateSemanticNameError,
-    ExecutionNotFoundError,
-    IdempotentReplayFailedError,
     InvalidConnectionSettingsError,
-    InvalidQueryDefinitionError,
-    InvalidSemanticMappingError,
-    JobContentUnavailableError,
-    JobNotFoundError,
-    ModelRequestRejectedError,
-    ModelUnavailableError,
-    NamedQueryDisabledError,
-    NamedQueryNotFoundError,
     NlqError,
     PlanHashMismatchError,
     PreparationStaleError,
-    QueryGenerationFailedError,
-    QuotaExceededError,
+    QueryCanceledError,
     RunNotFoundError,
     SemanticCatalogNotFoundError,
-    SemanticEntityNotFoundError,
-    SemanticFieldNotFoundError,
-    SemanticVersionConflictError,
-    SemanticVersionNotFoundError,
     SourceNotConfiguredError,
     SourceNotFoundError,
-    StorageUnavailableError,
-    TargetUnavailableError,
     TemplateUnavailableError,
 )
 
@@ -74,22 +65,15 @@ from ..contracts.errors import (
 #: equal, so a refusal can name the page without a second literal.
 CONFIGURATION_PAGE = "/admin/connections"
 
-#: Exception class names a database driver raises for a cancelled statement.
-#: A cancelled query is not a server failure, so it is answered as a refusal.
-#: The service records ``type(exc).__name__`` on the run and in the refusal's
-#: details, which is what reaches this table -- never the driver's own message.
-CANCELLATION_NAMES: tuple[str, ...] = ("QueryCanceledError", "QueryCanceled")
-
-#: The SQLSTATE a cancelled statement carries (``query_canceled``).
-CANCELLATION_SQLSTATE = "57014"
-
 
 class NlqWireCode(str, Enum):
     """The declared wire codes of the sources / preparation / runs refusals.
 
-    One member per condition. The value is what REST puts in ``error.code``,
-    what MCP prefixes its tool error with and what the CLI prints, so a client
-    can switch on one vocabulary instead of three.
+    One member per condition. The value is what REST puts in ``error.code``, what
+    MCP puts in ``structuredContent["code"]`` and what the CLI prints, so a
+    client can switch on one vocabulary instead of three. Each value repeats the
+    ``code`` its domain class already declares; a guard test keeps them equal,
+    so the enum never becomes a second vocabulary.
     """
 
     SOURCE_NOT_FOUND = "source_not_found"
@@ -105,187 +89,160 @@ class NlqWireCode(str, Enum):
 
 @dataclass(frozen=True)
 class WireRefusal:
-    """One declared refusal: meaning, code, status family, wording and details.
+    """One declared refusal: meaning, code, sentence, defaults and locations.
 
-    ``family`` decides the HTTP status (``NotFound`` 404, ``StateConflict`` 409,
-    ``ValidationError`` 422, ``ServiceUnavailable`` 503) and the CLI exit
-    category; the instance carries ``code`` as its wire code, so all shells
-    print the same tag. ``details`` is an allow-list: a refusal may hold a
-    published source name, a filesystem path or a driver message, and only the
-    keys named here travel. ``defaults`` fills a declared key the refusal
-    itself did not carry.
+    The *family* is not written here: :attr:`family` reads it off the domain
+    class, exactly the way every shell will. ``sources`` names the domain classes
+    that answer this condition -- one per entry, because a class declares its own
+    code. ``locations`` names detail keys whose value is a place on this service:
+    their value is reduced to a path, so an absolute URL a caller supplied cannot
+    put a host on the wire. ``defaults`` fills a declared detail the refusal
+    itself did not carry (the administration page a person opens).
     """
 
     condition: str
     code: NlqWireCode
-    family: type[AgentplaneError]
     message: str
-    sources: tuple[type[NlqError], ...] = ()
-    details: tuple[str, ...] = ()
+    sources: tuple[type[NlqError], ...]
+    locations: tuple[str, ...] = ()
     defaults: tuple[tuple[str, str], ...] = ()
-    driver_names: tuple[str, ...] = ()
+
+    @property
+    def family(self) -> ErrorFamily:
+        """The family the domain class declares; derived, never restated."""
+        return self.sources[0].declared_family()
+
+    @property
+    def details(self) -> frozenset[str]:
+        """The detail keys a caller may see: the domain class's own allow-list."""
+        return self.sources[0].declared_details or frozenset()
 
     def matches(self, exc: NlqError) -> bool:
-        """Whether *exc* is this condition.
-
-        A condition declared with ``driver_names`` also needs the refusal to
-        name one of those driver classes: a target that failed for any other
-        reason is a different refusal and must not be read as a cancellation.
-        """
-        if not isinstance(exc, self.sources):
-            return False
-        if self.driver_names:
-            return str(exc.details.get("error", "")) in self.driver_names
-        return True
+        """Whether *exc* is this condition; the class says so, not a detail."""
+        return isinstance(exc, self.sources)
 
     def project(self, exc: NlqError) -> dict[str, Any]:
-        """The details a caller may see: declared keys, then declared defaults."""
-        details = {key: exc.details[key] for key in self.details if key in exc.details}
+        """The details a caller may see: declared keys, locations as paths, defaults."""
+        details: dict[str, Any] = dict(exc.reported_details())
+        for key in self.locations:
+            value = details.get(key)
+            if isinstance(value, str):
+                if value.strip():
+                    details[key] = self.path(value)
+                else:
+                    del details[key]
         for key, value in self.defaults:
             details.setdefault(key, value)
         return details
 
     def render(self, exc: NlqError) -> AgentplaneError:
-        """The framework error a shell renders for *exc*."""
-        error = self.family(self.message, details=self.project(exc))
-        error.code = self.code.value
-        return error
+        """The framework error a shell renders for *exc*.
+
+        Same class -- so the same family, the same rejected-detail discipline and
+        the same ``retry_after`` -- with the catalogue's sentence in place of the
+        domain message and only the declared details carried.
+        """
+        rendered = type(exc)(self.message, details=self.project(exc))
+        rendered.retry_after = exc.retry_after
+        return rendered
+
+    @staticmethod
+    def path(url: str) -> str:
+        """The path of a location: no scheme, no host, no query, no fragment."""
+        split = urlsplit(url)
+        path = split.path or "/"
+        return path if path.startswith("/") else f"/{path}"
 
 
 class NlqErrorMapper:
-    """Translate one NLQ refusal into the framework's error vocabulary."""
+    """Project one NLQ refusal onto the sentence, code and details it answers with."""
 
     #: The wire-visible catalogue: every code of this surface, once.
     CODE_CATALOGUE: tuple[WireRefusal, ...] = (
         WireRefusal(
             condition="source not found",
             code=NlqWireCode.SOURCE_NOT_FOUND,
-            family=NotFound,
             message=(
                 "this deployment offers no data source with that name; call the source "
                 "listing for the names it does offer"
             ),
             sources=(SourceNotFoundError,),
-            details=("source",),
         ),
         WireRefusal(
             condition="source not configured",
             code=NlqWireCode.SOURCE_NOT_CONFIGURED,
-            family=StateConflict,
             message=(
-                "the source has no connection configured yet: configuring it is a person's "
-                f"act on the administration page ({CONFIGURATION_PAGE}), in their own "
-                "session, not a tool call"
+                "the source exists but has no connection configured yet: a person configures "
+                "it on the administration page of this service, in their own session, not a "
+                "tool call -- the page itself is the configuration_task_url detail"
             ),
             sources=(SourceNotConfiguredError,),
-            details=("source", "configuration_task_url"),
+            locations=("configuration_task_url",),
             defaults=(("configuration_task_url", CONFIGURATION_PAGE),),
         ),
         WireRefusal(
             condition="catalog version unavailable",
             code=NlqWireCode.SEMANTIC_CATALOG_NOT_FOUND,
-            family=NotFound,
             message=(
                 "this deployment publishes no such catalog version for that source; ask "
                 "the source description for the version it answers from"
             ),
             sources=(SemanticCatalogNotFoundError,),
-            details=("source", "version"),
         ),
         WireRefusal(
             condition="connection configuration invalid",
             code=NlqWireCode.INVALID_CONNECTION_SETTINGS,
-            family=ValidationError,
             message=(
                 "the stored connection settings cannot describe a reachable backend; an "
-                f"administrator must correct them on the administration page "
-                f"({CONFIGURATION_PAGE})"
+                "administrator must correct them on the administration page of this "
+                "service, whose path is the configuration_task_url detail"
             ),
             sources=(InvalidConnectionSettingsError,),
-            details=("backend",),
+            locations=("configuration_task_url",),
+            defaults=(("configuration_task_url", CONFIGURATION_PAGE),),
         ),
         WireRefusal(
             condition="plan changed since the dry run",
             code=NlqWireCode.PLAN_HASH_MISMATCH,
-            family=StateConflict,
             message=(
                 "the plan changed since the dry run; run the dry run again and execute the "
                 "plan hash it answers"
             ),
             sources=(PlanHashMismatchError,),
-            details=("plan_hash",),
         ),
         WireRefusal(
             condition="preparation stale",
             code=NlqWireCode.PREPARATION_STALE,
-            family=StateConflict,
             message=(
                 "the catalog version or the object shapes changed since that preparation "
                 "was made; run the dry run again"
             ),
             sources=(PreparationStaleError,),
-            details=("catalog_version", "prepared_ref", "changed"),
         ),
         WireRefusal(
             condition="run not found",
             code=NlqWireCode.RUN_NOT_FOUND,
-            family=NotFound,
             message="no run with that id is visible to this caller",
             sources=(RunNotFoundError,),
-            details=("run_id",),
         ),
         WireRefusal(
             condition="template reuse unavailable",
             code=NlqWireCode.TEMPLATE_UNAVAILABLE,
-            family=ServiceUnavailable,
             message=(
                 "this deployment offers no task templates or prepared-reference overrides; "
                 "ask with a question or with features and reuse the plan hash instead"
             ),
             sources=(TemplateUnavailableError,),
-            details=("template_id",),
         ),
         WireRefusal(
             condition="query cancelled",
             code=NlqWireCode.QUERY_CANCELLED,
-            family=StateConflict,
             message=(
                 "the query was cancelled before it answered; read the run's status and "
                 "decide whether to prepare it again"
             ),
-            sources=(TargetUnavailableError,),
-            driver_names=CANCELLATION_NAMES,
-            details=("run_id",),
+            sources=(QueryCanceledError,),
         ),
-    )
-
-    #: Most specific first; the first matching source wins.
-    MAPPING: tuple[tuple[type[NlqError], type[AgentplaneError]], ...] = (
-        (ConnectionNotFoundError, NotFound),
-        (NamedQueryNotFoundError, NotFound),
-        (ExecutionNotFoundError, NotFound),
-        (JobNotFoundError, NotFound),
-        (SemanticEntityNotFoundError, NotFound),
-        (SemanticFieldNotFoundError, NotFound),
-        (SemanticVersionNotFoundError, NotFound),
-        (DuplicateConnectionError, DuplicateObject),
-        (DuplicateNamedQueryError, DuplicateObject),
-        (DuplicateSemanticNameError, DuplicateObject),
-        (ConnectionDisabledError, StateConflict),
-        (NamedQueryDisabledError, StateConflict),
-        (IdempotentReplayFailedError, StateConflict),
-        (JobContentUnavailableError, StateConflict),
-        (SemanticVersionConflictError, StateConflict),
-        (QuotaExceededError, RateLimited),
-        (ModelUnavailableError, ServiceUnavailable),
-        (ModelRequestRejectedError, ValidationError),
-        (CredentialCipherUnavailableError, ServiceUnavailable),
-        (BackendDriverUnavailableError, ServiceUnavailable),
-        (TargetUnavailableError, ServiceUnavailable),
-        (StorageUnavailableError, ServiceUnavailable),
-        (QueryGenerationFailedError, ValidationError),
-        (InvalidQueryDefinitionError, ValidationError),
-        (InvalidSemanticMappingError, ValidationError),
     )
 
     @classmethod
@@ -303,21 +260,16 @@ class NlqErrorMapper:
 
     @classmethod
     def translate(cls, exc: NlqError) -> AgentplaneError:
-        """The framework error a shell should render for *exc*."""
+        """The framework error a shell should render for *exc*.
+
+        A catalogue entry is rendered with its one sentence; every other NLQ
+        refusal is already an agentplane error carrying its own class's code,
+        family and declared details, so it travels as itself.
+        """
         entry = cls.refusal(exc)
         if entry is not None:
             return entry.render(exc)
-        for source, target in cls.MAPPING:
-            if isinstance(exc, source):
-                return target(
-                    exc.message,
-                    details=exc.details,
-                    retry_after=getattr(exc, "retry_after_seconds", None),
-                )
-        return AgentplaneError(
-            exc.message,
-            details={**exc.details, "nlq_code": exc.code},
-        )
+        return exc
 
     @classmethod
     def cancellation(cls, exc: BaseException) -> AgentplaneError | None:
@@ -325,39 +277,19 @@ class NlqErrorMapper:
 
         A statement the server cancelled is not a failure of this service: a
         shell that gets one must answer "cancelled", not a server error. Only a
-        declared cancellation class or the declared SQLSTATE matches; every
-        other exception stays the shell's unexpected failure.
+        declared cancellation class or the declared SQLSTATE matches -- see
+        :meth:`~rhosocial.nlq.contracts.errors.QueryCanceledError.for_driver`;
+        every other exception stays the shell's unexpected failure.
         """
-        driver = cls.cancellation_name(exc)
-        if driver is None:
+        refusal = QueryCanceledError.for_driver(exc)
+        if refusal is None:
             return None
-        return cls.query_cancelled().render(
-            TargetUnavailableError(
-                "the query was cancelled before it answered",
-                details={"error": driver},
-            )
-        )
+        return cls.query_cancelled().render(refusal)
 
     @classmethod
     def cancellation_name(cls, exc: BaseException) -> str | None:
         """The declared driver class *exc* (or one of its causes) is, or ``None``."""
-        for cause in cls._cancellation_chain(exc):
-            name = type(cause).__name__
-            if name in CANCELLATION_NAMES:
-                return name
-            if getattr(cause, "sqlstate", None) == CANCELLATION_SQLSTATE:
-                return name
-        return None
-
-    @classmethod
-    def _cancellation_chain(cls, exc: BaseException) -> tuple[BaseException, ...]:
-        """The exception and its causes, so a wrapped cancellation still matches."""
-        chain: list[BaseException] = []
-        current: BaseException | None = exc
-        while current is not None and not any(item is current for item in chain):
-            chain.append(current)
-            current = current.__cause__ or current.__context__
-        return tuple(chain)
+        return QueryCanceledError.driver_name(exc)
 
     @classmethod
     def query_cancelled(cls) -> WireRefusal:
@@ -369,8 +301,6 @@ class NlqErrorMapper:
 
 
 __all__ = [
-    "CANCELLATION_NAMES",
-    "CANCELLATION_SQLSTATE",
     "CONFIGURATION_PAGE",
     "NlqErrorMapper",
     "NlqWireCode",

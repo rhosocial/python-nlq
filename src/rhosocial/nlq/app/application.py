@@ -104,7 +104,12 @@ class NlqApplication(AsyncApplication):
         try:
             return await super().dispatch(action_id, ctx, surface=surface)
         except NlqError as exc:
-            raise NlqErrorMapper.translate(exc) from exc
+            translated = NlqErrorMapper.translate(exc)
+            if translated is exc:
+                # Already an agentplane error with its own code and family: re-raise
+                # it rather than chaining it onto itself.
+                raise
+            raise translated from exc
         except Exception as exc:  # noqa: BLE001 - a cancelled statement is a refusal
             refusal = NlqErrorMapper.cancellation(exc)
             if refusal is None:

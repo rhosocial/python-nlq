@@ -435,7 +435,10 @@ async def test_over_quota_is_a_429_with_retry_after(
     second = await http.post("/v1/jobs", json=body, headers=bearer("token-jobs"))
     assert second.status_code == 429
     assert second.headers.get("retry-after")
-    assert second.json()["error"]["code"] == "rate_limited"
+    # The refusal's own code travels now; the family (RateLimited) is what the
+    # 429 and the Retry-After header come from, and it is not restated in the body.
+    assert second.json()["error"]["code"] == "quota_exceeded"
+    assert second.json()["error"]["details"]
 
 
 async def test_clarify_and_draft_query_surfaces(
