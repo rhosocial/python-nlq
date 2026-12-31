@@ -175,11 +175,13 @@ def test_every_step_names_itself_and_its_columns() -> None:
             assert (table, column) in NlqDDL.ADD_COLUMN, f"{migration.version}: {table}.{column}"
 
 
-def test_exactly_one_step_states_the_placement_and_it_is_the_latest() -> None:
+def test_exactly_one_step_states_the_placement_and_it_gates_the_run() -> None:
     placement = [m for m in NlqMigrations.MIGRATIONS if m.check_placement]
     assert len(placement) == 1, "the rule is stated by exactly one step"
     assert placement[0] is NlqMigrations.placement()
-    assert placement[0].version == NlqMigrations.latest_version()
+    # The rule is consulted before any DDL (migrate() checks placement first),
+    # so a later data step may follow it without restating the placement.
+    assert placement[0].version <= NlqMigrations.latest_version()
     assert placement[0].add_columns == ()
 
 
