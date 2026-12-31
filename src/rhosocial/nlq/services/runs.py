@@ -35,10 +35,20 @@ Runs are held in an in-process log so ``status``, ``events``, ``result`` and
 ``cancel`` answer truthfully for a single deployment process. Durable run
 storage is a separate slice; this service never pretends a run survives a
 restart.
+
+Cancellation is cooperative and it reaches the statement. ``execute`` runs the
+statement in the coroutine that called it, and :class:`LiveRuns` holds that
+coroutine's task per run id; ``cancel`` settles the run as ``cancelled`` *first*
+and then cancels the task, so the driver's own cancellation (a cancelled query,
+a disconnected connection) is what stops the work. A terminal phase is sticky:
+a statement that finishes after its run was cancelled is recorded as a
+:class:`~rhosocial.nlq.contracts.run.NlqRunObservation` beside the run, never
+as a state flip, and cancelling a terminal run answers its terminal phase.
 """
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import uuid
@@ -77,6 +87,8 @@ from ..contracts.errors import (
 )
 from ..contracts.plan import ExpressionPlan, Scalar
 from ..contracts.principal import PrincipalKey
+from ..contracts.result import QueryResult
+from ..contracts.run import NlqRunObservation, RunOutcomePhase, RunPhase, RunTransitions
 from ..contracts.schema import SchemaSnapshot
 from ..contracts.semantics import SemanticCatalog
 from ..engine.executor_async import AsyncPlanExecutor
@@ -87,8 +99,9 @@ from ..generation.conversation import AsyncModelConversation
 from ..generation.draft import AsyncDraftParser, DraftPromptBuilder
 from ..generation.layout import LayoutProvider, SourceLayout, UndeclaredLayouts
 from .clarification_support import DraftAssessor
+from .run_lifecycle import LiveRuns
 from .semantic_support import AllowAllSemantics, SemanticAuthorizer, SemanticMapping
-from .sources import AsyncSourceProvider, SourceDescriptor
+from .sources import AsyncSourceProvider, AsyncSourceSession, SourceDescriptor
 from .support import PayloadDigest
 
 #: How many events one run keeps; older entries are dropped from the tail.
@@ -228,7 +241,7 @@ class PreparedStore:
 
 
 class RunRecord(BaseModel):
-    """One run's in-process state: its binding, its events and its rows."""
+    """One run's state: its binding, its phase, its events and its rows."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -238,7 +251,7 @@ class RunRecord(BaseModel):
     plan_hash: str | None = Field(default=None, max_length=200)
     prepared_ref: str | None = Field(default=None, max_length=200)
     template_id: str | None = Field(default=None, max_length=200)
-    state: str = Field(default="pending", max_length=20)
+    phase: RunPhase = RunPhase.PENDING
     error_code: str | None = Field(default=None, max_length=100)
     error_message: str | None = Field(default=None, max_length=2_000)
     submitted_at: datetime | None = None
@@ -248,6 +261,7 @@ class RunRecord(BaseModel):
     rows: tuple[dict[str, object], ...] = ()
     row_count: int = Field(default=0, ge=0)
     truncated: bool = False
+    observed_outcome_after_cancel: NlqRunObservation | None = None
 
     def event(self, kind: str, detail: str = "") -> RunRecord:
         """This record with one appended event, bounded by :data:`MAX_EVENTS`."""
@@ -259,24 +273,45 @@ class RunRecord(BaseModel):
         )
         return self.model_copy(update={"events": (*self.events, entry)[-MAX_EVENTS:]})
 
-    def finish(
-        self, state: str, *, error_code: str | None = None, error_message: str | None = None
+    def settle(
+        self, phase: RunPhase, *, error_code: str | None = None, error_message: str | None = None
     ) -> RunRecord:
-        """This record in a terminal state."""
+        """This record moving to *phase*, unless it already holds a terminal one.
+
+        The terminal phases are mutually exclusive and sticky (see
+        :class:`~rhosocial.nlq.contracts.run.RunTransitions`), so a repeated or
+        late change answers the phase the run already has instead of raising.
+        """
+        settled = RunTransitions.settle(self.phase, phase)
+        if settled is self.phase:
+            return self
         return self.model_copy(
             update={
-                "state": state,
+                "phase": settled,
                 "error_code": error_code,
                 "error_message": error_message[:2_000] if error_message else None,
                 "finished_at": datetime.now(timezone.utc),
             }
         )
 
+    def observe(self, observation: NlqRunObservation) -> RunRecord:
+        """This record with the late outcome a stopped run recorded beside it.
+
+        A run that is not stopped has no late outcome: its own result is its
+        state, not an observation. The first observation wins, because a run has
+        exactly one executor.
+        """
+        if not self.phase.stopped:
+            raise ValueError("only a stopped run records an outcome observed afterwards")
+        if self.observed_outcome_after_cancel is not None:
+            return self
+        return self.model_copy(update={"observed_outcome_after_cancel": observation})
+
     def status(self) -> RunStatus:
         """The surface's status view."""
         return RunStatus(
             run_id=self.run_id,
-            state=self.state,  # type: ignore[arg-type]
+            state=self.phase.value,
             source=self.source,
             plan_hash=self.plan_hash,
             prepared_ref=self.prepared_ref,
@@ -353,6 +388,7 @@ class NlqRunService:
         layouts: LayoutProvider | None = None,
         prepared: PreparedStore | None = None,
         runs: RunLog | None = None,
+        live: LiveRuns | None = None,
         chat: AsyncChatPort | None = None,
         model: str | None = None,
         max_output_tokens: int = 2_048,
@@ -365,6 +401,7 @@ class NlqRunService:
         self._layouts: LayoutProvider = layouts if layouts is not None else UndeclaredLayouts()
         self._prepared = prepared if prepared is not None else PreparedStore()
         self._runs = runs if runs is not None else RunLog()
+        self._live = live if live is not None else LiveRuns()
         self._chat = chat
         self._model = model
         self._max_output_tokens = max_output_tokens
@@ -385,6 +422,11 @@ class NlqRunService:
     @property
     def runs(self) -> RunLog:
         return self._runs
+
+    @property
+    def live(self) -> LiveRuns:
+        """The runs this process is executing right now (cancellation's reach)."""
+        return self._live
 
     # ---- dry run ------------------------------------------------------------
 
@@ -654,10 +696,65 @@ class NlqRunService:
             plan_hash=plan.content_hash(),
             prepared_ref=preparation.prepared_ref,
             template_id=preparation.template_id,
-            state="running",
+            phase=RunPhase.RUNNING,
             submitted_at=datetime.now(timezone.utc),
         ).event("prepared", "the preparation still compiles to the same content")
         self._runs.open(run, idempotency_key=request.idempotency_key)
+        live = self._live.enter(run.run_id)
+        try:
+            stopped = self._runs.by_id(run.run_id)
+            if stopped is not None and stopped.phase.terminal:
+                # A cancel request can arrive between the open and the
+                # statement: an already stopped run never starts its statement.
+                return self.ticket(stopped, plan)
+            result = await self.run_statement(descriptor, catalog, preparation, plan)
+        except asyncio.CancelledError:
+            cancelled = self.stop(run.run_id)
+            if live.requested and cancelled is not None:
+                return self.ticket(cancelled, plan)
+            raise
+        except Exception as exc:  # noqa: BLE001 - recorded on the run, then typed
+            failed = self.outcome(
+                run.run_id,
+                phase=RunPhase.FAILED,
+                kind="failed",
+                detail=type(exc).__name__,
+                error_code=type(exc).__name__,
+                error_message=str(exc),
+            )
+            if failed.phase is not RunPhase.FAILED:
+                # The run was stopped while the statement was failing: its own
+                # phase answers the caller, and the failure is an observation.
+                return self.ticket(failed, plan)
+            raise self.unavailable(failed) from exc
+        finally:
+            self._live.exit(run.run_id, live)
+        completed = self.outcome(
+            run.run_id,
+            phase=RunPhase.COMPLETED,
+            kind="executed",
+            detail=f"{result.row_count} rows",
+            columns=result.columns,
+            rows=result.rows,
+            row_count=result.row_count,
+            truncated=result.truncated,
+        )
+        return self.ticket(completed, plan)
+
+    async def run_statement(
+        self,
+        descriptor: SourceDescriptor,
+        catalog: SemanticCatalog,
+        preparation: Preparation,
+        plan: ExpressionPlan,
+    ) -> QueryResult:
+        """Run the compiled statement on one read-only session of its source.
+
+        The session is opened for this operation and closed in ``finally``,
+        cancelled or not: a cancelled ``await`` reaches the driver, so the
+        connection is the thing that is aborted, and a leaked connection would
+        outlive the run that asked for it.
+        """
         session = await self._sources.open(preparation.source)
         try:
             snapshot = await self.schema_snapshot(
@@ -669,32 +766,91 @@ class NlqRunService:
                 max_rows=descriptor.max_rows or 1_000,
                 statement_timeout_seconds=float(descriptor.timeout_seconds),
             )
-            result = await executor.execute(plan)
-        except Exception as exc:  # noqa: BLE001 - recorded on the run, then typed
-            failed = run.event("failed", type(exc).__name__).finish(
-                "failed",
-                error_code=type(exc).__name__,
-                error_message=str(exc),
-            )
-            self._runs.store(failed)
-            raise self.unavailable(failed) from exc
+            return await executor.execute(plan)
         finally:
+            await self.release(session)
+
+    async def release(self, session: AsyncSourceSession) -> None:
+        """Disconnect one source session; the run's outcome decides, not the close."""
+        try:
             await session.close()
-        completed = self._runs.store(
-            run.event("executed", f"{result.row_count} rows")
-            .model_copy(
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001 - the run's outcome decides, not the close
+            return
+
+    def outcome(
+        self,
+        run_id: str,
+        *,
+        phase: RunPhase,
+        kind: str,
+        detail: str = "",
+        error_code: str | None = None,
+        error_message: str | None = None,
+        columns: tuple[str, ...] = (),
+        rows: tuple[dict[str, object], ...] = (),
+        row_count: int = 0,
+        truncated: bool = False,
+    ) -> RunRecord:
+        """Apply one executor outcome, or record it as a late one.
+
+        A run whose phase is already terminal was stopped while its statement
+        was in flight: the executor's result is then an **observation** beside
+        the run (state, counts, reason), never a transition -- and a stopped run
+        never carries rows, because its caller was never going to receive them.
+        """
+        record = self._runs.by_id(run_id)
+        if record is None:
+            raise RunNotFoundError("no such run", details={"run_id": run_id})
+        if record.phase.stopped:
+            completed = phase is RunPhase.COMPLETED
+            observation = NlqRunObservation(
+                outcome=(RunOutcomePhase.COMPLETED if completed else RunOutcomePhase.FAILED),
+                observed_at=datetime.now(timezone.utc),
+                row_count=row_count,
+                truncated=truncated,
+                error_code=None if completed else (error_code or "statement_after_cancel"),
+                error_message=None if completed else error_message,
+            )
+            detail = (
+                f"completed after the run was stopped: {row_count} rows"
+                if completed
+                else f"failed after the run was stopped: {error_code or 'error'}"
+            )
+            return self._runs.store(
+                record.observe(observation).event("observed_after_cancel", detail)
+            )
+        entry = record.event(kind, detail)
+        if phase is RunPhase.COMPLETED:
+            entry = entry.model_copy(
                 update={
-                    "columns": result.columns,
-                    "rows": result.rows,
-                    "row_count": result.row_count,
-                    "truncated": result.truncated,
+                    "columns": columns,
+                    "rows": rows,
+                    "row_count": row_count,
+                    "truncated": truncated,
                 }
             )
-            .finish("completed")
+        return self._runs.store(
+            entry.settle(phase, error_code=error_code, error_message=error_message)
         )
+
+    def stop(self, run_id: str, *, detail: str = "") -> RunRecord | None:
+        """Settle one run as cancelled; an already terminal run keeps its phase."""
+        record = self._runs.by_id(run_id)
+        if record is None:
+            return None
+        if record.phase.terminal:
+            return record
+        stopped = record.event("cancelled", detail).settle(RunPhase.CANCELLED)
+        return self._runs.store(stopped)
+
+    @classmethod
+    def ticket(cls, record: RunRecord, plan: ExpressionPlan) -> ExecutionTicket:
+        """The ticket of one run; the run's own state answers how it ended."""
         return ExecutionTicket(
-            run_id=completed.run_id,
-            plan_hash=completed.plan_hash or plan.content_hash(),
+            run_id=record.run_id,
+            plan_hash=record.plan_hash or plan.content_hash(),
             replayed=False,
         )
 
@@ -742,15 +898,31 @@ class NlqRunService:
         *,
         is_admin: bool,
     ) -> RunCancelled:
-        """Ask one run to stop; a finished run comes back unchanged."""
+        """Stop one run, and make sure the stop reaches the statement.
+
+        The run is settled as cancelled **before** the in-flight task is
+        cancelled: a statement that finishes between the two steps then finds a
+        terminal run and records a late outcome instead of overwriting it.
+        Cancelling a terminal run is a no-op that reports its phase.
+        """
         record = self.visible_run(
             RunQueryInput(run_id=request.run_id), principal, is_admin=is_admin
         )
-        terminal = {"completed", "failed", "cancelled", "expired"}
-        if record.state in terminal:
-            return RunCancelled(run_id=record.run_id, state=record.state, cancelled=False)  # type: ignore[arg-type]
-        stopped = self._runs.store(record.event("cancelled").finish("cancelled"))
-        return RunCancelled(run_id=stopped.run_id, state="cancelled", cancelled=True)
+        if record.phase.terminal:
+            return RunCancelled(
+                run_id=record.run_id,
+                state=record.phase.value,
+                cancelled=False,
+            )
+        stopped = self.stop(record.run_id, detail="a caller cancelled the run")
+        if stopped is None:
+            raise RunNotFoundError("no such run", details={"run_id": record.run_id})
+        self._live.cancel(stopped.run_id)
+        return RunCancelled(
+            run_id=stopped.run_id,
+            state=stopped.phase.value,
+            cancelled=True,
+        )
 
     def visible_run(
         self,

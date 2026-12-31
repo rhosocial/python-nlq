@@ -5,11 +5,17 @@
 Everything runs in process: one SQLite source, catalog providers the test owns
 and the in-process preparation cache and run log. The run service is the
 production one.
+
+The cancellation tests hold the statement, or its connection close, in a gated
+backend: a test that cancels a run has to be able to say *when* the statement
+was in flight, and a real SQLite query is far too quick to catch.
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
+from typing import Any
 
 import pytest
 from rhosocial.activerecord.backend.impl.sqlite.backend import AsyncSQLiteBackend
@@ -34,8 +40,13 @@ from rhosocial.nlq.contracts.errors import (
 )
 from rhosocial.nlq.contracts.principal import PrincipalKey
 from rhosocial.nlq.contracts.semantics import SemanticCatalog
-from rhosocial.nlq.services.runs import NlqRunService, PreparedStore
-from rhosocial.nlq.services.sources import AsyncSourceSession, SourceDescriptor, SourceDirectory
+from rhosocial.nlq.services.runs import NlqRunService, PreparedStore, RunLog
+from rhosocial.nlq.services.sources import (
+    AsyncSourceProvider,
+    AsyncSourceSession,
+    SourceDescriptor,
+    SourceDirectory,
+)
 
 PRINCIPAL = PrincipalKey(issuer="https://id.example", subject="user-1")
 OTHER = PrincipalKey(issuer="https://id.example", subject="user-2")
@@ -144,6 +155,96 @@ class FakeSourceProvider:
         return AsyncSourceSession(backend)
 
 
+class Gates:
+    """The rendezvous a test uses to hold one statement or one connection close."""
+
+    def __init__(self) -> None:
+        self.statement_started = asyncio.Event()
+        self.statement_gate = asyncio.Event()
+        self.close_started = asyncio.Event()
+        self.close_gate = asyncio.Event()
+        #: Whether the driver call itself was cancelled while it waited.
+        self.statement_cancelled = False
+        #: How many statements reached the driver.
+        self.statements = 0
+        self.closed = 0
+
+
+class GatedSQLiteBackend(AsyncSQLiteBackend):
+    """An async backend that can hold its statement, or the close after it.
+
+    Only the *plan* statement arrives here: introspection runs through the
+    backend's own pragma executor, so a gate on ``execute`` is a gate on the
+    query the run is actually executing.
+    """
+
+    def __init__(
+        self,
+        *,
+        connection_config: SQLiteConnectionConfig,
+        gates: Gates,
+        hold_statement: bool = False,
+        hold_close: bool = False,
+    ) -> None:
+        super().__init__(connection_config=connection_config)
+        self._gates = gates
+        self._hold_statement = hold_statement
+        self._hold_close = hold_close
+        self._ran = False
+
+    async def execute(self, sql: str, params: Any = None, *, options: Any = None) -> Any:
+        self._ran = True
+        if self._hold_statement:
+            self._gates.statement_started.set()
+            try:
+                await self._gates.statement_gate.wait()
+            except asyncio.CancelledError:
+                self._gates.statement_cancelled = True
+                raise
+        self._gates.statements += 1
+        return await super().execute(sql, params, options=options)
+
+    async def disconnect(self) -> None:
+        if self._ran and self._hold_close:
+            self._gates.close_started.set()
+            await self._gates.close_gate.wait()
+        self._gates.closed += 1
+        await super().disconnect()
+
+
+class GatedSourceProvider(FakeSourceProvider):
+    """The same one source, whose backend holds a statement or its close."""
+
+    def __init__(
+        self,
+        *,
+        database: str,
+        gates: Gates,
+        hold_statement: bool = False,
+        hold_close: bool = False,
+    ) -> None:
+        super().__init__(database=database)
+        self.gates = gates
+        self._hold_statement = hold_statement
+        self._hold_close = hold_close
+
+    async def open(self, source: str) -> AsyncSourceSession:
+        await self.descriptor(source)
+        if not self.configured:
+            raise SourceNotConfiguredError(
+                "the source has no connection configured yet", details={"source": source}
+            )
+        backend = GatedSQLiteBackend(
+            connection_config=SQLiteConnectionConfig(database=self.database),
+            gates=self.gates,
+            hold_statement=self._hold_statement,
+            hold_close=self._hold_close,
+        )
+        await backend.connect()
+        self.opened += 1
+        return AsyncSourceSession(backend)
+
+
 def features(**overrides) -> QueryDraft:
     data: dict[str, object] = {
         "entity": "order",
@@ -160,12 +261,18 @@ def service(
     snapshots: dict[str, SemanticCatalog] | None = None,
     configured: bool = True,
     prepared: PreparedStore | None = None,
+    runs: RunLog | None = None,
+    provider: AsyncSourceProvider | None = None,
 ) -> NlqRunService:
-    provider = FakeSourceProvider(database=target_database, configured=configured)
+    source = (
+        provider
+        if provider is not None
+        else FakeSourceProvider(database=target_database, configured=configured)
+    )
     catalogs = FakeCatalogProvider(
         snapshots if snapshots is not None else {VERSION: catalog(), LATER: catalog()}
     )
-    return NlqRunService(provider, catalogs, prepared=prepared)
+    return NlqRunService(source, catalogs, prepared=prepared, runs=runs)
 
 
 def dry_run_request(**overrides) -> DryRunInput:
@@ -429,3 +536,111 @@ async def test_an_unknown_run_is_a_typed_refusal(target_database: str) -> None:
     runs = service(target_database)
     with pytest.raises(RunNotFoundError):
         await runs.status(RunQueryInput(run_id="nope"), PRINCIPAL, is_admin=False)
+
+
+# ---- cancellation ------------------------------------------------------------
+
+
+async def test_cancel_reaches_the_statement_and_the_run_stays_cancelled(
+    target_database: str,
+) -> None:
+    """A cancel cancels the task that awaits the driver, and it stays cancelled."""
+    gates = Gates()
+    runs = service(
+        target_database,
+        provider=GatedSourceProvider(database=target_database, gates=gates, hold_statement=True),
+    )
+    preparation = await runs.dry_run(dry_run_request(), PRINCIPAL)
+    running = asyncio.create_task(
+        runs.execute(ExecuteInput(plan_hash=preparation.plan_hash or ""), PRINCIPAL)
+    )
+    await gates.statement_started.wait()
+    (run_id,) = runs.live.live_ids
+    cancelled = await runs.cancel(CancelInput(run_id=run_id), PRINCIPAL, is_admin=False)
+    assert cancelled.cancelled is True
+    assert cancelled.state == "cancelled"
+    # The statement was actually cancelled: the task ends cancelled, not the run
+    # it was executing, and the session that held the query is closed.
+    ticket = await running
+    assert ticket.run_id == run_id
+    # The cancellation reached the driver call itself: the statement never ran.
+    assert gates.statement_cancelled is True
+    assert gates.statements == 0
+    status = await runs.status(RunQueryInput(run_id=run_id), PRINCIPAL, is_admin=False)
+    assert status.state == "cancelled"
+    events = await runs.events(RunQueryInput(run_id=run_id), PRINCIPAL, is_admin=False)
+    assert [entry.kind for entry in events.events] == ["prepared", "cancelled"]
+    # A cancelled run never answers rows to its caller.
+    result = await runs.result(RunQueryInput(run_id=run_id), PRINCIPAL, is_admin=False)
+    assert result.rows == () and result.row_count == 0
+    assert runs.live.live_ids == ()
+
+
+async def test_a_late_outcome_never_overwrites_a_cancelled_run(target_database: str) -> None:
+    """A second service instance cancels; the executor records an observation.
+
+    This is the walkthrough finding: the cancel arrived from another process,
+    where no live task exists to interrupt, so the statement finished normally.
+    The run stays cancelled and the outcome is a typed observation beside it --
+    never a state the statement can flip back.
+    """
+    gates = Gates()
+    log = RunLog()
+    first = service(
+        target_database,
+        runs=log,
+        provider=GatedSourceProvider(database=target_database, gates=gates, hold_close=True),
+    )
+    second = service(target_database, runs=log)
+    preparation = await first.dry_run(dry_run_request(), PRINCIPAL)
+    running = asyncio.create_task(
+        first.execute(ExecuteInput(plan_hash=preparation.plan_hash or ""), PRINCIPAL)
+    )
+    # The statement already returned its rows; the session close is the last
+    # await before the outcome would have been recorded.
+    await gates.close_started.wait()
+    (run_id,) = first.live.live_ids
+    cancelled = await second.cancel(CancelInput(run_id=run_id), PRINCIPAL, is_admin=False)
+    assert cancelled.cancelled is True
+    assert cancelled.state == "cancelled"
+    gates.close_gate.set()
+    ticket = await running
+    assert ticket.run_id == run_id
+    status = await first.status(RunQueryInput(run_id=run_id), PRINCIPAL, is_admin=False)
+    assert status.state == "cancelled"
+    record = log.by_id(run_id)
+    assert record is not None
+    observation = record.observed_outcome_after_cancel
+    assert observation is not None
+    assert observation.outcome.value == "completed"
+    assert observation.row_count == 3
+    events = await first.events(RunQueryInput(run_id=run_id), PRINCIPAL, is_admin=False)
+    assert "observed_after_cancel" in [entry.kind for entry in events.events]
+    result = await first.result(RunQueryInput(run_id=run_id), PRINCIPAL, is_admin=False)
+    assert result.rows == () and result.row_count == 0
+
+
+async def test_cancel_is_idempotent_and_reports_the_terminal_phase(target_database: str) -> None:
+    """Cancelling twice, or a terminal run, reports its phase and changes nothing."""
+    gates = Gates()
+    runs = service(
+        target_database,
+        provider=GatedSourceProvider(database=target_database, gates=gates, hold_statement=True),
+    )
+    preparation = await runs.dry_run(dry_run_request(), PRINCIPAL)
+    running = asyncio.create_task(
+        runs.execute(ExecuteInput(plan_hash=preparation.plan_hash or ""), PRINCIPAL)
+    )
+    await gates.statement_started.wait()
+    (run_id,) = runs.live.live_ids
+    first = await runs.cancel(CancelInput(run_id=run_id), PRINCIPAL, is_admin=False)
+    second = await runs.cancel(CancelInput(run_id=run_id), PRINCIPAL, is_admin=False)
+    assert first.cancelled is True
+    assert second.cancelled is False
+    assert second.state == "cancelled"
+    await running
+    third = await runs.cancel(CancelInput(run_id=run_id), PRINCIPAL, is_admin=False)
+    assert third.cancelled is False
+    assert third.state == "cancelled"
+    events = await runs.events(RunQueryInput(run_id=run_id), PRINCIPAL, is_admin=False)
+    assert [entry.kind for entry in events.events] == ["prepared", "cancelled"]
