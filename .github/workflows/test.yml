@@ -1,0 +1,84 @@
+# .github/workflows/test.yml
+#
+# The test suite, on one interpreter and in one job.
+#
+# Triggers: `main` and `release/**` run automatically on a push and on a pull
+# request. Every other branch -- a feature or a fix still under development --
+# runs by hand from the Actions tab:
+#
+#     gh workflow run test.yml --ref <branch>
+#
+# Dependency sources: requirements-ci.txt pins the sibling branches this
+# package is written against and lists the test tools. The two steps after it
+# install llm-center and this package itself, each with `--no-deps`.
+#
+# That `--no-deps` is deliberate, not laziness. llm-center's own metadata pins
+# `rhosocial-agentplane @ ...@main`, while this package imports the framework's
+# `feature/task-space` line, and pip re-resolves the metadata of an installed
+# dependency: with both pins in one resolution pip answers
+# `ResolutionImpossible`. Installing llm-center without its dependencies makes
+# its pin inert, and everything it really needs (pydantic, httpx through
+# agentplane's `[mcp]` extra, webui, user) is already installed by then. The
+# package itself is installed the same way because its dependency list names
+# llm-center, which is exactly the metadata that conflicts.
+#
+# No database service container. The suite is in-process SQLite: the
+# operational store and the target database are both files in a tmp directory,
+# and no test reaches the network. The two PostgreSQL walkthroughs are opt-in
+# on NLQ_TEST_POSTGRES_* and read the tracker's database, so they skip here
+# (`-ra` in the run below reports them rather than hiding them).
+
+name: Test
+
+on:
+  push:
+    branches:
+      - main
+      - 'release/**'
+  pull_request:
+    branches:
+      - main
+      - 'release/**'
+  workflow_dispatch:
+
+concurrency:
+  # A newer push supersedes an in-flight run: the old one would be testing code
+  # that no longer exists.
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Python 3.14 on ubuntu-latest
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out this repository
+        uses: actions/checkout@v6
+
+      - name: Set up Python 3.14
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.14'
+          cache: pip
+          cache-dependency-path: requirements-ci.txt
+
+      - name: Install the pinned sibling branches and the test tools
+        run: python -m pip install -r requirements-ci.txt
+
+      - name: Install llm-center without its own sibling pins
+        run: >-
+          python -m pip install --no-deps
+          "rhosocial-llm-center @ git+https://github.com/rhosocial/python-llm-center.git@feature/task-space"
+
+      - name: Install this package
+        # --no-deps for the same reason as the step above: the package's own
+        # dependency list names llm-center, and llm-center's metadata is what
+        # conflicts with the agentplane pin.
+        run: python -m pip install --no-deps -e .
+
+      - name: Run the suite
+        run: python -m pytest tests -q -ra -p no:warnings
