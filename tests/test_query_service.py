@@ -1,37 +1,39 @@
 # tests/test_query_service.py
 
-"""Query execution: generation, read-only execution, recording and replay."""
+"""Query execution: draft parse, read-only run, recording and replay."""
 
 from __future__ import annotations
 
 import pytest
 
+from rhosocial.nlq.contracts.clarification import DraftField, DraftFilter, QueryDraft
 from rhosocial.nlq.contracts.connection import (
     ConnectionRegistration,
     ConnectionSettings,
 )
 from rhosocial.nlq.contracts.errors import ConnectionDisabledError, QueryGenerationFailedError
-from rhosocial.nlq.contracts.plan import QueryPlan
 from rhosocial.nlq.contracts.query import (
     NamedQueryRegistration,
     QueryDefinition,
     QueryRequest,
 )
+from rhosocial.nlq.contracts.semantics import ActivateInput, ReviewInput, SuggestionInput
 from rhosocial.nlq.models.module import AsyncNlqStorageModule, NlqStorageModule
 from rhosocial.nlq.models.records import AsyncNlqExecutionRecord, NlqExecutionRecord
 from rhosocial.nlq.services.connections import ConnectionService
 from rhosocial.nlq.services.connections_async import AsyncConnectionService
 from rhosocial.nlq.services.queries import QueryService
 from rhosocial.nlq.services.queries_async import AsyncQueryService
+from rhosocial.nlq.services.semantics import SemanticService
 from rhosocial.nlq.storage.cipher import CredentialCipher
 from support import (
     PRINCIPAL,
     FakeAsyncProvider,
     FakeProvider,
     async_chat_service,
-    invalid_plan_answer,
+    invalid_draft_answer,
     sync_chat_service,
-    valid_plan_answer,
+    valid_draft_answer,
 )
 
 
@@ -43,6 +45,22 @@ def registration(target_database: str) -> ConnectionRegistration:
     )
 
 
+def publish_catalog(connections: ConnectionService, storage: NlqStorageModule) -> None:
+    """Suggest, review and publish the catalog of the registered target."""
+    semantics = SemanticService(connections, storage)
+    draft = semantics.suggest(SuggestionInput(connection="warehouse"), PRINCIPAL)
+    semantics.review(
+        ReviewInput(
+            connection="warehouse",
+            version=draft.version,
+            entity=draft.entities[0].name,
+            decision="approve",
+        ),
+        PRINCIPAL,
+    )
+    semantics.activate(ActivateInput(connection="warehouse", version=draft.version), PRINCIPAL)
+
+
 def sync_query_service(
     storage: NlqStorageModule,
     cipher: CredentialCipher,
@@ -51,6 +69,7 @@ def sync_query_service(
 ) -> QueryService:
     connections = ConnectionService(storage, cipher)
     connections.register(registration(target_database))
+    publish_catalog(connections, storage)
     return QueryService(connections, sync_chat_service(provider), storage)
 
 
@@ -62,7 +81,28 @@ async def async_query_service(
 ) -> AsyncQueryService:
     connections = AsyncConnectionService(storage, cipher)
     await connections.register(registration(target_database))
+    await _async_publish(connections, storage)
     return AsyncQueryService(connections, async_chat_service(provider), storage)
+
+
+async def _async_publish(connections: AsyncConnectionService, storage: AsyncNlqStorageModule):
+    from rhosocial.nlq.services.semantics_async import AsyncSemanticService
+
+    semantics = AsyncSemanticService(connections, storage)
+    draft = await semantics.suggest(SuggestionInput(connection="warehouse"), PRINCIPAL)
+    await semantics.review(
+        ReviewInput(
+            connection="warehouse",
+            version=draft.version,
+            entity=draft.entities[0].name,
+            decision="approve",
+        ),
+        PRINCIPAL,
+    )
+    await semantics.activate(
+        ActivateInput(connection="warehouse", version=draft.version), PRINCIPAL
+    )
+    return semantics
 
 
 def execution_by_key(storage: NlqStorageModule, key: str) -> NlqExecutionRecord:
@@ -77,13 +117,13 @@ def test_query_happy_path_records_one_execution(
     cipher: CredentialCipher,
     target_database: str,
 ) -> None:
-    provider = FakeProvider([valid_plan_answer()])
+    provider = FakeProvider([valid_draft_answer()])
     service = sync_query_service(storage, cipher, provider, target_database)
     answer = service.query(
         QueryRequest(question="list orders", connection="warehouse", idempotency_key="k1"),
         PRINCIPAL,
     )
-    assert answer.columns == ("id",)
+    assert answer.columns == ("status",)
     assert answer.row_count == 3
     assert answer.truncated is False
     assert answer.replayed is False
@@ -101,9 +141,11 @@ def test_query_happy_path_records_one_execution(
     assert record.cost_amount > 0
     assert record.principal_subject == PRINCIPAL.subject
     assert record.connection_id > 0
-    # The stored plan is the validated AST, never SQL text.
-    assert record.plan["table"] == "orders"
+    # The stored artifact is the linked semantic request, never SQL text.
+    assert record.plan["entity"] == "order"
+    assert record.plan["dimensions"] == ["status"]
     assert "SELECT" not in str(record.plan)
+    assert "status" in str(record.plan)
 
 
 def test_idempotent_replay_returns_the_recorded_execution(
@@ -111,7 +153,7 @@ def test_idempotent_replay_returns_the_recorded_execution(
     cipher: CredentialCipher,
     target_database: str,
 ) -> None:
-    provider = FakeProvider([valid_plan_answer()])
+    provider = FakeProvider([valid_draft_answer()])
     service = sync_query_service(storage, cipher, provider, target_database)
     request = QueryRequest(
         question="list orders", connection="warehouse", idempotency_key="same-key"
@@ -130,7 +172,7 @@ def test_disabled_connection_is_refused_without_calling_the_model(
     cipher: CredentialCipher,
     target_database: str,
 ) -> None:
-    provider = FakeProvider([valid_plan_answer()])
+    provider = FakeProvider([valid_draft_answer()])
     service = sync_query_service(storage, cipher, provider, target_database)
     service.connections.disable("warehouse")
     with pytest.raises(ConnectionDisabledError):
@@ -141,12 +183,12 @@ def test_disabled_connection_is_refused_without_calling_the_model(
     assert provider.calls == []
 
 
-def test_invalid_plan_is_refused_and_recorded_as_failed(
+def test_an_unparseable_question_is_refused_and_recorded_as_failed(
     storage: NlqStorageModule,
     cipher: CredentialCipher,
     target_database: str,
 ) -> None:
-    provider = FakeProvider([invalid_plan_answer(), invalid_plan_answer()])
+    provider = FakeProvider([invalid_draft_answer(), invalid_draft_answer()])
     service = sync_query_service(storage, cipher, provider, target_database)
     with pytest.raises(QueryGenerationFailedError):
         service.query(
@@ -191,28 +233,22 @@ def test_a_write_statement_is_refused_by_the_contract() -> None:
     with pytest.raises(ValueError):
         QueryDefinition(kind="admin_sql", statement="SELECT 1; DROP TABLE orders")
     with pytest.raises(ValueError):
-        QueryDefinition(kind="plan")
+        QueryDefinition(kind="features")
 
 
-def test_named_plan_executes_without_the_model(
+def test_named_features_execute_without_the_model(
     storage: NlqStorageModule,
     cipher: CredentialCipher,
     target_database: str,
 ) -> None:
     provider = FakeProvider([])
     service = sync_query_service(storage, cipher, provider, target_database)
-    plan = QueryPlan.model_validate(
-        {
-            "table": "orders",
-            "selects": [{"column": {"table": "orders", "column": "id"}}],
-            "limit": 2,
-        }
-    )
+    features = QueryDraft(entity="order", fields=(DraftField(name="status"),), limit=2)
     service.register_query(
         NamedQueryRegistration(
             name="first-two",
             connection="warehouse",
-            definition=QueryDefinition(kind="plan", plan=plan),
+            definition=QueryDefinition(kind="features", features=features),
         ),
         PRINCIPAL,
     )
@@ -221,24 +257,23 @@ def test_named_plan_executes_without_the_model(
     assert provider.calls == []
 
 
-def test_a_named_plan_is_validated_against_the_target(
+def test_a_named_request_is_assessed_against_the_target(
     storage: NlqStorageModule,
     cipher: CredentialCipher,
     target_database: str,
 ) -> None:
     provider = FakeProvider([])
     service = sync_query_service(storage, cipher, provider, target_database)
-    plan = QueryPlan.model_validate(
-        {
-            "table": "orders",
-            "selects": [{"column": {"table": "orders", "column": "missing"}}],
-        }
+    features = QueryDraft(
+        entity="order",
+        fields=(DraftField(name="status"),),
+        filters=(DraftFilter(field="status", operator="eq", value=1),),
     )
     service.register_query(
         NamedQueryRegistration(
             name="broken",
             connection="warehouse",
-            definition=QueryDefinition(kind="plan", plan=plan),
+            definition=QueryDefinition(kind="features", features=features),
         ),
         PRINCIPAL,
     )
@@ -252,7 +287,7 @@ async def test_async_query_happy_path_records_one_execution(
     cipher: CredentialCipher,
     target_database: str,
 ) -> None:
-    provider = FakeAsyncProvider([valid_plan_answer()])
+    provider = FakeAsyncProvider([valid_draft_answer()])
     service = await async_query_service(async_storage, cipher, provider, target_database)
     answer = await service.query(
         QueryRequest(question="list orders", connection="warehouse", idempotency_key="a1"),
@@ -277,7 +312,7 @@ async def test_async_replay_skips_the_model(
     cipher: CredentialCipher,
     target_database: str,
 ) -> None:
-    provider = FakeAsyncProvider([valid_plan_answer()])
+    provider = FakeAsyncProvider([valid_draft_answer()])
     service = await async_query_service(async_storage, cipher, provider, target_database)
     request = QueryRequest(question="list orders", connection="warehouse", idempotency_key="again")
     first = await service.query(request, PRINCIPAL)
@@ -292,7 +327,7 @@ async def test_async_disabled_connection_is_refused(
     cipher: CredentialCipher,
     target_database: str,
 ) -> None:
-    provider = FakeAsyncProvider([valid_plan_answer()])
+    provider = FakeAsyncProvider([valid_draft_answer()])
     service = await async_query_service(async_storage, cipher, provider, target_database)
     await service.connections.disable("warehouse")
     with pytest.raises(ConnectionDisabledError):

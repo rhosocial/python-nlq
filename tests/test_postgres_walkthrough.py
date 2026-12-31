@@ -14,16 +14,21 @@ from __future__ import annotations
 import os
 from collections.abc import Iterator
 from dataclasses import dataclass
-from typing import ClassVar
+from typing import Any, ClassVar
 
 import pytest
 from rhosocial.activerecord.backend.impl.postgres.backend import PostgresBackend
 from rhosocial.activerecord.backend.impl.postgres.config import PostgresConnectionConfig
 
-from rhosocial.nlq.contracts.plan import QueryPlan
+from rhosocial.nlq.benchmark.semantics import DatasetCatalog
+from rhosocial.nlq.contracts.clarification import FieldOrder, LinkedMeasure, LinkedQuery
+from rhosocial.nlq.contracts.plan import ExpressionPlan
 from rhosocial.nlq.contracts.schema import SchemaSnapshot
+from rhosocial.nlq.contracts.semantics import SemanticCatalog
 from rhosocial.nlq.engine.executor import PlanExecutor
 from rhosocial.nlq.engine.introspection import SchemaIntrospector
+from rhosocial.nlq.engine.validator import PlanInvalidError
+from rhosocial.nlq.generation.compiler import PlanCompiler
 
 
 @dataclass(frozen=True)
@@ -108,6 +113,34 @@ def executor(backend: PostgresBackend, snapshot: SchemaSnapshot) -> PlanExecutor
     )
 
 
+@pytest.fixture(scope="module")
+def catalog(snapshot: SchemaSnapshot) -> SemanticCatalog:
+    """The walked schema as the one catalog this walkthrough links against.
+
+    A walkthrough owns its database, so it derives the catalog from the
+    introspected snapshot -- the names are unchanged, and every column is a
+    field of its table's entity.
+    """
+    return DatasetCatalog.of(snapshot)
+
+
+def plan(
+    backend: PostgresBackend,
+    catalog: SemanticCatalog,
+    snapshot: SchemaSnapshot,
+    linked: LinkedQuery,
+) -> ExpressionPlan:
+    """Compile one linked request against the walked schema."""
+    return PlanCompiler(
+        backend.dialect,
+        catalog,
+        snapshot,
+        source="walkthrough",
+        catalog_version="1",
+        max_rows=50,
+    ).compile(linked)
+
+
 def test_snapshot_covers_the_tracker_tables(snapshot: SchemaSnapshot) -> None:
     assert len(snapshot.tables) >= 50
     assert "ghat_repositories" in snapshot.table_names()
@@ -122,41 +155,38 @@ def test_snapshot_covers_the_tracker_tables(snapshot: SchemaSnapshot) -> None:
     assert repositories.column("is_private").kind == "boolean"  # type: ignore[union-attr]
 
 
-def test_count_repositories(executor: PlanExecutor) -> None:
-    plan = QueryPlan.model_validate(
-        {
-            "table": "ghat_repositories",
-            "selects": [
-                {
-                    "column": {"table": "ghat_repositories", "column": "id"},
-                    "aggregate": "count",
-                    "alias": "repositories",
-                }
-            ],
-            "limit": 10,
-        }
+def test_count_repositories(
+    backend: PostgresBackend,
+    executor: PlanExecutor,
+    snapshot: SchemaSnapshot,
+    catalog: SemanticCatalog,
+) -> None:
+    linked = LinkedQuery(
+        entity="ghat_repositories",
+        measures=(LinkedMeasure(name="id", aggregation="count"),),
+        limit=10,
     )
-    result = executor.execute(plan)
-    assert result.columns == ("repositories",)
+    result = executor.execute(plan(backend, catalog, snapshot, linked))
+    assert result.columns == ("id",)
     assert result.row_count == 1
-    assert isinstance(result.rows[0]["repositories"], int)
+    assert isinstance(result.rows[0]["id"], int)
     assert result.truncated is False
     assert result.elapsed_ms >= 0
 
 
-def test_recent_jobs_ordered_by_id(executor: PlanExecutor) -> None:
-    plan = QueryPlan.model_validate(
-        {
-            "table": "ghat_jobs",
-            "selects": [
-                {"column": {"table": "ghat_jobs", "column": "id"}},
-                {"column": {"table": "ghat_jobs", "column": "github_job_id"}},
-            ],
-            "order_by": [{"column": {"table": "ghat_jobs", "column": "id"}, "direction": "desc"}],
-            "limit": 5,
-        }
+def test_recent_jobs_ordered_by_id(
+    backend: PostgresBackend,
+    executor: PlanExecutor,
+    snapshot: SchemaSnapshot,
+    catalog: SemanticCatalog,
+) -> None:
+    linked = LinkedQuery(
+        entity="ghat_jobs",
+        dimensions=("id", "github_job_id"),
+        order_by=(FieldOrder(field="id", direction="desc"),),
+        limit=5,
     )
-    result = executor.execute(plan)
+    result = executor.execute(plan(backend, catalog, snapshot, linked))
     assert result.columns == ("id", "github_job_id")
     assert result.row_count <= 5
     ids = [row["id"] for row in result.rows]
@@ -164,60 +194,43 @@ def test_recent_jobs_ordered_by_id(executor: PlanExecutor) -> None:
     assert ids == sorted(ids, reverse=True)
 
 
-def test_join_run_to_repository(executor: PlanExecutor) -> None:
-    plan = QueryPlan.model_validate(
-        {
-            "table": "ghat_workflow_runs",
-            "selects": [
-                {"column": {"table": "ghat_workflow_runs", "column": "id"}},
-                {
-                    "column": {"table": "ghat_repositories", "column": "id"},
-                    "alias": "repository_id",
-                },
-                {"column": {"table": "ghat_repositories", "column": "full_name"}},
-            ],
-            "joins": [
-                {
-                    "table": "ghat_workflows",
-                    "kind": "inner",
-                    "left": {"table": "ghat_workflows", "column": "id"},
-                    "right": {"table": "ghat_workflow_runs", "column": "workflow_id"},
-                },
-                {
-                    "table": "ghat_repositories",
-                    "kind": "left",
-                    "left": {"table": "ghat_repositories", "column": "id"},
-                    "right": {"table": "ghat_workflows", "column": "repository_id"},
-                },
-            ],
-            "order_by": [
-                {"column": {"table": "ghat_workflow_runs", "column": "id"}, "direction": "desc"}
-            ],
-            "limit": 3,
-        }
-    )
-    result = executor.execute(plan)
-    assert result.columns == ("id", "repository_id", "full_name")
-    assert result.row_count <= 3
-    for row in result.rows:
-        assert isinstance(row["id"], int)
-        assert row["repository_id"] is None or isinstance(row["repository_id"], int)
-        assert row["full_name"] is None or isinstance(row["full_name"], str)
+def test_one_entity_per_request_is_the_slice_limit(
+    snapshot: SchemaSnapshot,
+    catalog: SemanticCatalog,
+) -> None:
+    """A request names one entity: a field of another entity is not linkable."""
+    linked = LinkedQuery(entity="ghat_jobs", dimensions=("full_name",))
+    with pytest.raises(PlanInvalidError) as caught:
+        PlanCompiler(
+            _dialect_of(snapshot),
+            catalog,
+            snapshot,
+            source="walkthrough",
+            catalog_version="1",
+        ).compile(linked)
+    assert caught.value.issues[0].path == "fields[0]"
 
 
 def test_row_cap_is_hard_on_a_live_table(
-    backend: PostgresBackend, snapshot: SchemaSnapshot
+    backend: PostgresBackend,
+    snapshot: SchemaSnapshot,
+    catalog: SemanticCatalog,
 ) -> None:
     capped = PlanExecutor(backend, snapshot, max_rows=2, statement_timeout_seconds=60.0)
-    plan = QueryPlan.model_validate(
-        {
-            "table": "ghat_jobs",
-            "selects": [{"column": {"table": "ghat_jobs", "column": "id"}}],
-            "order_by": [{"column": {"table": "ghat_jobs", "column": "id"}}],
-            "limit": 10,
-        }
+    linked = LinkedQuery(
+        entity="ghat_jobs",
+        dimensions=("id",),
+        order_by=(FieldOrder(field="id", direction="asc"),),
+        limit=10,
     )
-    result = capped.execute(plan)
+    result = capped.execute(plan(backend, catalog, snapshot, linked))
     assert result.row_count <= 2
     if result.truncated:
         assert result.row_count == 2
+
+
+def _dialect_of(snapshot: SchemaSnapshot) -> Any:
+    """A dialect to compile a refusal with, when no connection is needed."""
+    from rhosocial.activerecord.backend.impl.postgres.dialect import PostgresDialect
+
+    return PostgresDialect(version=(16, 0, 0))

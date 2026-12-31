@@ -1,6 +1,6 @@
 # src/rhosocial/nlq/engine/__init__.py
 
-"""Query engine: validation, introspection, expression materialization, execution."""
+"""Query engine: validation, introspection, execution and estimation."""
 
 from __future__ import annotations
 
@@ -16,7 +16,6 @@ from .estimator import (
 )
 from .executor import PlanExecutor
 from .executor_async import AsyncPlanExecutor
-from .expression import MaterializedPlan, PlanExpressionBuilder
 from .introspection import (
     AsyncSchemaIntrospector,
     ColumnKindMapper,
@@ -32,10 +31,8 @@ __all__ = [
     "ColumnKindMapper",
     "ExplainDialect",
     "ExplainDialects",
-    "MaterializedPlan",
     "PlanEstimator",
     "PlanExecutor",
-    "PlanExpressionBuilder",
     "PlanInvalidError",
     "PlanIssue",
     "PlanValidator",

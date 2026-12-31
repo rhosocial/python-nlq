@@ -17,6 +17,7 @@ from rhosocial.nlq.contracts.errors import (
 )
 from rhosocial.nlq.contracts.job import JobLimits, JobSubmission, JobView
 from rhosocial.nlq.contracts.principal import PrincipalKey
+from rhosocial.nlq.contracts.semantics import ActivateInput, ReviewInput, SuggestionInput
 from rhosocial.nlq.models.jobs import AsyncJobRepository, JobTimes
 from rhosocial.nlq.models.module import AsyncNlqStorageModule, NlqStorageModule
 from rhosocial.nlq.models.records import AsyncNlqJobRecord, NlqJobRecord
@@ -26,13 +27,15 @@ from rhosocial.nlq.services.job_runner import AsyncJobRunner
 from rhosocial.nlq.services.jobs import JobService
 from rhosocial.nlq.services.jobs_async import AsyncJobService
 from rhosocial.nlq.services.queries_async import AsyncQueryService
+from rhosocial.nlq.services.semantics import SemanticService
+from rhosocial.nlq.services.semantics_async import AsyncSemanticService
 from rhosocial.nlq.storage.cipher import CredentialCipher
 from support import (
     PRINCIPAL,
     FakeAsyncProvider,
     async_chat_service,
-    invalid_plan_answer,
-    valid_plan_answer,
+    invalid_draft_answer,
+    valid_draft_answer,
 )
 
 OTHER = PrincipalKey(issuer="https://id.example", subject="user-2")
@@ -53,6 +56,7 @@ async def async_jobs(
 ) -> AsyncJobService:
     connections = AsyncConnectionService(storage, cipher)
     await connections.register(registration(target_database))
+    await publish_catalog(connections, storage)
     return AsyncJobService(connections, storage, cipher)
 
 
@@ -63,7 +67,44 @@ def sync_jobs(
 ) -> JobService:
     connections = ConnectionService(storage, cipher)
     connections.register(registration(target_database))
+    publish_sync_catalog(connections, storage)
     return JobService(connections, storage, cipher)
+
+
+async def publish_catalog(
+    connections: AsyncConnectionService, storage: AsyncNlqStorageModule
+) -> None:
+    """Suggest, review and publish the catalog of the registered target."""
+    semantics = AsyncSemanticService(connections, storage)
+    draft = await semantics.suggest(SuggestionInput(connection="warehouse"), PRINCIPAL)
+    await semantics.review(
+        ReviewInput(
+            connection="warehouse",
+            version=draft.version,
+            entity=draft.entities[0].name,
+            decision="approve",
+        ),
+        PRINCIPAL,
+    )
+    await semantics.activate(
+        ActivateInput(connection="warehouse", version=draft.version), PRINCIPAL
+    )
+
+
+def publish_sync_catalog(connections: ConnectionService, storage: NlqStorageModule) -> None:
+    """The synchronous twin of :func:`publish_catalog`."""
+    semantics = SemanticService(connections, storage)
+    draft = semantics.suggest(SuggestionInput(connection="warehouse"), PRINCIPAL)
+    semantics.review(
+        ReviewInput(
+            connection="warehouse",
+            version=draft.version,
+            entity=draft.entities[0].name,
+            decision="approve",
+        ),
+        PRINCIPAL,
+    )
+    semantics.activate(ActivateInput(connection="warehouse", version=draft.version), PRINCIPAL)
 
 
 def submission(question: str = "list orders") -> JobSubmission:
@@ -259,7 +300,7 @@ async def test_runner_executes_a_job_through_the_query_service(
     target_database: str,
 ) -> None:
     jobs = await async_jobs(async_storage, cipher, target_database)
-    provider = FakeAsyncProvider([valid_plan_answer()])
+    provider = FakeAsyncProvider([valid_draft_answer()])
     queries = AsyncQueryService(jobs.connections, async_chat_service(provider), async_storage)
     runner = AsyncJobRunner(jobs, queries)
     view = await jobs.submit(submission(), PRINCIPAL)
@@ -278,7 +319,7 @@ async def test_runner_records_a_failed_job(
     target_database: str,
 ) -> None:
     jobs = await async_jobs(async_storage, cipher, target_database)
-    provider = FakeAsyncProvider([invalid_plan_answer(), invalid_plan_answer()])
+    provider = FakeAsyncProvider([invalid_draft_answer(), invalid_draft_answer()])
     queries = AsyncQueryService(jobs.connections, async_chat_service(provider), async_storage)
     runner = AsyncJobRunner(jobs, queries)
     view = await jobs.submit(submission(), PRINCIPAL)
@@ -294,7 +335,7 @@ async def test_runner_loop_starts_and_stops(
     target_database: str,
 ) -> None:
     jobs = await async_jobs(async_storage, cipher, target_database)
-    provider = FakeAsyncProvider([valid_plan_answer()])
+    provider = FakeAsyncProvider([valid_draft_answer()])
     queries = AsyncQueryService(jobs.connections, async_chat_service(provider), async_storage)
     runner = AsyncJobRunner(jobs, queries, poll_interval=0.01)
     view = await jobs.submit(submission(), PRINCIPAL)

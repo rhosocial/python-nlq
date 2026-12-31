@@ -28,7 +28,7 @@ from .reference import (
     ResultNormalizer,
 )
 from .report import JsonRecord, MarkdownReport, ModelReportBuilder, WilsonScore
-from .runner import BenchmarkRunner, MeteredChatPort, MeteredUsage, PlanNormalizer
+from .runner import BenchmarkRunner, MeteredChatPort, MeteredUsage
 
 __all__ = [
     "BenchmarkCase",
@@ -48,7 +48,6 @@ __all__ = [
     "MeteredUsage",
     "ModelReport",
     "ModelReportBuilder",
-    "PlanNormalizer",
     "PreparedDataset",
     "ReadOnlySQLiteConnection",
     "ReferenceDatabase",

@@ -4,32 +4,42 @@ Natural language query service for databases, built on the RhoSocial stack:
 
 - **rhosocial-activerecord** -- schema introspection, expression building and
   execution across the ten supported backends;
-- **python-llm-center** -- the LLM capability (the model generates a validated
-  query plan, never executable SQL text);
+- **python-llm-center** -- the LLM capability (the model turns a question into a
+  semantic draft, never SQL and never a physical name);
 - **rhosocial-agentplane** -- the domain-application framework (REST, MCP, Web,
   CLI shells and the console manifest).
 
-The model never executes anything. It produces a structured query plan (a JSON
-AST over an allow-listed vocabulary); the application validates the plan against
-the introspected schema, instantiates typed ActiveRecord expressions with bound
-parameters, and executes them on a read-only connection.
+The model never executes anything and never writes a query. It produces a
+semantic draft (an entity, fields, filters, a time range, grouping, ordering and
+a limit, all by semantic name); the application links that draft to the immutable
+catalog version, **compiles it into a typed `rhosocial.activerecord` expression**
+(the dialect renders the statement), validates the expression against the
+introspected schema and executes it on a read-only connection with bound
+parameters. There is no plan AST of this service's own invention: the plan *is*
+the activerecord expression.
 
 ## Status
 
 The P0 slice:
 
-- the typed query-plan AST (`contracts/plan.py`), the schema snapshot it is
-  validated against (`contracts/schema.py`) and the typed result
-  (`contracts/result.py`);
-- plan validation (`engine/validator.py`);
-- schema introspection from a live backend (`engine/introspection.py`);
-- plan materialization and execution, sync and async (`engine/expression.py`,
-  `engine/executor.py`, `engine/executor_async.py`);
-- plan generation through llm-center with one repair round
-  (`generation/`), and the bounded two-stage `clarify -> query` pipeline
-  (`contracts/clarification.py`, `services/clarification*.py`,
-  `services/query_loop*.py`: semantic drafts, linked requests, at most three
-  plan-act-observe-repair rounds);
+- the compiled plan (`contracts/plan.py`: an `ExpressionPlan` holding the
+  activerecord statement, its projection names, the objects it reads and a
+  content hash), the schema snapshot it is validated against
+  (`contracts/schema.py`) and the typed result (`contracts/result.py`);
+- the deterministic compiler (`generation/compiler.py`): a linked semantic
+  request plus the catalog version plus the schema snapshot become one
+  expression, with every value bound as a parameter;
+- plan validation against the schema (`engine/validator.py`), schema
+  introspection from a live backend (`engine/introspection.py`) and execution,
+  sync and async (`engine/executor.py`, `engine/executor_async.py`);
+- the semantic draft parse through llm-center with one repair round
+  (`generation/draft.py`, `generation/conversation.py`) and the two-stage
+  `clarify -> run` pipeline (`contracts/clarification.py`,
+  `services/clarification*.py`, `services/query_run*.py`: drafts, linked
+  requests, one deterministic compile-validate-execute pass);
+- the preparation and run service behind the new surface
+  (`services/runs.py`, `services/sources.py`): injected catalog/source/value
+  ports, a prepared cache and `plan_hash` binding (see *Preparation and runs*);
 - connection, named-query and execution storage over activerecord, with the
   credential sealed by AES-256-GCM (`models/`, `storage/`);
 - connection and query services, sync and async (`services/`);
@@ -67,8 +77,8 @@ are part of this slice.
 ```
 src/rhosocial/nlq/
 ├── contracts/          typed plans, schemas, results, connections, executions
-├── engine/             validation, introspection, expression building, execution
-├── generation/         question + schema -> validated plan (llm-center)
+├── engine/             validation, introspection, execution, estimation
+├── generation/         question -> semantic draft; linked request -> expression
 ├── models/             activerecord records, repositories and the storage seam
 │   └── impl/postgres/  DDL named queries, migration history (dialect-bound)
 ├── storage/            the AES-256-GCM credential cipher (no database object)
@@ -82,51 +92,64 @@ src/rhosocial/nlq/
 ## Usage
 
 ```python
-from rhosocial.nlq.contracts.plan import QueryPlan
+from rhosocial.nlq.contracts.clarification import LinkedFilter, LinkedMeasure, LinkedQuery
 from rhosocial.nlq.engine import PlanExecutor, SchemaIntrospector
+from rhosocial.nlq.generation import PlanCompiler
 
 snapshot = SchemaIntrospector(backend).snapshot(schema="public")
 executor = PlanExecutor(backend, snapshot, max_rows=1000, statement_timeout_seconds=30)
 
-plan = QueryPlan.model_validate(
-    {
-        "table": "orders",
-        "selects": [
-            {"column": {"table": "orders", "column": "status"}},
-            {
-                "column": {"table": "orders", "column": "total"},
-                "aggregate": "sum",
-                "alias": "revenue",
-            },
-        ],
-        "group_by": [{"table": "orders", "column": "status"}],
-        "order_by": [{"alias": "revenue", "direction": "desc"}],
-        "limit": 20,
-    }
+# What the clarify stage resolved: semantic names only, no physical name in sight.
+linked = LinkedQuery(
+    entity="order",
+    dimensions=("status",),
+    measures=(LinkedMeasure(name="revenue", aggregation="sum"),),
+    filters=(LinkedFilter(field="status", operator="in", value=["paid", "open"]),),
+    group_by=("status",),
+    order_by=(FieldOrder(field="revenue", direction="desc"),),
+    limit=20,
 )
+
+# The compiler builds the activerecord expression against the connection's dialect.
+plan = PlanCompiler(
+    backend.dialect,
+    catalog,            # the immutable catalog version the draft was linked to
+    snapshot,
+    source="warehouse",
+    catalog_version="2027-01-01",
+    max_rows=1000,
+).compile(linked)
+
 result = executor.execute(plan)
 result.columns   # ('status', 'revenue')
 result.rows      # JSON-safe rows; Decimal and dates become strings
 result.row_count, result.truncated, result.elapsed_ms
+
+plan.render()[0].sql   # the dialect's own text: display and hashing only
+plan.content_hash()    # what a dry run hands to execute
 ```
 
-Plan generation uses the same validator:
+A model only appears when a question has to become a draft:
 
 ```python
-from rhosocial.nlq.generation import PlanGenerator
+from rhosocial.nlq.generation import DraftParser, ModelConversation
+from rhosocial.nlq.generation.draft import DraftPromptBuilder
 
-generator = PlanGenerator(chat_service, model="some-model")
-generated = generator.generate("Which workflow ran most often last week?", snapshot)
-generated.plan      # a validated QueryPlan
-generated.attempts  # 1, or 2 after one repair round
+parser = DraftParser(
+    ModelConversation(chat_service, system=DraftPromptBuilder().system_prompt(), model="some-model")
+)
+parsed = parser.parse("Which workflow ran most often last week?", catalog)
+parsed.draft      # a QueryDraft: semantic names, every slot optional
+parsed.attempts   # 1, or 2 after one repair round
 ```
 
 ### Safety properties
 
-- The plan AST has no node for DDL, DML, arbitrary functions or raw SQL, so the
-  executor is read-only by construction.
-- Every plan value becomes a bound parameter; the executor never concatenates
-  SQL.
+- The plan is one SELECT expression: there is no node for DDL, DML, arbitrary
+  functions or raw SQL, and no way to hand it statement text, so the executor is
+  read-only by construction.
+- Every compiled value becomes a bound parameter; the executor never
+  concatenates SQL. The compiler binds values, the dialect quotes identifiers.
 - A construct activerecord expressions cannot express is rejected with
   `UnsupportedPlanFeatureError`, never rewritten as raw SQL.
 - A hard row cap lowers the statement's `LIMIT` (fetching one extra row to
@@ -174,7 +197,7 @@ carries a bounded deadline and output-token budget.
 |---|---|
 | EX | execution accuracy, the primary metric |
 | 95% CI (Wilson) | score interval of the EX proportion; repeats are pooled as independent trials |
-| AST match | the generated plan equals the case's reference plan after normalization (diagnostic only) |
+| Attempts | draft parses spent per case (1, or 2 after the repair round) |
 | Error taxonomy | `generation_failed`, `provider_error`, `execution_error`, `unsupported`, `timeout`, `wrong_result` |
 | Avg attempts / latency / cost | means over the recorded outcomes; cost is the sum of the served calls' `Decimal` cost at the captured price version |
 
@@ -186,10 +209,13 @@ bindings, repeats, seed, temperature and timestamp are all in it.
 A dataset is typed data, not a file format: construct a
 `rhosocial.nlq.benchmark.contracts.BenchmarkDataset` with `schema_sql` and
 `seed_sql` statement tuples and `BenchmarkCase` values (id, question, gold SQL,
-difficulty, tags and an optional `reference_plan` for AST match), then register
-its name in `DatasetRegistry`. `DatasetLoader` materializes it into a temporary
+difficulty and tags), then register its name in `DatasetRegistry`. `DatasetLoader` materializes it into a temporary
 SQLite database through the activerecord backend and introspects the schema back,
-so gold SQL and plans must agree with the same schema the service sees.
+so gold SQL and the compiled plans must agree with the same schema the service
+sees. The harness derives the dataset's catalog from that snapshot
+(`benchmark/semantics.py`), links one draft to one entity and lets the
+production compiler build the plan -- a case that needs a join is not linkable
+in this slice.
 
 ## Service layer
 
@@ -427,7 +453,7 @@ model (an optional parse turns a question into a draft first):
 names, allowed operators, an optional English question template -- and never
 names a physical table or column.
 
-A ready draft runs in a bounded loop: plan -> validate -> execute read-only ->
+A ready draft runs deterministically: compile -> validate -> execute read-only ->
 observe (validation error, execution error, empty result) -> repair with the
 observed feedback. At most three rounds run, bounded by the run deadline and an
 optional token/cost budget; every round re-validates before executing, and the
@@ -474,9 +500,46 @@ mode. In `local` mode the identity package binds exactly four identity models
 (`AsyncUser`, `AsyncUserInfo`, `AsyncUserSession`, `AsyncUserAccessToken`) over a
 dedicated connection and never creates, migrates or writes identity tables.
 
-### Protocol surfaces
+## Preparation and runs
 
-Seventeen agentplane actions (`app/application.py`), declared with their scopes:
+Three tools prepare, execute and inspect a request against a **source** -- a named
+data source a deployment offers, configured server side and never carrying an
+address, a credential or a physical name in any parameter:
+
+```
+sources list / sources describe         # discovery: purpose, entities, dialect, catalog version
+query dry-run                           # link, compile, validate, hash; optional statement preview
+query execute                           # run exactly the preparation a dry run returned (by plan hash)
+runs status / runs events / runs result / runs cancel
+```
+
+- `dry_run` is the only authorisation point: it links the features against the
+  immutable catalog version it was given, trims them to what the caller may see,
+  compiles the expression, validates it against the schema and answers
+  `ready` (with `plan_hash`), `needs_input` (with the semantic diagnostics) or
+  `prepared_stale` (a reused preparation whose catalog version or object shapes
+  moved). `sql_mode="rendered"` adds the dialect's own text as **output only**.
+- `execute` binds the hash, recompiles the same preparation against the catalog
+  and the schema of that moment, and refuses with `plan_hash_mismatch` when the
+  content changed: the statement that runs is the one the caller was shown.
+- `nlq.sources.register` is Web only. An unconfigured source answers a
+  configuration task page, never a connection: configuring it is a person's act
+  in their own session, outside the model-facing surface.
+
+`NlqRunService` is the service behind those ports; the deployment injects its
+source provider (a connection configuration per source, opened for one
+operation), its immutable catalog provider and an optional value resolver that
+maps an enum label to its stored value. Without a resolver the caller's text is
+bound as it stands, which is right whenever the label *is* the value. A
+`SchemaCatalog`-style derivation exists only in the test harness and the
+benchmark: this service keeps no catalog of its own.
+
+## Protocol surfaces
+
+Twenty-two agentplane actions (`app/application.py`, `app/surface_specs.py`),
+declared with their scopes. A spec that declares `rest` + `mcp` + `cli` is served
+by all three; `nlq.sources.register` declares `web` alone, because configuring a
+source is a person's act on the administration page and never a tool call.
 
 | Action | REST | MCP tool | Scope |
 |---|---|---|---|
@@ -493,6 +556,15 @@ Seventeen agentplane actions (`app/application.py`), declared with their scopes:
 | `nlq.semantics.suggest` | `POST /v1/admin/semantics/suggest` | -- | `nlq.semantics:admin` |
 | `nlq.semantics.review` | `POST /v1/admin/semantics/review` | -- | `nlq.semantics:admin` |
 | `nlq.semantics.activate` | `POST /v1/admin/semantics/activate` | -- | `nlq.semantics:admin` |
+| `nlq.sources.list` | `GET /v1/sources` | `nlq_sources` | `nlq.sources:read` |
+| `nlq.sources.describe` | `GET /v1/sources/{source}` | `nlq_source_describe` | `nlq.sources:read` |
+| `nlq.query.dry_run` | `POST /v1/query/dry-run` | `nlq_dry_run` | `nlq.query:invoke` |
+| `nlq.query.execute` | `POST /v1/query/execute` | `nlq_execute` | `nlq.query:invoke` |
+| `nlq.runs.status` | `GET /v1/runs/status` | `nlq_status` | `nlq.query:invoke` |
+| `nlq.runs.events` | `GET /v1/runs/events` | `nlq_events` | `nlq.query:invoke` |
+| `nlq.runs.result` | `GET /v1/runs/result` | `nlq_result` | `nlq.query:invoke` |
+| `nlq.runs.cancel` | `POST /v1/runs/cancel` | `nlq_cancel` | `nlq.query:invoke` |
+| `nlq.sources.register` | -- (Web only) | -- | `nlq.connections:admin` |
 
 Job reads and cancels are principal-filtered; a caller holding
 `nlq.jobs:admin` sees and cancels any principal's jobs.
@@ -601,12 +673,13 @@ field. Documentation spells them as "industry term (our name)".
 |---|---|---|
 | semantic layer | semantic catalog | Entities, dimensions, measures and their mapping to physical columns |
 | entity / dimension / measure | entity / attribute / measure | The semantic objects a request can name |
-| logical plan (IR) | `QueryPlan` | The closed, read-only AST the model produces |
+| logical plan (IR) | `QueryDraft` / `LinkedQuery` | The semantic request: entity, fields, filters, grouping, ordering, limit |
+| physical plan | `ExpressionPlan` | The compiled read-only activerecord expression, its projection names, the objects it reads and its content hash |
 | connection (named connection) | `connection` | A registered database connection; inherited from rhosocial-activerecord's named connections. Analogy: "data source" |
 | named query | `named query` | A stored, authorizable query definition; inherited from rhosocial-activerecord. Analogy: "saved query" |
 | main agent loop (orchestrator) | main dialogue loop | The harness that talks to the user |
-| query sub-agent | NLQ internal model | The model that turns a clarified request into a plan |
-| clarify -> execute | `nlq.clarify` -> `nlq.query` | The two-stage request pipeline |
+| query sub-agent | NLQ internal model | The model that turns a question into a semantic draft; the compile itself is deterministic |
+| clarify -> execute | `nlq.clarify` -> `nlq.query` | The two-stage request pipeline (the newer surface spells it dry run -> execute) |
 
 `ResourceLink` (MCP, model-readable) is not the same thing as a human-only
 delegated capability link. The delegated-link machinery is retired from this

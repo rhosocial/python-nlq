@@ -5,8 +5,9 @@
 The backend returns driver-native values (``Decimal``, ``datetime``, ``bytes``
 and whatever a JSON column decoded to). This module is the one place that
 decides how each becomes JSON, and it applies the executor's row cap to what
-actually came back -- the cap is also pushed into the statement's ``LIMIT``, so
-this is the second half of the same guarantee, not the only one.
+actually came back -- the cap is also pushed into the statement's ``LIMIT`` by
+the compiler, so this is the second half of the same guarantee, not the only
+one.
 """
 
 from __future__ import annotations
@@ -20,8 +21,8 @@ from enum import Enum
 from typing import Any
 from uuid import UUID
 
+from ..contracts.plan import ExpressionPlan
 from ..contracts.result import QueryResult
-from .expression import MaterializedPlan
 
 
 class JsonSafeConverter:
@@ -69,17 +70,17 @@ class ResultAssembler:
 
     def assemble(
         self,
-        materialized: MaterializedPlan,
+        plan: ExpressionPlan,
         rows: Sequence[Mapping[str, Any]],
         elapsed_ms: float,
     ) -> QueryResult:
         """Cap, convert and type the rows; the first row names the columns."""
-        kept = list(rows)[: materialized.row_limit]
+        kept = list(rows)[: plan.row_limit]
         truncated = len(rows) > len(kept)
         converted = tuple(
             {str(key): self._converter.convert(value) for key, value in row.items()} for row in kept
         )
-        columns = tuple(str(key) for key in kept[0]) if kept else materialized.output_names
+        columns = tuple(str(key) for key in kept[0]) if kept else plan.output_names
         return QueryResult(
             columns=columns,
             rows=converted,
@@ -87,3 +88,6 @@ class ResultAssembler:
             truncated=truncated,
             elapsed_ms=elapsed_ms,
         )
+
+
+__all__ = ["JsonSafeConverter", "ResultAssembler"]

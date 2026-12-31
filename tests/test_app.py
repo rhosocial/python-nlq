@@ -25,7 +25,7 @@ from rhosocial.nlq.services.jobs_async import AsyncJobService
 from rhosocial.nlq.services.queries_async import AsyncQueryService
 from rhosocial.nlq.services.semantics_async import AsyncSemanticService
 from rhosocial.nlq.storage.cipher import CredentialCipher
-from support import FakeAsyncProvider, async_chat_service, valid_plan_answer
+from support import FakeAsyncProvider, async_chat_service, valid_draft_answer
 
 SECRET = "top-secret-password"
 
@@ -95,7 +95,7 @@ async def client(
     async_storage: AsyncNlqStorageModule,
     cipher: CredentialCipher,
 ) -> AsyncIterator[tuple[httpx.AsyncClient, NlqApp]]:
-    provider = FakeAsyncProvider([valid_plan_answer()])
+    provider = FakeAsyncProvider([valid_draft_answer()])
     nlq = build_app(async_storage, cipher, provider)
     transport = httpx.ASGITransport(app=nlq.fastapi())
     async with httpx.AsyncClient(transport=transport, base_url="http://nlq.test") as http:
@@ -125,6 +125,37 @@ async def register_connection(
     assert response.status_code == 200, response.text
     payload: dict[str, Any] = response.json()
     return payload
+
+
+async def publish_catalog(
+    client: httpx.AsyncClient,
+    *,
+    token: str = "token-full",
+    connection: str = "warehouse",
+) -> None:
+    """Suggest, review and publish the catalog of one connection over REST."""
+    suggested = await client.post(
+        "/v1/admin/semantics/suggest", json={"connection": connection}, headers=bearer(token)
+    )
+    assert suggested.status_code == 200, suggested.text
+    body = suggested.json()
+    reviewed = await client.post(
+        "/v1/admin/semantics/review",
+        json={
+            "connection": connection,
+            "version": body["version"],
+            "entity": body["entities"][0]["name"],
+            "decision": "approve",
+        },
+        headers=bearer(token),
+    )
+    assert reviewed.status_code == 200, reviewed.text
+    activated = await client.post(
+        "/v1/admin/semantics/activate",
+        json={"connection": connection, "version": body["version"]},
+        headers=bearer(token),
+    )
+    assert activated.status_code == 200, activated.text
 
 
 async def test_manifest_and_doctor() -> None:
@@ -172,6 +203,7 @@ async def test_scope_enforcement_on_every_action(
 ) -> None:
     http, _ = client
     await register_connection(http, target_database)
+    await publish_catalog(http)
     # Query: refused without the scope, served with it.
     query_body = {"question": "list orders", "connection": "warehouse"}
     refused = await http.post("/v1/query", json=query_body, headers=bearer("token-none"))
@@ -221,6 +253,7 @@ async def test_query_answer_is_typed_and_carries_no_sql_or_schema(
 ) -> None:
     http, _ = client
     await register_connection(http, target_database)
+    await publish_catalog(http)
     response = await http.post(
         "/v1/query",
         json={

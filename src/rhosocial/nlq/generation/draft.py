@@ -1,23 +1,32 @@
 # src/rhosocial/nlq/generation/draft.py
 
-"""Parsing a question into a semantic query draft with llm-center.
+"""Parsing a question into a semantic query draft with the model.
 
 The prompt shows the visible semantic catalog -- entity, field, kind, value
 type, allowed operators and enum labels -- and never a physical table or
 column. The answer must be one JSON object shaped like
 :class:`~rhosocial.nlq.contracts.clarification.QueryDraft`; a rejection is the
 typed issues that caused it, so the caller can repair once or report them.
+
+A draft is the only thing the model produces in this service: the plan itself
+is compiled deterministically from the resolved draft (see
+``generation.compiler``), so nothing a model says ever reaches a statement, a
+table name or a parameter. The synchronous and asynchronous parsers are twins
+with identical method names and share this module's prompt text and payload
+parser.
 """
 
 from __future__ import annotations
 
 from collections.abc import Sequence
 
-from pydantic import ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from ..contracts.clarification import QueryDraft
+from ..contracts.errors import QueryGenerationFailedError
 from ..contracts.semantics import SemanticCatalog
-from .parsing import PlanResponseError, PlanResponseParser
+from .conversation import AsyncModelConversation, ModelConversation
+from .parsing import GenerationFacts, PayloadResponseError, PayloadResponseParser
 
 
 class DraftResponseError(Exception):
@@ -27,6 +36,18 @@ class DraftResponseError(Exception):
         self.issues = issues
         summary = "; ".join(issues) or "no valid query draft was produced"
         super().__init__(summary)
+
+
+class DraftParse(BaseModel):
+    """One parsed draft, how it was obtained and what the calls cost."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    draft: QueryDraft
+    attempts: int = Field(ge=1, le=2)
+    repaired: bool = False
+    #: The last serving call's binding, price version, usage and cost.
+    facts: GenerationFacts = Field(default_factory=GenerationFacts)
 
 
 class DraftPromptBuilder:
@@ -131,14 +152,14 @@ Rules:
 class DraftResponseParser:
     """Extract and validate one query draft from an answer."""
 
-    def __init__(self, parser: PlanResponseParser | None = None) -> None:
-        self._parser = parser if parser is not None else PlanResponseParser()
+    def __init__(self, parser: PayloadResponseParser | None = None) -> None:
+        self._parser = parser if parser is not None else PayloadResponseParser()
 
     def parse(self, answer: str) -> QueryDraft:
         """The draft in *answer*, or :class:`DraftResponseError` with the issues."""
         try:
             payload = self._parser.payload(answer)
-        except PlanResponseError as error:
+        except PayloadResponseError as error:
             raise DraftResponseError((str(error),)) from error
         try:
             return QueryDraft.model_validate(payload)
@@ -151,13 +172,102 @@ class DraftResponseParser:
     @classmethod
     def error_path(cls, location: tuple[int | str, ...]) -> str:
         """A pydantic error location as a dotted draft path."""
-        path = ""
-        for part in location:
-            if isinstance(part, int):
-                path += f"[{part}]"
-            else:
-                path = f"{path}.{part}" if path else str(part)
-        return path or "$"
+        return PayloadResponseParser.error_path(location)
 
 
-__all__ = ["DraftPromptBuilder", "DraftResponseError", "DraftResponseParser"]
+class DraftParser:
+    """Parse one question into a draft synchronously: one repair, then a refusal."""
+
+    def __init__(
+        self,
+        conversation: ModelConversation,
+        *,
+        prompts: DraftPromptBuilder | None = None,
+        responses: DraftResponseParser | None = None,
+    ) -> None:
+        self._conversation = conversation
+        self._prompts = prompts if prompts is not None else DraftPromptBuilder()
+        self._responses = responses if responses is not None else DraftResponseParser()
+
+    @property
+    def conversation(self) -> ModelConversation:
+        return self._conversation
+
+    def parse(self, question: str, catalog: SemanticCatalog) -> DraftParse:
+        """The parsed draft, or ``QueryGenerationFailedError`` with the issues."""
+        prompts = self._prompts
+        answer = self._conversation.ask(prompts.initial_prompt(question, catalog))
+        try:
+            draft = self._responses.parse(answer.text)
+        except DraftResponseError as first:
+            repaired = self._conversation.ask(
+                prompts.repair_prompt(question, catalog, answer.text, first.issues)
+            )
+            try:
+                draft = self._responses.parse(repaired.text)
+            except DraftResponseError as second:
+                raise QueryGenerationFailedError(
+                    "no valid query draft was produced",
+                    details={"issue_count": len(second.issues), "issues": list(second.issues)},
+                ) from second
+            return DraftParse(
+                draft=draft,
+                attempts=2,
+                repaired=True,
+                facts=repaired.facts,
+            )
+        return DraftParse(draft=draft, attempts=1, repaired=False, facts=answer.facts)
+
+
+class AsyncDraftParser:
+    """Parse one question into a draft asynchronously; the twin above."""
+
+    def __init__(
+        self,
+        conversation: AsyncModelConversation,
+        *,
+        prompts: DraftPromptBuilder | None = None,
+        responses: DraftResponseParser | None = None,
+    ) -> None:
+        self._conversation = conversation
+        self._prompts = prompts if prompts is not None else DraftPromptBuilder()
+        self._responses = responses if responses is not None else DraftResponseParser()
+
+    @property
+    def conversation(self) -> AsyncModelConversation:
+        return self._conversation
+
+    async def parse(self, question: str, catalog: SemanticCatalog) -> DraftParse:
+        """The parsed draft, or ``QueryGenerationFailedError`` with the issues."""
+        prompts = self._prompts
+        answer = await self._conversation.ask(prompts.initial_prompt(question, catalog))
+        try:
+            draft = self._responses.parse(answer.text)
+        except DraftResponseError as first:
+            repaired = await self._conversation.ask(
+                prompts.repair_prompt(question, catalog, answer.text, first.issues)
+            )
+            try:
+                draft = self._responses.parse(repaired.text)
+            except DraftResponseError as second:
+                raise QueryGenerationFailedError(
+                    "no valid query draft was produced",
+                    details={"issue_count": len(second.issues), "issues": list(second.issues)},
+                ) from second
+            return DraftParse(
+                draft=draft,
+                attempts=2,
+                repaired=True,
+                facts=repaired.facts,
+            )
+        return DraftParse(draft=draft, attempts=1, repaired=False, facts=answer.facts)
+
+
+__all__ = [
+    "AsyncDraftParser",
+    "DraftParse",
+    "DraftParser",
+    "DraftPromptBuilder",
+    "DraftResponseError",
+    "DraftResponseParser",
+]

@@ -21,8 +21,8 @@ from ..contracts.errors import QueryGenerationFailedError
 from ..contracts.principal import PrincipalKey
 from ..contracts.schema import SchemaSnapshot
 from ..contracts.semantics import ResolveInput, ResolveResult, SemanticCatalog
-from ..generation.draft import DraftPromptBuilder, DraftResponseError, DraftResponseParser
-from ..generation.generator import PlanGenerator
+from ..generation.conversation import ModelConversation
+from ..generation.draft import DraftParse, DraftParser, DraftPromptBuilder
 from ..models.module import NlqStorageModule
 from .clarification_support import DraftAssessor, ValueRequest
 from .connections import ConnectionService
@@ -113,7 +113,7 @@ class ClarificationService:
         catalog = self.visible_catalog(self.active_catalog(target.id), principal)
         draft = request.draft
         if draft is None:
-            draft = self.parse(request.question or "", catalog, model=request.model)
+            draft = self.parse(request.question or "", catalog, model=request.model).draft
         return self.assess(
             draft,
             catalog=catalog,
@@ -144,39 +144,20 @@ class ClarificationService:
         catalog: SemanticCatalog,
         *,
         model: str | None = None,
-    ) -> QueryDraft:
+    ) -> DraftParse:
         """Parse one question into a draft: one repair, then a typed refusal."""
-        generator = self.generator(model)
-        prompts = DraftPromptBuilder()
-        parser = DraftResponseParser()
-        response = generator.complete(
-            prompts.initial_prompt(question, catalog), system=prompts.system_prompt()
-        )
-        answer = generator.answer_text(response)
-        try:
-            return parser.parse(answer)
-        except DraftResponseError as first:
-            response = generator.complete(
-                prompts.repair_prompt(question, catalog, answer, first.issues),
-                system=prompts.system_prompt(),
-            )
-            try:
-                return parser.parse(generator.answer_text(response))
-            except DraftResponseError as second:
-                raise QueryGenerationFailedError(
-                    "no valid query draft was produced",
-                    details={"issue_count": len(second.issues), "issues": list(second.issues)},
-                ) from second
+        return DraftParser(self.conversation(model)).parse(question, catalog)
 
-    def generator(self, model: str | None = None) -> PlanGenerator:
-        """The plan generator used for the draft parse (its chat plumbing only)."""
+    def conversation(self, model: str | None = None) -> ModelConversation:
+        """The model conversation the draft parse runs in."""
         if self._chat is None:
             raise QueryGenerationFailedError(
                 "no chat service is configured; a question cannot be parsed into a draft",
                 details={},
             )
-        return PlanGenerator(
+        return ModelConversation(
             self._chat,
+            system=DraftPromptBuilder().system_prompt(),
             model=model or self._default_model,
             max_output_tokens=self._max_output_tokens,
         )

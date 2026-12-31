@@ -2,8 +2,8 @@
 
 """Estimating a validated plan's cost with a read-only EXPLAIN.
 
-The estimator renders the plan through the same expression layer the executor
-uses (``to_sql()`` is fine here: the statement is never executed as written),
+The estimator renders the plan's expression the way the executor does
+(``to_sql()`` is fine here: the statement is never executed as written),
 then asks the backend to *explain* it -- never to run it. Two dialects have an
 adapter:
 
@@ -34,9 +34,8 @@ from rhosocial.activerecord.backend.base import AsyncStorageBackend, StorageBack
 from rhosocial.activerecord.backend.options import ExecutionOptions
 from rhosocial.activerecord.backend.schema import StatementType
 
-from ..contracts.plan import QueryPlan
+from ..contracts.plan import ExpressionPlan
 from ..contracts.schema import SchemaSnapshot
-from .expression import PlanExpressionBuilder
 from .validator import PlanValidator
 
 
@@ -167,22 +166,21 @@ class PlanEstimator:
     def __init__(self, backend: StorageBackend, schema: SchemaSnapshot) -> None:
         self._backend = backend
         self._validator = PlanValidator(schema)
-        self._builder = PlanExpressionBuilder(backend.dialect)
 
     @property
     def backend(self) -> StorageBackend:
         return self._backend
 
-    def estimate(self, plan: QueryPlan) -> QueryEstimate:
+    def estimate(self, plan: ExpressionPlan) -> QueryEstimate:
         """Validate, render and EXPLAIN *plan*; never execute it."""
         self._validator.require_valid(plan)
         adapter = ExplainDialects.for_name(self._backend.dialect.name)
         if adapter is None:
             return ExplainDialects.unsupported(self._backend.dialect.name)
-        sql, params = self._builder.build(plan).render()
+        rendered = plan.render()[0]
         raw = self._backend.execute(
-            adapter.statement(sql),
-            params,
+            adapter.statement(rendered.sql),
+            rendered.parameters,
             options=ExecutionOptions(
                 stmt_type=StatementType.EXPLAIN,
                 process_result_set=True,
@@ -197,22 +195,21 @@ class AsyncPlanEstimator:
     def __init__(self, backend: AsyncStorageBackend, schema: SchemaSnapshot) -> None:
         self._backend = backend
         self._validator = PlanValidator(schema)
-        self._builder = PlanExpressionBuilder(backend.dialect)
 
     @property
     def backend(self) -> AsyncStorageBackend:
         return self._backend
 
-    async def estimate(self, plan: QueryPlan) -> QueryEstimate:
+    async def estimate(self, plan: ExpressionPlan) -> QueryEstimate:
         """Validate, render and EXPLAIN *plan*; never execute it."""
         self._validator.require_valid(plan)
         adapter = ExplainDialects.for_name(self._backend.dialect.name)
         if adapter is None:
             return ExplainDialects.unsupported(self._backend.dialect.name)
-        sql, params = self._builder.build(plan).render()
+        rendered = plan.render()[0]
         raw = await self._backend.execute(
-            adapter.statement(sql),
-            params,
+            adapter.statement(rendered.sql),
+            rendered.parameters,
             options=ExecutionOptions(
                 stmt_type=StatementType.EXPLAIN,
                 process_result_set=True,

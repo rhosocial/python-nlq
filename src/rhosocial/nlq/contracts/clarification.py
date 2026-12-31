@@ -9,11 +9,12 @@ clarify stage assesses it against the active semantic layer and answers a
 or the typed issues that block it (``missing``, ``ambiguous``, ``conflicts``,
 ``unsupported``) plus the ``assumptions`` a default filled in.
 
-The query stage turns a linked request into a plan, validates it, executes it
-read-only and repairs it within a bounded loop; :class:`QueryLoopRound` and
-:class:`QueryLoopTrace` are the internal record of that loop. Neither the trace
-nor the plan is part of an external execution view -- the trace lives on the
-execution row only.
+The query stage compiles a linked request into an activerecord expression,
+validates it against the schema and executes it read-only; :class:`QueryRunTrace`
+and :class:`QueryRunRound` are the internal record of that run. Neither the
+trace nor a plan object is part of an external execution view -- the trace
+lives on the execution row only, and the row records the linked request (the
+semantic artifact), never a statement.
 
 No value here ever names a physical table or column: the semantic layer keeps
 the mapping server-side, and a draft, a linked request, an assessment issue and
@@ -24,13 +25,12 @@ values.
 from __future__ import annotations
 
 from datetime import datetime
-from decimal import Decimal
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from .inputs import NlqInput
-from .plan import Aggregate, Direction, FilterValue, QueryPlan
+from .plan import Aggregate, Direction, FilterValue
 from .result import QueryResult
 from .semantics import NAME_PATTERN, OperatorName
 
@@ -61,10 +61,12 @@ ClarificationCode = Literal[
     "default_aggregation",
     "derived_grouping",
     "loop_exhausted",
+    "unsupported_request",
+    "prepared_stale",
 ]
 
-#: How a bounded query loop ended.
-QueryLoopOutcome = Literal["succeeded", "answered_empty", "cannot_answer"]
+#: How one bounded run ended.
+QueryRunOutcome = Literal["succeeded", "answered_empty", "cannot_answer"]
 
 
 class FieldOrder(BaseModel):
@@ -272,8 +274,8 @@ class ClarifyInput(NlqInput):
         return value
 
 
-class LoopIssue(BaseModel):
-    """One plan validation issue as the loop records it."""
+class RunIssue(BaseModel):
+    """One plan validation issue as the run records it."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -281,24 +283,28 @@ class LoopIssue(BaseModel):
     message: str = Field(min_length=1)
 
 
-class QueryLoopRound(BaseModel):
-    """One round of the bounded query loop and what it observed."""
+class QueryRunRound(BaseModel):
+    """One pass of a run: what was compiled and what it observed.
+
+    The run compiles once and executes once -- the model is not in this path,
+    so there is nothing for a second round to repair. The shape stays a list
+    because it is what the execution row records, and because a deployment that
+    later adds a bounded repair stage would add entries, not a new column.
+    """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    round: int = Field(ge=0)
+    round: int = Field(default=0, ge=0)
     plan_hash: str = ""
-    validation_issues: tuple[LoopIssue, ...] = ()
+    validation_issues: tuple[RunIssue, ...] = ()
     executed: bool = False
     row_count: int = Field(default=0, ge=0)
     error_code: str = ""
-    tokens: int = Field(default=0, ge=0)
-    cost_amount: Decimal = Field(default=Decimal("0"), ge=0)
     elapsed_ms: int = Field(default=0, ge=0)
 
 
-class QueryLoopTrace(BaseModel):
-    """The internal record of one loop run: rounds, outcome and totals.
+class QueryRunTrace(BaseModel):
+    """The internal record of one run: its passes and its outcome.
 
     It is stored on the execution row (``rounds`` and ``trace`` columns) and
     never returned by an external execution view.
@@ -306,24 +312,11 @@ class QueryLoopTrace(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    rounds: tuple[QueryLoopRound, ...] = ()
-    outcome: QueryLoopOutcome = "cannot_answer"
-    input_tokens: int = Field(default=0, ge=0)
-    output_tokens: int = Field(default=0, ge=0)
-    total_tokens: int = Field(default=0, ge=0)
-    total_cost: Decimal = Field(default=Decimal("0"), ge=0)
-    cost_currency: str = "USD"
-    #: The binding of the last served call, for the execution row's metadata.
-    model_id: str = ""
-    provider: str = ""
-    upstream_model: str = ""
-    revision: str = ""
-    price_version: str = ""
+    rounds: tuple[QueryRunRound, ...] = ()
+    outcome: QueryRunOutcome = "cannot_answer"
 
     @model_validator(mode="after")
-    def validate_totals(self) -> QueryLoopTrace:
-        if self.total_tokens != self.input_tokens + self.output_tokens:
-            raise ValueError("total_tokens must be the sum of input and output tokens")
+    def validate_outcome(self) -> QueryRunTrace:
         if self.outcome == "succeeded" and not any(
             entry.executed and entry.row_count > 0 for entry in self.rounds
         ):
@@ -336,7 +329,7 @@ class QueryLoopTrace(BaseModel):
 
 
 class CannotAnswer(BaseModel):
-    """The loop gave up: why, and what to ask the caller next."""
+    """The run gave up: why, and what to ask the caller next."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -344,19 +337,24 @@ class CannotAnswer(BaseModel):
     issues: tuple[ClarificationIssue, ...] = Field(default=(), max_length=32)
 
 
-class QueryLoopResult(BaseModel):
-    """What one loop run produced: the trace, and the result or the refusal."""
+class QueryRunResult(BaseModel):
+    """What one run produced: the trace, and the result or the refusal.
+
+    ``linked`` is the resolved semantic request the plan was compiled from --
+    the internal artifact an execution row records. It carries no statement,
+    no physical name and no plan object.
+    """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    trace: QueryLoopTrace
+    trace: QueryRunTrace
     result: QueryResult | None = None
-    plan: QueryPlan | None = None
+    linked: LinkedQuery | None = None
     plan_hash: str = ""
     cannot_answer: CannotAnswer | None = None
 
     @model_validator(mode="after")
-    def validate_outcome(self) -> QueryLoopResult:
+    def validate_outcome(self) -> QueryRunResult:
         outcome = self.trace.outcome
         if outcome == "cannot_answer":
             if self.cannot_answer is None or self.result is not None:
@@ -364,18 +362,6 @@ class QueryLoopResult(BaseModel):
         elif self.result is None or self.cannot_answer is not None:
             raise ValueError("a finished run carries its result and no refusal")
         return self
-
-
-class QueryLoopBudget(BaseModel):
-    """The bounds of one loop run: rounds, wall clock, tokens and cost."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    #: At most three rounds: one attempt plus at most two repairs.
-    max_rounds: int = Field(default=3, ge=1, le=3)
-    deadline_seconds: float | None = Field(default=60.0, gt=0)
-    max_tokens: int | None = Field(default=None, ge=1)
-    max_cost: Decimal | None = Field(default=None, ge=0)
 
 
 __all__ = [
@@ -390,12 +376,11 @@ __all__ = [
     "LinkedFilter",
     "LinkedMeasure",
     "LinkedQuery",
-    "LoopIssue",
     "QueryDraft",
-    "QueryLoopBudget",
-    "QueryLoopOutcome",
-    "QueryLoopResult",
-    "QueryLoopRound",
-    "QueryLoopTrace",
+    "QueryRunOutcome",
+    "QueryRunResult",
+    "QueryRunRound",
+    "QueryRunTrace",
+    "RunIssue",
     "TimeRange",
 ]

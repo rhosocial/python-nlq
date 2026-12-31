@@ -226,6 +226,52 @@ class JobNotFoundError(NlqError):
     code = "job_not_found"
 
 
+class SourceNotFoundError(NlqError):
+    """The deployment offers no source with that name."""
+
+    code = "source_not_found"
+
+
+class SourceNotConfiguredError(NlqError):
+    """The source exists but has no connection configured for it yet.
+
+    Answering this refusal is a person's act on the administration page, in
+    their own session: the model-facing surface can only hand back the
+    configuration task, never an address or a credential.
+    """
+
+    code = "source_not_configured"
+
+
+class PlanHashMismatchError(NlqError):
+    """The plan hash an execute call named no longer matches its compilation.
+
+    The catalog version, the template, the object shapes or the parameters
+    changed between the dry run and the execute call: the caller re-prepares
+    instead of running something else under the old handle.
+    """
+
+    code = "plan_hash_mismatch"
+
+
+class PreparationStaleError(NlqError):
+    """A reused preparation no longer matches the catalog version or the shapes."""
+
+    code = "preparation_stale"
+
+
+class RunNotFoundError(NlqError):
+    """No run with that id is visible to this principal."""
+
+    code = "run_not_found"
+
+
+class TemplateUnavailableError(NlqError):
+    """The deployment has no task template registry to honour the request."""
+
+    code = "template_unavailable"
+
+
 class JobContentUnavailableError(NlqError):
     """The job's question was not retained (or cannot be decrypted)."""
 

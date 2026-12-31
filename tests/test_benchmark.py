@@ -46,8 +46,7 @@ from rhosocial.nlq.benchmark.report import (
     ModelReportBuilder,
     WilsonScore,
 )
-from rhosocial.nlq.benchmark.runner import BenchmarkRunner, PlanNormalizer
-from rhosocial.nlq.engine.validator import PlanValidator
+from rhosocial.nlq.benchmark.runner import BenchmarkRunner
 from support import (
     FakeClock,
     FakeProvider,
@@ -66,18 +65,79 @@ def one_case_dataset(case_id: str = "customer-names") -> BenchmarkDataset:
     return dataset.model_copy(update={"cases": (case,)})
 
 
+#: The draft that answers each case the feature vocabulary can express.
+#:
+#: A case that needs a join has no draft: the semantic draft names one entity,
+#: so those cases are not answerable in this slice and score as unsupported.
+FEATURE_ANSWERS: dict[str, dict[str, Any]] = {
+    "customer-names": {
+        "entity": "customers",
+        "fields": [{"name": "name"}],
+        "order_by": [{"field": "name", "direction": "asc"}],
+    },
+    "customer-count": {
+        "entity": "customers",
+        "fields": [{"name": "id", "aggregation": "count"}],
+    },
+    "paid-orders": {
+        "entity": "orders",
+        "fields": [{"name": "id"}, {"name": "placed_on"}],
+        "filters": [{"field": "status", "operator": "eq", "value": "paid"}],
+        "order_by": [{"field": "placed_on", "direction": "asc"}],
+    },
+    "cheap-products": {
+        "entity": "products",
+        "fields": [{"name": "name"}, {"name": "price"}],
+        "filters": [{"field": "price", "operator": "lt", "value": 10}],
+        "order_by": [{"field": "price", "direction": "asc"}],
+    },
+    "items-per-order": {
+        "entity": "order_items",
+        "fields": [{"name": "order_id"}, {"name": "quantity", "aggregation": "sum"}],
+        "group_by": ["order_id"],
+        "order_by": [{"field": "order_id", "direction": "asc"}],
+    },
+    "three-priciest": {
+        "entity": "products",
+        "fields": [{"name": "name"}, {"name": "price"}],
+        "order_by": [{"field": "price", "direction": "desc"}],
+        "limit": 3,
+    },
+    "avg-price-per-category": {
+        "entity": "products",
+        "fields": [{"name": "category"}, {"name": "price", "aggregation": "avg"}],
+        "group_by": ["category"],
+        "order_by": [{"field": "category", "direction": "asc"}],
+    },
+    "status-summary": {
+        "entity": "orders",
+        "fields": [
+            {"name": "status"},
+            {"name": "id", "aggregation": "count"},
+            {"name": "placed_on", "aggregation": "min"},
+        ],
+        "group_by": ["status"],
+        "order_by": [{"field": "status", "direction": "asc"}],
+    },
+}
+
+#: A draft for a case the feature vocabulary cannot express: it names one
+#: entity and one field, which is the shape the compiler accepts.
+UNEXPRESSIBLE_ANSWER = {"entity": "customers", "fields": [{"name": "name"}]}
+
+
 def answer_for(case: BenchmarkCase) -> str:
-    """The reference plan of a case, as the model would answer it."""
-    assert case.reference_plan is not None
-    return json.dumps(case.reference_plan.model_dump(mode="json", exclude_none=True))
+    """The draft a model would answer this case with."""
+    return json.dumps(FEATURE_ANSWERS.get(case.id, UNEXPRESSIBLE_ANSWER))
 
 
 def invalid_answer() -> str:
-    """A plan naming a column the bundled schema does not have."""
+    """A draft whose filter lacks the value its operator demands."""
     return json.dumps(
         {
-            "table": "customers",
-            "selects": [{"column": {"table": "customers", "column": "nope"}}],
+            "entity": "customers",
+            "fields": [{"name": "name"}],
+            "filters": [{"field": "name", "operator": "eq"}],
         }
     )
 
@@ -172,13 +232,14 @@ class ExplodingBackend:
 class ExplodingDatabase:
     """A read-only database whose plans carrying a marker fail to execute."""
 
-    def __init__(self, database: str) -> None:
+    def __init__(self, database: str, marker: str = "boom") -> None:
         self._database = database
+        self._marker = marker
 
     @contextmanager
     def open(self) -> Iterator[ExplodingBackend]:
         with ReadOnlySQLiteConnection(self._database).open() as backend:
-            yield ExplodingBackend(backend)
+            yield ExplodingBackend(backend, self._marker)
 
 
 @pytest.fixture
@@ -197,7 +258,6 @@ def test_bundled_dataset_is_well_formed() -> None:
     assert len(dataset.cases) == 12
     assert {case.difficulty for case in dataset.cases} == {"easy", "medium", "hard"}
     assert all(case.tags for case in dataset.cases)
-    assert all(case.reference_plan is not None for case in dataset.cases)
 
 
 def test_dataset_hash_is_stable_and_content_bound() -> None:
@@ -235,11 +295,8 @@ def test_materialization_and_gold_answers(prepared_dataset: PreparedDataset) -> 
         "products",
     )
     with ReadOnlySQLiteConnection(prepared_dataset.database).open() as backend:
-        validator = PlanValidator(prepared_dataset.schema_snapshot)
         reference = ReferenceExecutor(backend)
         for case in prepared_dataset.dataset.cases:
-            assert case.reference_plan is not None
-            assert validator.validate(case.reference_plan) == ()
             assert reference.execute(case.gold_sql).rows
 
 
@@ -312,7 +369,6 @@ def test_runner_records_a_correct_answer() -> None:
     result = record.outcomes[0]
     assert result.execution_accuracy is True
     assert result.plan_valid is True
-    assert result.ast_match is True
     assert result.error_category == "none"
     assert result.attempts == 1
     assert result.repaired is False
@@ -355,8 +411,8 @@ def test_runner_records_a_provider_error() -> None:
 def test_runner_marks_a_wrong_result() -> None:
     answer = json.dumps(
         {
-            "table": "customers",
-            "selects": [{"column": {"table": "customers", "column": "name"}}],
+            "entity": "customers",
+            "fields": [{"name": "name"}],
             "limit": 1,
         }
     )
@@ -366,18 +422,12 @@ def test_runner_marks_a_wrong_result() -> None:
     assert result.error_category == "wrong_result"
 
 
-def test_runner_marks_an_unsupported_plan() -> None:
+def test_runner_marks_an_unsupported_request() -> None:
     answer = json.dumps(
         {
-            "table": "customers",
-            "selects": [{"column": {"table": "customers", "column": "name"}}],
-            "where": [
-                {
-                    "column": {"table": "customers", "column": "city"},
-                    "operator": "in",
-                    "value": [],
-                }
-            ],
+            "entity": "customers",
+            "fields": [{"name": "name"}],
+            "filters": [{"field": "no_such_field", "operator": "eq", "value": "x"}],
         }
     )
     result = run_one(FakeProvider([answer])).outcomes[0]
@@ -385,19 +435,15 @@ def test_runner_marks_an_unsupported_plan() -> None:
 
 
 def test_runner_marks_an_execution_error() -> None:
-    answer = json.dumps(
-        {
-            "table": "customers",
-            "selects": [{"column": {"table": "customers", "column": "name"}, "alias": "boom"}],
-        }
-    )
+    answer = json.dumps({"entity": "customers", "fields": [{"name": "name"}]})
     record = run_one(
         FakeProvider([answer]),
-        database_factory=lambda database: ExplodingDatabase(database),
+        # only the compiled plan quotes the column this way, never the gold SQL
+        database_factory=lambda database: ExplodingDatabase(database, '"customers"."name"'),
     )
     result = record.outcomes[0]
     assert result.error_category == "execution_error"
-    assert "boom" in result.detail
+    assert result.detail
 
 
 def test_runner_marks_a_case_over_its_time_budget() -> None:
@@ -455,18 +501,6 @@ def test_repeats_produce_one_outcome_each() -> None:
     )
     assert [result.repeat_index for result in record.outcomes] == [0, 1]
     assert all(result.execution_accuracy for result in record.outcomes)
-
-
-def test_ast_match_normalizes_limit_and_collection_order() -> None:
-    case = BundledDataset.build().case("paid-orders")
-    assert case is not None and case.reference_plan is not None
-    same = case.reference_plan.model_copy(
-        update={"limit": 7, "where": tuple(reversed(case.reference_plan.where))}
-    )
-    assert PlanNormalizer.matches(same, case.reference_plan)
-    other = BundledDataset.build().case("customer-names")
-    assert other is not None and other.reference_plan is not None
-    assert not PlanNormalizer.matches(other.reference_plan, case.reference_plan)
 
 
 # ---- report ------------------------------------------------------------------
@@ -572,7 +606,9 @@ def test_cli_run_writes_both_renderings(tmp_path: Path, monkeypatch: pytest.Monk
     assert code == 0
     record = JsonRecord.load((out / "experiment.json").read_text(encoding="utf-8"))
     assert len(record.outcomes) == 12
-    assert all(result.execution_accuracy for result in record.outcomes)
+    # One entity per request is this slice's limit: the four cases that need a
+    # join have no expressible draft, and their wrong answer is recorded as such.
+    assert sum(1 for result in record.outcomes if result.execution_accuracy) == len(FEATURE_ANSWERS)
     assert (out / "report.md").read_text(encoding="utf-8").startswith("# NLQ benchmark report")
 
 

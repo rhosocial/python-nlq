@@ -3,10 +3,12 @@
 """Running one benchmark experiment: models, cases, repeats, judged outcomes.
 
 For every model hint and every case the runner calls the normal
-:class:`~rhosocial.nlq.generation.generator.PlanGenerator` -- the same prompt,
-validator and one repair round as production -- then executes the accepted plan
-through the normal :class:`~rhosocial.nlq.engine.executor.PlanExecutor` and
-compares its answer with the reference answer of the case.
+:class:`~rhosocial.nlq.generation.draft.DraftParser` -- the same prompt and one
+repair round as production -- links the parsed draft to a semantic request, lets
+the production :class:`~rhosocial.nlq.generation.compiler.PlanCompiler` build the
+expression and executes it through the normal
+:class:`~rhosocial.nlq.engine.executor.PlanExecutor`. The answer it returns is
+compared with the reference answer of the case.
 
 Nothing about the model execution path changes here. The only benchmark-specific
 pieces are around it:
@@ -16,7 +18,9 @@ pieces are around it:
   usage, cost and bindings of every served call;
 * the gold statement runs through the read-only reference connection, never
   through the plan executor;
-* :class:`PlanNormalizer` gives AST match a canonical form.
+* :mod:`rhosocial.nlq.benchmark.semantics` derives the dataset's own catalog and
+  links one draft to one entity, because a dataset owns its schema and there is
+  no deployed catalog to link against.
 
 A case that exceeds its wall-clock budget is recorded as a timeout with no
 accuracy: a late answer is not an answer within the budget, the same rule the
@@ -25,7 +29,6 @@ executor applies to statements.
 
 from __future__ import annotations
 
-import json
 import tempfile
 from collections.abc import Callable, Sequence
 from datetime import datetime, timezone
@@ -42,14 +45,16 @@ from ..contracts.completion import (
     ChatCompletionRequest,
     ChatPort,
 )
-from ..contracts.plan import QueryPlan
+from ..contracts.errors import QueryGenerationFailedError
 from ..contracts.schema import SchemaSnapshot
+from ..contracts.semantics import SemanticCatalog
 from ..engine.clock import Clock, MonotonicClock
 from ..engine.errors import QueryTimeoutError, UnsupportedPlanFeatureError
 from ..engine.executor import PlanExecutor
 from ..engine.validator import PlanInvalidError
-from ..generation.generator import PlanGenerator
-from ..generation.parsing import PlanGenerationError
+from ..generation.compiler import PlanCompiler
+from ..generation.conversation import ModelConversation
+from ..generation.draft import DraftParser, DraftPromptBuilder
 from .contracts import BenchmarkCase, BenchmarkDataset, CaseOutcome, ErrorCategory, ExperimentRecord
 from .datasets import DatasetLoader
 from .reference import (
@@ -59,6 +64,7 @@ from .reference import (
     ReferenceResult,
 )
 from .report import ModelReportBuilder
+from .semantics import DatasetCatalog, FeatureLinker
 
 
 class MeteredUsage(BaseModel):
@@ -159,36 +165,6 @@ class MeteredChatPort:
         return MeteredUsage.from_completions(completions)
 
 
-class PlanNormalizer:
-    """Canonical AST form for exact-match comparison.
-
-    ``limit`` and ``offset`` are dropped (they do not change the answer of a
-    small dataset), and collections whose order carries no meaning (selections,
-    joins, filters, grouping) are sorted. ``order_by`` keeps its order because
-    it is meaningful.
-    """
-
-    IGNORED: frozenset[str] = frozenset({"limit", "offset"})
-    UNORDERED: tuple[str, ...] = ("selects", "joins", "where", "group_by")
-
-    @classmethod
-    def canonical(cls, plan: QueryPlan) -> dict[str, Any]:
-        """The normalized JSON form of one plan."""
-        payload: dict[str, Any] = plan.model_dump(mode="json", exclude_none=True)
-        for key in cls.IGNORED:
-            payload.pop(key, None)
-        for key in cls.UNORDERED:
-            values = payload.get(key)
-            if isinstance(values, list):
-                payload[key] = sorted(values, key=lambda item: json.dumps(item, sort_keys=True))
-        return payload
-
-    @classmethod
-    def matches(cls, plan: QueryPlan, reference: QueryPlan) -> bool:
-        """Whether two plans are the same AST after normalization."""
-        return cls.canonical(plan) == cls.canonical(reference)
-
-
 class BenchmarkRunner:
     """One experiment: datasets, model hints, repeats and the record they make."""
 
@@ -274,6 +250,7 @@ class BenchmarkRunner:
                         prepared.schema_snapshot,
                         executor,
                         references,
+                        backend.dialect,
                     )
                 )
         bindings = tuple(sorted({binding for outcome in outcomes for binding in outcome.bindings}))
@@ -315,6 +292,7 @@ class BenchmarkRunner:
         schema: SchemaSnapshot,
         executor: PlanExecutor,
         references: dict[str, ReferenceResult],
+        dialect: Any,
     ) -> tuple[CaseOutcome, ...]:
         """Every repeat of every case for one model hint."""
         descriptor = self._chat.catalog.by_id[hint]
@@ -325,19 +303,25 @@ class BenchmarkRunner:
             seed=self._seed if "seed" in supported else None,
             deadline_ms=self._deadline_ms,
         )
-        generator = PlanGenerator(
-            metered,
-            model=hint,
-            max_output_tokens=self._max_output_tokens,
+        catalog = DatasetCatalog.of(schema)
+        parser = DraftParser(
+            ModelConversation(
+                metered,
+                system=DraftPromptBuilder().system_prompt(),
+                model=hint,
+                max_output_tokens=self._max_output_tokens,
+            )
         )
         return tuple(
             self.case_outcome(
                 hint,
                 case,
                 repeat_index,
-                generator,
+                parser,
                 metered,
                 schema,
+                catalog,
+                dialect,
                 executor,
                 references[case.id],
             )
@@ -350,47 +334,57 @@ class BenchmarkRunner:
         hint: str,
         case: BenchmarkCase,
         repeat_index: int,
-        generator: PlanGenerator,
+        parser: DraftParser,
         metered: MeteredChatPort,
         schema: SchemaSnapshot,
+        catalog: SemanticCatalog,
+        dialect: Any,
         executor: PlanExecutor,
         reference: ReferenceResult,
     ) -> CaseOutcome:
-        """Generate, execute and judge one repeat of one case."""
+        """Parse, compile, execute and judge one repeat of one case."""
         started = self._clock.now()
         attempts = 0
         repaired = False
         plan_valid = False
         accuracy = False
-        ast_match = False
         category: ErrorCategory = "none"
         detail = ""
-        plan: QueryPlan | None = None
         try:
-            generated = generator.generate(case.question, schema)
-        except PlanGenerationError as exc:
-            attempts = 2
+            parsed = parser.parse(case.question, catalog)
+            attempts = parsed.attempts
+            repaired = parsed.repaired
+            linked = FeatureLinker().link(parsed.draft, catalog)
+            plan = PlanCompiler(
+                dialect,
+                catalog,
+                schema,
+                source="benchmark",
+                catalog_version=str(catalog.version),
+                max_rows=self._max_rows,
+            ).compile(linked)
+            plan_valid = True
+        except QueryGenerationFailedError as exc:
+            # the parse already spent its repair round before giving up
+            attempts = attempts or 2
             repaired = True
             category = "generation_failed"
+            detail = self.short(exc)
+        except (ValueError, PlanInvalidError) as exc:
+            category = "unsupported"
             detail = self.short(exc)
         except Exception as exc:  # noqa: BLE001 - a provider failure is a case outcome
             category = "provider_error"
             detail = self.short(exc)
-        else:
-            attempts = generated.attempts
-            repaired = generated.repaired
-            plan_valid = True
-            plan = generated.plan
         usage = metered.drain()
         if category == "provider_error":
             attempts = min(usage.calls, 2)
-        if plan is not None:
-            category, accuracy, ast_match, detail = self.judge(case, plan, executor, reference)
+        if plan_valid:
+            category, accuracy, detail = self.judge(plan, executor, reference)
         latency_ms = max(0.0, (self._clock.now() - started) * 1_000.0)
         if latency_ms > self._case_timeout_seconds * 1_000.0:
             category = "timeout"
             accuracy = False
-            ast_match = False
             detail = detail or "case exceeded its time budget"
         return CaseOutcome(
             case_id=case.id,
@@ -401,7 +395,6 @@ class BenchmarkRunner:
             repaired=repaired,
             plan_valid=plan_valid,
             execution_accuracy=accuracy,
-            ast_match=ast_match,
             error_category=category,
             latency_ms=latency_ms,
             input_tokens=usage.input_tokens,
@@ -416,29 +409,25 @@ class BenchmarkRunner:
 
     def judge(
         self,
-        case: BenchmarkCase,
-        plan: QueryPlan,
+        plan: Any,
         executor: PlanExecutor,
         reference: ReferenceResult,
-    ) -> tuple[ErrorCategory, bool, bool, str]:
-        """Execute the plan and compare; the tuple is category, EX, AST, detail."""
+    ) -> tuple[ErrorCategory, bool, str]:
+        """Execute the compiled plan and compare; the tuple is category, EX, detail."""
         try:
             result = executor.execute(plan)
         except QueryTimeoutError as exc:
-            return "timeout", False, False, self.short(exc)
+            return "timeout", False, self.short(exc)
         except UnsupportedPlanFeatureError as exc:
-            return "unsupported", False, False, self.short(exc)
+            return "unsupported", False, self.short(exc)
         except PlanInvalidError as exc:
-            return "execution_error", False, False, self.short(exc)
+            return "execution_error", False, self.short(exc)
         except Exception as exc:  # noqa: BLE001 - a failed execution is a case outcome
-            return "execution_error", False, False, self.short(exc)
+            return "execution_error", False, self.short(exc)
         accuracy = ReferenceResult.from_query_result(result).matches(reference)
         if not accuracy:
-            return "wrong_result", False, False, "result differs from the reference answer"
-        ast_match = case.reference_plan is not None and PlanNormalizer.matches(
-            plan, case.reference_plan
-        )
-        return "none", True, ast_match, ""
+            return "wrong_result", False, "result differs from the reference answer"
+        return "none", True, ""
 
     @classmethod
     def short(cls, exc: BaseException) -> str:

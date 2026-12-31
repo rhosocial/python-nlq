@@ -1,39 +1,37 @@
 # src/rhosocial/nlq/generation/__init__.py
 
-"""Plan generation: question plus schema in, validated query plan out."""
+"""Generation: a question in, a semantic draft out; a linked request in, an
+expression plan out. Nothing here writes SQL text."""
 
 from __future__ import annotations
 
-from .draft import DraftPromptBuilder, DraftResponseError, DraftResponseParser
-from .facts import GenerationFactsCollector
-from .generator import PlanGenerator
-from .generator_async import AsyncPlanGenerator
-from .linked import LinkedPromptBuilder
-from .parsing import (
-    GeneratedPlan,
-    GenerationFacts,
-    PlanAttempt,
-    PlanAttemptParser,
-    PlanGenerationError,
-    PlanResponseError,
-    PlanResponseParser,
+from .compiler import PlanCompiler, ResolvedValue
+from .conversation import AsyncModelConversation, ModelAnswer, ModelConversation
+from .draft import (
+    AsyncDraftParser,
+    DraftParse,
+    DraftParser,
+    DraftPromptBuilder,
+    DraftResponseError,
+    DraftResponseParser,
 )
-from .prompt import PlanPromptBuilder
+from .facts import GenerationFactsCollector
+from .parsing import GenerationFacts, PayloadResponseError, PayloadResponseParser
 
 __all__ = [
-    "AsyncPlanGenerator",
+    "AsyncDraftParser",
+    "AsyncModelConversation",
+    "DraftParse",
+    "DraftParser",
     "DraftPromptBuilder",
     "DraftResponseError",
     "DraftResponseParser",
-    "GeneratedPlan",
     "GenerationFacts",
     "GenerationFactsCollector",
-    "LinkedPromptBuilder",
-    "PlanAttempt",
-    "PlanAttemptParser",
-    "PlanGenerationError",
-    "PlanGenerator",
-    "PlanPromptBuilder",
-    "PlanResponseError",
-    "PlanResponseParser",
+    "ModelAnswer",
+    "ModelConversation",
+    "PayloadResponseError",
+    "PayloadResponseParser",
+    "PlanCompiler",
+    "ResolvedValue",
 ]

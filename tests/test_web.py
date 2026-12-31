@@ -32,9 +32,11 @@ from rhosocial.nlq.contracts.connection import (
 from rhosocial.nlq.contracts.execution import ExecutionList, ExecutionView
 from rhosocial.nlq.contracts.principal import PrincipalKey
 from rhosocial.nlq.contracts.query import QueryAnswer
+from rhosocial.nlq.contracts.semantics import ActivateInput, ReviewInput, SuggestionInput
 from rhosocial.nlq.models.module import AsyncNlqStorageModule
 from rhosocial.nlq.services.connections_async import AsyncConnectionService
 from rhosocial.nlq.services.queries_async import AsyncQueryService
+from rhosocial.nlq.services.semantics_async import AsyncSemanticService
 from rhosocial.nlq.storage.cipher import CredentialCipher
 from rhosocial.nlq.web.csrf import CsrfProtector
 from rhosocial.nlq.web.i18n import WebI18n
@@ -174,6 +176,23 @@ def web_client(app: NlqApp, *, session: WebSession | None = None) -> httpx.Async
     return client
 
 
+async def publish_catalog(app: NlqApp, connection: str = "warehouse") -> None:
+    """Publish the catalog of the registered target, as a deployment would."""
+    owner = PrincipalKey(issuer=ISSUER, subject="owner")
+    semantics = AsyncSemanticService(app.connections, app.storage)
+    draft = await semantics.suggest(SuggestionInput(connection=connection), owner)
+    await semantics.review(
+        ReviewInput(
+            connection=connection,
+            version=draft.version,
+            entity=draft.entities[0].name,
+            decision="approve",
+        ),
+        owner,
+    )
+    await semantics.activate(ActivateInput(connection=connection, version=draft.version), owner)
+
+
 async def register_connection(
     app: NlqApp,
     target_database: str,
@@ -189,27 +208,29 @@ async def register_connection(
             credential=ConnectionCredential(username=READER, password=SECRET),
         )
     )
+    # A question is parsed against the semantic layer, so the playground needs
+    # a published catalog: publish the suggested one, as a deployment would.
+    await publish_catalog(app, name)
 
 
 def plan_answer() -> str:
-    """A model answer selecting two readable columns of the target orders table."""
+    """A model answer selecting two readable fields of the target orders entity."""
     return json.dumps(
         {
-            "table": "orders",
-            "selects": [
-                {"column": {"table": "orders", "column": "id"}},
-                {"column": {"table": "orders", "column": "customer"}},
-            ],
+            "entity": "order",
+            "fields": [{"name": "id"}, {"name": "customer"}],
             "limit": 10,
         }
     )
 
 
 def invalid_plan_answer() -> str:
+    """A model answer whose filter lacks the value its operator demands."""
     return json.dumps(
         {
-            "table": "orders",
-            "selects": [{"column": {"table": "orders", "column": "nope"}}],
+            "entity": "order",
+            "fields": [{"name": "id"}],
+            "filters": [{"field": "status", "operator": "eq"}],
         }
     )
 
@@ -807,7 +828,7 @@ async def test_playground_reports_a_normalized_error(
         )
     assert response.status_code == 200
     assert "plan_generation_failed" in response.text
-    assert "no valid query plan was produced" in response.text
+    assert "no valid query draft was produced" in response.text
     assert len(provider.calls) == 2
 
 

@@ -113,7 +113,7 @@ async def test_async_unsupported_backend_matches_the_sync_one() -> None:
 
 def test_an_invalid_plan_never_reaches_the_backend() -> None:
     backend = FakeBackend()
-    plan = sample_plan(selects=[{"column": {"table": "orders", "column": "nope"}}])
+    plan = sample_plan().model_copy(update={"output_names": ()})
     with pytest.raises(PlanInvalidError):
         PlanEstimator(backend, sample_schema()).estimate(plan)  # type: ignore[arg-type]
     assert backend.calls == []

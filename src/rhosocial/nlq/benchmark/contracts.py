@@ -9,12 +9,12 @@ observable cost of the call. The experiment record carries judged facts only --
 never model text or result rows -- so two runs can be compared and archived.
 
 Execution accuracy compares *result multisets*, not SQL text: the gold
-statement runs through a read-only reference connection, the model's validated
-plan runs through the normal executor, and both answers are normalized (row
-order ignored, exact numbers and temporal values canonicalized) before they are
-compared. AST match is a secondary diagnostic: it compares the generated plan
-with the case's optional reference plan, normalized (limit/offset dropped,
-order-insensitive collections sorted).
+statement runs through a read-only reference connection, the model's compiled
+expression plan runs through the normal executor, and both answers are
+normalized (row order ignored, exact numbers and temporal values canonicalized)
+before they are compared. There is no plan-shape scoring: the plan a model
+writes no longer exists as a private structure to compare, and a case is judged
+by the answer it produced.
 """
 
 from __future__ import annotations
@@ -27,7 +27,6 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from ..contracts.plan import QueryPlan
 from ..contracts.query import QueryDefinition
 
 #: Difficulty buckets the report breaks down by.
@@ -49,8 +48,7 @@ class BenchmarkCase(BaseModel):
 
     ``gold_sql`` is a read statement (the same guard as an administrator named
     query applies) and is only ever executed through the read-only reference
-    connection. ``reference_plan`` is optional: when present it is a validated
-    plan with the same meaning as the gold statement, used for AST matching.
+    connection. It is the answer a model's compilation is judged against.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -60,7 +58,6 @@ class BenchmarkCase(BaseModel):
     gold_sql: str = Field(min_length=1, max_length=20_000)
     difficulty: Difficulty
     tags: tuple[str, ...] = ()
-    reference_plan: QueryPlan | None = None
 
     @model_validator(mode="after")
     def validate_gold_sql(self) -> BenchmarkCase:
@@ -124,7 +121,6 @@ class CaseOutcome(BaseModel):
     repaired: bool = False
     plan_valid: bool = False
     execution_accuracy: bool = False
-    ast_match: bool = False
     error_category: ErrorCategory = "none"
     latency_ms: float = Field(default=0.0, ge=0.0)
     input_tokens: int = Field(default=0, ge=0)

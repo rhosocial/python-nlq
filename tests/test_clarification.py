@@ -367,9 +367,10 @@ def test_parse_uses_the_fake_provider_and_semantic_names_only(
         storage,
         chat=sync_chat_service(provider),
     )
-    draft = service.parse("what did we sell?", catalog())
-    assert draft.entity == "sale"
-    assert draft.fields[0].name == "state"
+    parsed = service.parse("what did we sell?", catalog())
+    assert parsed.draft.entity == "sale"
+    assert parsed.draft.fields[0].name == "state"
+    assert parsed.attempts == 1
     prompt = provider.calls[0].request.messages[-1]
     text = "".join(part.text for part in prompt.content)
     assert "sale" in text
@@ -387,7 +388,7 @@ def test_parse_repairs_once_then_refuses(
         storage,
         chat=sync_chat_service(provider),
     )
-    assert service.parse("what did we sell?", catalog()).entity == "sale"
+    assert service.parse("what did we sell?", catalog()).draft.entity == "sale"
     assert len(provider.calls) == 2
     refusing = ClarificationService(
         ConnectionService(storage, cipher),

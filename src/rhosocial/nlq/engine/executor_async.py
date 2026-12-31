@@ -4,7 +4,7 @@
 
 Same contract, same method names, same limits -- only the backend's ``execute``
 is awaited. The two tracks never import each other: both build on the shared
-expression, result and error modules.
+plan, result and error modules.
 """
 
 from __future__ import annotations
@@ -15,19 +15,18 @@ from rhosocial.activerecord.backend.base import AsyncStorageBackend
 from rhosocial.activerecord.backend.options import ExecutionOptions
 from rhosocial.activerecord.backend.schema import StatementType
 
-from ..contracts.plan import QueryPlan
+from ..contracts.plan import ExpressionPlan, RenderedQuery
 from ..contracts.result import QueryResult
 from ..contracts.schema import SchemaSnapshot
 from .clock import Clock, MonotonicClock
-from .errors import QueryTimeoutError
-from .expression import MaterializedPlan, PlanExpressionBuilder
+from .errors import QueryTimeoutError, UnsupportedPlanFeatureError
 from .limits import DEFAULT_MAX_ROWS, DEFAULT_STATEMENT_TIMEOUT_SECONDS
 from .results import ResultAssembler
 from .validator import PlanValidator
 
 
 class AsyncPlanExecutor:
-    """Run plans asynchronously on an asynchronous activerecord backend."""
+    """Run expression plans asynchronously on an asynchronous activerecord backend."""
 
     def __init__(
         self,
@@ -44,7 +43,6 @@ class AsyncPlanExecutor:
             raise ValueError("statement_timeout_seconds must be positive")
         self._backend = backend
         self._validator = PlanValidator(schema)
-        self._builder = PlanExpressionBuilder(backend.dialect)
         self._assembler = ResultAssembler()
         self._max_rows = max_rows
         self._statement_timeout_seconds = statement_timeout_seconds
@@ -58,26 +56,32 @@ class AsyncPlanExecutor:
     def statement_timeout_seconds(self) -> float:
         return self._statement_timeout_seconds
 
-    async def execute(self, plan: QueryPlan) -> QueryResult:
-        """Validate, materialize and run *plan*; return its typed result."""
+    async def execute(self, plan: ExpressionPlan) -> QueryResult:
+        """Validate, render and run *plan*; return its typed result."""
         self._validator.require_valid(plan)
-        materialized = self._builder.build(plan, max_rows=self._max_rows)
-        sql, params = materialized.render()
+        rendered = self.rendered(plan)
         started = self._clock.now()
         raw = await self._backend.execute(
-            sql,
-            params,
+            rendered.sql,
+            rendered.parameters,
             options=ExecutionOptions(stmt_type=StatementType.DQL),
         )
         elapsed = max(0.0, self._clock.now() - started)
         self._check_budget(elapsed)
         rows: list[dict[str, Any]] = list(raw.data or [])
-        return self._assembler.assemble(materialized, rows, elapsed * 1000.0)
+        return self._assembler.assemble(plan, rows, elapsed * 1000.0)
 
-    async def materialize(self, plan: QueryPlan) -> MaterializedPlan:
-        """The statement *plan* would run, without running it (audit/display)."""
+    def rendered(self, plan: ExpressionPlan) -> RenderedQuery:
+        """The main statement *plan* runs, rendered but not executed."""
         self._validator.require_valid(plan)
-        return self._builder.build(plan, max_rows=self._max_rows)
+        try:
+            return plan.render()[0]
+        except Exception as error:  # noqa: BLE001 - the dialect refused the node
+            raise UnsupportedPlanFeatureError(
+                path="statement",
+                feature="dialect support",
+                reason=str(error),
+            ) from error
 
     def _check_budget(self, elapsed: float) -> None:
         if elapsed > self._statement_timeout_seconds:
@@ -85,3 +89,6 @@ class AsyncPlanExecutor:
                 elapsed_ms=elapsed * 1000.0,
                 timeout_ms=self._statement_timeout_seconds * 1000.0,
             )
+
+
+__all__ = ["AsyncPlanExecutor"]

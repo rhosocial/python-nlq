@@ -30,15 +30,20 @@ from rhosocial.llm_center.services.async_ import AsyncChatService
 from rhosocial.llm_center.services.chat import ChatService
 
 from rhosocial.nlq.app.providers.llm_center import LlmCenterWire
+from rhosocial.nlq.contracts.clarification import LinkedQuery
 from rhosocial.nlq.contracts.completion import (
     ChatCatalog,
     ChatCompletion,
     ChatCompletionRequest,
     ChatModel,
 )
-from rhosocial.nlq.contracts.plan import QueryPlan
+from rhosocial.nlq.contracts.plan import ExpressionPlan
 from rhosocial.nlq.contracts.principal import PrincipalKey
 from rhosocial.nlq.contracts.schema import ColumnSchema, SchemaSnapshot, TableSchema
+from rhosocial.nlq.contracts.semantics import (
+    SemanticCatalog,
+)
+from rhosocial.nlq.generation.compiler import PlanCompiler, ResolvedValue
 
 #: The principal every service test acts as.
 PRINCIPAL = PrincipalKey(issuer="https://id.example", subject="user-1")
@@ -77,14 +82,118 @@ def sample_schema() -> SchemaSnapshot:
     )
 
 
-def sample_plan(**overrides: Any) -> QueryPlan:
-    """A minimal valid plan over :func:`sample_schema`."""
+def sample_catalog() -> SemanticCatalog:
+    """A catalog whose semantic names are :func:`sample_schema`'s own names."""
+    return SemanticCatalog.model_validate(
+        {
+            "connection_id": 1,
+            "version": 1,
+            "state": "active",
+            "entities": [
+                {
+                    "name": "order",
+                    "label": "Order",
+                    "fields": [
+                        {
+                            "name": "status",
+                            "label": "Status",
+                            "value_type": "text",
+                            "physical": {"table": "orders", "column": "status"},
+                        },
+                        {
+                            "name": "id",
+                            "label": "Id",
+                            "value_type": "integer",
+                            "physical": {"table": "orders", "column": "id"},
+                        },
+                        {
+                            "name": "customer_id",
+                            "label": "Customer id",
+                            "value_type": "integer",
+                            "physical": {"table": "orders", "column": "customer_id"},
+                        },
+                        {
+                            "name": "placed_on",
+                            "label": "Placed on",
+                            "value_type": "timestamp",
+                            "physical": {"table": "orders", "column": "created_at"},
+                        },
+                        {
+                            "name": "payload",
+                            "label": "Payload",
+                            "value_type": "text",
+                            "physical": {"table": "orders", "column": "payload"},
+                        },
+                        {
+                            "name": "blob",
+                            "label": "Blob",
+                            "value_type": "text",
+                            "physical": {"table": "orders", "column": "blob"},
+                        },
+                        {
+                            "name": "amount",
+                            "label": "Amount",
+                            "kind": "measure",
+                            "value_type": "decimal",
+                            "aggregation": "sum",
+                            "physical": {"table": "orders", "column": "total"},
+                        },
+                    ],
+                },
+                {
+                    "name": "customer",
+                    "label": "Customer",
+                    "fields": [
+                        {
+                            "name": "name",
+                            "label": "Name",
+                            "value_type": "text",
+                            "physical": {"table": "customers", "column": "name"},
+                        },
+                        {
+                            "name": "id",
+                            "label": "Id",
+                            "value_type": "integer",
+                            "physical": {"table": "customers", "column": "id"},
+                        },
+                    ],
+                },
+            ],
+        }
+    )
+
+
+def sample_linked(**overrides: Any) -> LinkedQuery:
+    """A minimal linked request over :func:`sample_catalog`."""
     data: dict[str, Any] = {
-        "table": "orders",
-        "selects": [{"column": {"table": "orders", "column": "id"}}],
+        "entity": "order",
+        "dimensions": ("status",),
+        "limit": 100,
     }
     data.update(overrides)
-    return QueryPlan.model_validate(data)
+    return LinkedQuery.model_validate(data)
+
+
+def sample_plan(
+    *,
+    catalog: SemanticCatalog | None = None,
+    schema: SchemaSnapshot | None = None,
+    max_rows: int | None = None,
+    resolved: tuple[ResolvedValue, ...] = (),
+    support: tuple[Any, ...] = (),
+    **overrides: Any,
+) -> ExpressionPlan:
+    """Compile :func:`sample_linked` (with *overrides*) into one expression plan."""
+    return PlanCompiler(
+        sqlite_dialect(),
+        catalog if catalog is not None else sample_catalog(),
+        schema if schema is not None else sample_schema(),
+        source="warehouse",
+        catalog_version="1",
+        max_rows=max_rows,
+        resolved=resolved,
+        support=support,
+    ).compile(sample_linked(**overrides))
 
 
 class FakeBackend:
@@ -280,23 +389,24 @@ def user_text(call: ProviderCall) -> str:
     return "".join(part.text for part in message.content)
 
 
-def valid_plan_answer() -> str:
-    """A model answer carrying one plan valid over :func:`sample_schema`."""
+def valid_draft_answer() -> str:
+    """A model answer carrying one draft valid over :func:`sample_catalog`."""
     return json.dumps(
         {
-            "table": "orders",
-            "selects": [{"column": {"table": "orders", "column": "id"}}],
+            "entity": "order",
+            "fields": [{"name": "status"}],
             "limit": 10,
         }
     )
 
 
-def invalid_plan_answer() -> str:
-    """A model answer naming a column the sample schema does not have."""
+def invalid_draft_answer() -> str:
+    """A model answer whose filter lacks the value its operator demands."""
     return json.dumps(
         {
-            "table": "orders",
-            "selects": [{"column": {"table": "orders", "column": "nope"}}],
+            "entity": "order",
+            "fields": [{"name": "status"}],
+            "filters": [{"field": "status", "operator": "eq"}],
         }
     )
 

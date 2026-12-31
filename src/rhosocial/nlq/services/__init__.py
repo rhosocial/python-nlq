@@ -1,6 +1,6 @@
 # src/rhosocial/nlq/services/__init__.py
 
-"""Services: connection management and query execution, in both tracks."""
+"""Services: connections, semantics, query preparation and execution, both tracks."""
 
 from __future__ import annotations
 
@@ -17,8 +17,22 @@ from .jobs import JobService
 from .jobs_async import AsyncJobService
 from .queries import QueryService
 from .queries_async import AsyncQueryService
+from .query_run import QueryRun
+from .query_run_async import AsyncQueryRun
 from .results import ResultRetention
 from .results_async import AsyncResultRetention
+from .runs import (
+    CatalogProvider,
+    NlqRunService,
+    PassthroughValueResolver,
+    Preparation,
+    PreparedStore,
+    RunLog,
+    RunRecord,
+    ValueAnswer,
+    ValueLookup,
+    ValueResolver,
+)
 from .semantic_support import (
     AllowAllSemantics,
     SemanticAuthorizer,
@@ -28,6 +42,7 @@ from .semantic_support import (
 )
 from .semantics import SemanticService
 from .semantics_async import AsyncSemanticService
+from .sources import AsyncSourceProvider, AsyncSourceSession, SourceDescriptor, SourceDirectory
 from .suggestions import (
     SemanticCatalogValidator,
     SemanticEnricher,
@@ -52,10 +67,14 @@ __all__ = [
     "AsyncConnectionService",
     "AsyncJobRunner",
     "AsyncJobService",
+    "AsyncQueryRun",
     "AsyncQueryService",
     "AsyncResultRetention",
     "AsyncSemanticService",
+    "AsyncSourceProvider",
+    "AsyncSourceSession",
     "BackendConfigBuilder",
+    "CatalogProvider",
     "ConnectionBackendFactory",
     "ConnectionMapping",
     "ConnectionService",
@@ -65,12 +84,19 @@ __all__ = [
     "JobMapping",
     "JobRunner",
     "JobService",
+    "NlqRunService",
+    "PassthroughValueResolver",
     "PayloadDigest",
+    "Preparation",
+    "PreparedStore",
     "QueryAnswerFactory",
     "QueryMapping",
+    "QueryRun",
     "QueryService",
     "ResolvedConnection",
     "ResultRetention",
+    "RunLog",
+    "RunRecord",
     "SchemaFingerprint",
     "SemanticAuthorizer",
     "SemanticCatalogValidator",
@@ -80,5 +106,10 @@ __all__ = [
     "SemanticService",
     "SemanticStatements",
     "SemanticValues",
+    "SourceDescriptor",
+    "SourceDirectory",
     "SuggestionEngine",
+    "ValueAnswer",
+    "ValueLookup",
+    "ValueResolver",
 ]

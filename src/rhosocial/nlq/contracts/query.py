@@ -17,12 +17,14 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from .clarification import QueryDraft
 from .inputs import NlqInput
-from .plan import QueryPlan
 from .principal import PrincipalKey
 
-#: Kinds of stored named query. ``plan`` is a validated query plan; ``admin_sql``
-#: is an administrator-authored read statement and is a separate reviewed path.
-QueryDefinitionKind = Literal["plan", "admin_sql"]
+#: Kinds of stored named query. ``features`` is a reviewed semantic request --
+#: entity, fields, filters, time range, grouping, ordering and a limit -- that
+#: is compiled against the catalog version of the moment and executed read-only;
+#: ``admin_sql`` is an administrator-authored read statement and is a separate
+#: reviewed path.
+QueryDefinitionKind = Literal["features", "admin_sql"]
 
 #: Statement keywords an administrator statement may start with. This is a
 #: guard against an accidental write, not a SQL parser: the admin path is
@@ -31,26 +33,26 @@ READ_STATEMENT_KEYWORDS: frozenset[str] = frozenset({"select", "with", "explain"
 
 
 class QueryDefinition(BaseModel):
-    """One named query: either a query plan or an admin-authored statement."""
+    """One named query: either a semantic request or an admin-authored statement."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    kind: QueryDefinitionKind = "plan"
-    plan: QueryPlan | None = None
+    kind: QueryDefinitionKind = "features"
+    features: QueryDraft | None = None
     statement: str | None = Field(default=None, max_length=20_000)
 
     @model_validator(mode="after")
     def validate_kind(self) -> QueryDefinition:
-        if self.kind == "plan":
-            if self.plan is None:
-                raise ValueError("a plan definition needs a plan")
+        if self.kind == "features":
+            if self.features is None:
+                raise ValueError("a features definition needs its features")
             if self.statement is not None:
-                raise ValueError("a plan definition carries no statement")
+                raise ValueError("a features definition carries no statement")
         else:
             if not self.statement or not self.statement.strip():
                 raise ValueError("an admin_sql definition needs a statement")
-            if self.plan is not None:
-                raise ValueError("an admin_sql definition carries no plan")
+            if self.features is not None:
+                raise ValueError("an admin_sql definition carries no features")
             self.validate_read_statement()
         return self
 

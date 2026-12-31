@@ -22,7 +22,6 @@ from pydantic import BaseModel, ConfigDict
 from rhosocial.activerecord.backend.impl.sqlite.backend import SQLiteBackend
 from rhosocial.activerecord.backend.impl.sqlite.config import SQLiteConnectionConfig
 
-from ..contracts.plan import QueryPlan
 from ..contracts.schema import SchemaSnapshot
 from ..engine.introspection import SchemaIntrospector
 from .contracts import BenchmarkCase, BenchmarkDataset
@@ -128,15 +127,6 @@ class BundledDataset:
             gold_sql="SELECT name FROM customers ORDER BY name",
             difficulty="easy",
             tags=("projection", "order_by"),
-            reference_plan=QueryPlan.model_validate(
-                {
-                    "table": "customers",
-                    "selects": [{"column": {"table": "customers", "column": "name"}}],
-                    "order_by": [
-                        {"column": {"table": "customers", "column": "name"}, "direction": "asc"}
-                    ],
-                }
-            ),
         ),
         BenchmarkCase(
             id="customer-count",
@@ -144,14 +134,6 @@ class BundledDataset:
             gold_sql="SELECT COUNT(*) FROM customers",
             difficulty="easy",
             tags=("aggregate", "count"),
-            reference_plan=QueryPlan.model_validate(
-                {
-                    "table": "customers",
-                    "selects": [
-                        {"column": {"table": "customers", "column": "id"}, "aggregate": "count"}
-                    ],
-                }
-            ),
         ),
         BenchmarkCase(
             id="paid-orders",
@@ -159,28 +141,6 @@ class BundledDataset:
             gold_sql=("SELECT id, placed_on FROM orders WHERE status = 'paid' ORDER BY placed_on"),
             difficulty="easy",
             tags=("filter", "order_by"),
-            reference_plan=QueryPlan.model_validate(
-                {
-                    "table": "orders",
-                    "selects": [
-                        {"column": {"table": "orders", "column": "id"}},
-                        {"column": {"table": "orders", "column": "placed_on"}},
-                    ],
-                    "where": [
-                        {
-                            "column": {"table": "orders", "column": "status"},
-                            "operator": "eq",
-                            "value": "paid",
-                        }
-                    ],
-                    "order_by": [
-                        {
-                            "column": {"table": "orders", "column": "placed_on"},
-                            "direction": "asc",
-                        }
-                    ],
-                }
-            ),
         ),
         BenchmarkCase(
             id="cheap-products",
@@ -188,25 +148,6 @@ class BundledDataset:
             gold_sql="SELECT name, price FROM products WHERE price < 10 ORDER BY price",
             difficulty="easy",
             tags=("filter", "order_by"),
-            reference_plan=QueryPlan.model_validate(
-                {
-                    "table": "products",
-                    "selects": [
-                        {"column": {"table": "products", "column": "name"}},
-                        {"column": {"table": "products", "column": "price"}},
-                    ],
-                    "where": [
-                        {
-                            "column": {"table": "products", "column": "price"},
-                            "operator": "lt",
-                            "value": 10,
-                        }
-                    ],
-                    "order_by": [
-                        {"column": {"table": "products", "column": "price"}, "direction": "asc"}
-                    ],
-                }
-            ),
         ),
         BenchmarkCase(
             id="items-per-order",
@@ -217,26 +158,6 @@ class BundledDataset:
             ),
             difficulty="medium",
             tags=("aggregate", "group_by"),
-            reference_plan=QueryPlan.model_validate(
-                {
-                    "table": "order_items",
-                    "selects": [
-                        {"column": {"table": "order_items", "column": "order_id"}},
-                        {
-                            "column": {"table": "order_items", "column": "quantity"},
-                            "aggregate": "sum",
-                            "alias": "total_quantity",
-                        },
-                    ],
-                    "group_by": [{"table": "order_items", "column": "order_id"}],
-                    "order_by": [
-                        {
-                            "column": {"table": "order_items", "column": "order_id"},
-                            "direction": "asc",
-                        }
-                    ],
-                }
-            ),
         ),
         BenchmarkCase(
             id="orders-per-customer",
@@ -251,35 +172,6 @@ class BundledDataset:
             ),
             difficulty="medium",
             tags=("join", "aggregate", "group_by"),
-            reference_plan=QueryPlan.model_validate(
-                {
-                    "table": "customers",
-                    "joins": [
-                        {
-                            "table": "orders",
-                            "kind": "inner",
-                            "left": {"table": "customers", "column": "id"},
-                            "right": {"table": "orders", "column": "customer_id"},
-                        }
-                    ],
-                    "selects": [
-                        {
-                            "column": {"table": "customers", "column": "name"},
-                            "alias": "customer_name",
-                        },
-                        {
-                            "column": {"table": "orders", "column": "id"},
-                            "aggregate": "count",
-                            "alias": "order_count",
-                        },
-                    ],
-                    "group_by": [{"table": "customers", "column": "name"}],
-                    "order_by": [
-                        {"alias": "order_count", "direction": "desc"},
-                        {"alias": "customer_name", "direction": "asc"},
-                    ],
-                }
-            ),
         ),
         BenchmarkCase(
             id="three-priciest",
@@ -287,19 +179,6 @@ class BundledDataset:
             gold_sql="SELECT name, price FROM products ORDER BY price DESC LIMIT 3",
             difficulty="medium",
             tags=("order_by", "limit"),
-            reference_plan=QueryPlan.model_validate(
-                {
-                    "table": "products",
-                    "selects": [
-                        {"column": {"table": "products", "column": "name"}},
-                        {"column": {"table": "products", "column": "price"}},
-                    ],
-                    "order_by": [
-                        {"column": {"table": "products", "column": "price"}, "direction": "desc"}
-                    ],
-                    "limit": 3,
-                }
-            ),
         ),
         BenchmarkCase(
             id="avg-price-per-category",
@@ -310,23 +189,6 @@ class BundledDataset:
             ),
             difficulty="medium",
             tags=("aggregate", "group_by"),
-            reference_plan=QueryPlan.model_validate(
-                {
-                    "table": "products",
-                    "selects": [
-                        {"column": {"table": "products", "column": "category"}},
-                        {
-                            "column": {"table": "products", "column": "price"},
-                            "aggregate": "avg",
-                            "alias": "average_price",
-                        },
-                    ],
-                    "group_by": [{"table": "products", "column": "category"}],
-                    "order_by": [
-                        {"column": {"table": "products", "column": "category"}, "direction": "asc"}
-                    ],
-                }
-            ),
         ),
         BenchmarkCase(
             id="customers-without-orders",
@@ -337,29 +199,6 @@ class BundledDataset:
             ),
             difficulty="hard",
             tags=("join", "null"),
-            reference_plan=QueryPlan.model_validate(
-                {
-                    "table": "customers",
-                    "joins": [
-                        {
-                            "table": "orders",
-                            "kind": "left",
-                            "left": {"table": "customers", "column": "id"},
-                            "right": {"table": "orders", "column": "customer_id"},
-                        }
-                    ],
-                    "selects": [{"column": {"table": "customers", "column": "name"}}],
-                    "where": [
-                        {
-                            "column": {"table": "orders", "column": "id"},
-                            "operator": "is_null",
-                        }
-                    ],
-                    "order_by": [
-                        {"column": {"table": "customers", "column": "name"}, "direction": "asc"}
-                    ],
-                }
-            ),
         ),
         BenchmarkCase(
             id="orders-per-city",
@@ -374,32 +213,6 @@ class BundledDataset:
             ),
             difficulty="hard",
             tags=("join", "aggregate", "group_by"),
-            reference_plan=QueryPlan.model_validate(
-                {
-                    "table": "customers",
-                    "joins": [
-                        {
-                            "table": "orders",
-                            "kind": "inner",
-                            "left": {"table": "customers", "column": "id"},
-                            "right": {"table": "orders", "column": "customer_id"},
-                        }
-                    ],
-                    "selects": [
-                        {"column": {"table": "customers", "column": "city"}},
-                        {
-                            "column": {"table": "orders", "column": "id"},
-                            "aggregate": "count",
-                            "alias": "order_count",
-                        },
-                    ],
-                    "group_by": [{"table": "customers", "column": "city"}],
-                    "order_by": [
-                        {"alias": "order_count", "direction": "desc"},
-                        {"column": {"table": "customers", "column": "city"}, "direction": "asc"},
-                    ],
-                }
-            ),
         ),
         BenchmarkCase(
             id="qty-per-expensive-product",
@@ -415,42 +228,6 @@ class BundledDataset:
             ),
             difficulty="hard",
             tags=("join", "filter", "aggregate", "group_by"),
-            reference_plan=QueryPlan.model_validate(
-                {
-                    "table": "products",
-                    "joins": [
-                        {
-                            "table": "order_items",
-                            "kind": "inner",
-                            "left": {"table": "products", "column": "id"},
-                            "right": {"table": "order_items", "column": "product_id"},
-                        }
-                    ],
-                    "selects": [
-                        {
-                            "column": {"table": "products", "column": "name"},
-                            "alias": "product_name",
-                        },
-                        {
-                            "column": {"table": "order_items", "column": "quantity"},
-                            "aggregate": "sum",
-                            "alias": "total_quantity",
-                        },
-                    ],
-                    "where": [
-                        {
-                            "column": {"table": "products", "column": "price"},
-                            "operator": "gt",
-                            "value": 10,
-                        }
-                    ],
-                    "group_by": [{"table": "products", "column": "name"}],
-                    "order_by": [
-                        {"alias": "total_quantity", "direction": "desc"},
-                        {"alias": "product_name", "direction": "asc"},
-                    ],
-                }
-            ),
         ),
         BenchmarkCase(
             id="status-summary",
@@ -464,28 +241,6 @@ class BundledDataset:
             ),
             difficulty="hard",
             tags=("aggregate", "group_by", "multi-aggregate"),
-            reference_plan=QueryPlan.model_validate(
-                {
-                    "table": "orders",
-                    "selects": [
-                        {"column": {"table": "orders", "column": "status"}},
-                        {
-                            "column": {"table": "orders", "column": "id"},
-                            "aggregate": "count",
-                            "alias": "order_count",
-                        },
-                        {
-                            "column": {"table": "orders", "column": "placed_on"},
-                            "aggregate": "min",
-                            "alias": "first_placed",
-                        },
-                    ],
-                    "group_by": [{"table": "orders", "column": "status"}],
-                    "order_by": [
-                        {"column": {"table": "orders", "column": "status"}, "direction": "asc"}
-                    ],
-                }
-            ),
         ),
     )
 

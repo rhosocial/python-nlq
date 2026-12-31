@@ -18,7 +18,14 @@ from typing import Any
 from rhosocial.activerecord.backend.options import ExecutionOptions
 from rhosocial.activerecord.backend.schema import StatementType
 
-from ..contracts.clarification import ClarifyInput, DraftAssessment, QueryDraft, QueryLoopTrace
+from ..contracts.clarification import (
+    ClarifyInput,
+    DraftAssessment,
+    LinkedQuery,
+    QueryDraft,
+    QueryRunResult,
+    QueryRunTrace,
+)
 from ..contracts.completion import AsyncChatPort
 from ..contracts.errors import (
     DuplicateNamedQueryError,
@@ -32,7 +39,6 @@ from ..contracts.errors import (
     TargetUnavailableError,
 )
 from ..contracts.execution import ExecutionList, ExecutionView
-from ..contracts.plan import QueryPlan
 from ..contracts.principal import PrincipalKey
 from ..contracts.query import (
     NamedQueryList,
@@ -44,18 +50,15 @@ from ..contracts.query import (
 )
 from ..contracts.result import QueryResult
 from ..contracts.schema import SchemaSnapshot
-from ..engine.executor_async import AsyncPlanExecutor
+from ..contracts.semantics import SemanticCatalog
 from ..engine.results import JsonSafeConverter
-from ..engine.validator import PlanValidator
-from ..generation.generator_async import AsyncPlanGenerator
-from ..generation.parsing import GeneratedPlan, GenerationFacts, PlanGenerationError
+from ..generation.parsing import GenerationFacts
 from ..models.module import AsyncNlqStorageModule
 from ..models.records import AsyncNlqExecutionRecord, AsyncNlqQueryRecord
 from .backends import ResolvedConnection
 from .clarification_async import AsyncClarificationService
 from .connections_async import AsyncConnectionService
-from .query_loop_async import AsyncQueryLoop
-from .query_loop_support import LoopLedger
+from .query_run_async import AsyncQueryRun
 from .results_async import AsyncResultRetention
 from .support import (
     ExecutionErrors,
@@ -80,7 +83,7 @@ class AsyncQueryService:
         default_model: str | None = None,
         max_output_tokens: int = 2_048,
         clarifications: AsyncClarificationService | None = None,
-        loop: AsyncQueryLoop | None = None,
+        run: AsyncQueryRun | None = None,
         retention: AsyncResultRetention | None = None,
     ) -> None:
         self._connections = connections
@@ -100,16 +103,7 @@ class AsyncQueryService:
                 max_output_tokens=max_output_tokens,
             )
         )
-        self._loop = (
-            loop
-            if loop is not None
-            else AsyncQueryLoop(
-                connections,
-                chat,
-                model=default_model,
-                max_output_tokens=max_output_tokens,
-            )
-        )
+        self._run = run if run is not None else AsyncQueryRun(connections)
 
     @property
     def connections(self) -> AsyncConnectionService:
@@ -128,8 +122,8 @@ class AsyncQueryService:
         return self._clarifications
 
     @property
-    def loop(self) -> AsyncQueryLoop:
-        return self._loop
+    def run(self) -> AsyncQueryRun:
+        return self._run
 
     @property
     def retention(self) -> AsyncResultRetention | None:
@@ -143,13 +137,35 @@ class AsyncQueryService:
         if replay is not None:
             return replay
         target, definition, query_id = await self.target(request)
-        if request.draft is not None:
-            return await self.draft_query(target, request.draft, request, principal, query_id)
-        snapshot = await self._connections.introspect(target.name)
         if definition is not None and definition.kind == "admin_sql":
             return await self.admin_query(target, definition, request, principal, query_id)
-        stored = definition.plan if definition is not None else None
-        return await self.plan_query(target, snapshot, request, principal, query_id, stored=stored)
+        snapshot = await self._connections.introspect(target.name)
+        if definition is not None:
+            features = definition.features
+            if features is None:  # the contract guarantees this; never fall through
+                raise NamedQueryNotFoundError("the named query carries no request", details={})
+            return await self.features_query(
+                target, snapshot, features, request, principal, query_id, None
+            )
+        if request.draft is not None:
+            return await self.features_query(
+                target, snapshot, request.draft, request, principal, query_id, None
+            )
+        try:
+            features, facts = await self.parse_question(target, request, principal)
+        except QueryGenerationFailedError as exc:
+            await self.record_failure(
+                target,
+                request,
+                principal,
+                query_id,
+                "plan_generation_failed",
+                trace=QueryRunTrace(outcome="cannot_answer").model_dump(mode="json"),
+            )
+            raise exc from None
+        return await self.features_query(
+            target, snapshot, features, request, principal, query_id, facts
+        )
 
     async def clarify(self, request: ClarifyInput, principal: PrincipalKey) -> DraftAssessment:
         """Assess a draft (or parse a question into one) against the active catalog."""
@@ -255,62 +271,97 @@ class AsyncQueryService:
 
     # ---- execution paths ----------------------------------------------------
 
-    async def plan_query(
+    async def features_query(
         self,
         target: ResolvedConnection,
         snapshot: SchemaSnapshot,
+        features: QueryDraft,
         request: QueryRequest,
         principal: PrincipalKey,
         query_id: int | None,
-        *,
-        stored: QueryPlan | None = None,
+        facts: GenerationFacts | None,
     ) -> QueryAnswer:
-        """Generate (or take a stored plan), validate, execute and record it."""
-        generated = None
-        if stored is None:
-            try:
-                generated = await self.generate(request, snapshot)
-            except PlanGenerationError as exc:
-                await self.record_failure(
-                    target, request, principal, query_id, "plan_generation_failed"
-                )
-                raise QueryGenerationFailedError(
-                    "no valid query plan was produced",
-                    details={
-                        "issue_count": len(exc.issues),
-                        "paths": [i.path for i in exc.issues],
-                    },
-                ) from exc
-            plan = generated.plan
-        else:
-            plan = stored
-        plan_payload = plan.model_dump(mode="json", exclude_none=True)
-        plan_hash = PayloadDigest.of_plan(plan)
-        try:
-            PlanValidator(snapshot).require_valid(plan)
-            async with self._connections.open(target) as backend:
-                executor = AsyncPlanExecutor(
-                    backend,
-                    snapshot,
-                    max_rows=target.max_rows,
-                    statement_timeout_seconds=float(target.timeout_seconds),
-                )
-                result = await executor.execute(plan)
-        except Exception as exc:  # noqa: BLE001 - every failure is recorded then typed
-            code = self.error_code(exc)
+        """Assess one semantic request, compile it, execute and record it."""
+        catalog = await self.visible_catalog(target.id, principal)
+        assessment = await self._clarifications.assess(
+            features,
+            catalog=catalog,
+            snapshot=snapshot,
+            lookup=self._clarifications.lookup(target.name, principal),
+        )
+        if not assessment.ready or assessment.resolved is None:
             await self.record_failure(
                 target,
                 request,
                 principal,
                 query_id,
-                code,
-                plan=plan_payload,
-                plan_hash=plan_hash,
-                generated=generated,
+                "clarification_incomplete",
+                facts=facts,
+                trace=QueryRunTrace(outcome="cannot_answer").model_dump(mode="json"),
             )
-            raise self.execution_refusal(exc) from exc
+            raise QueryGenerationFailedError(
+                "the request needs clarification before it can run",
+                details=self.assessment_details(assessment),
+            )
+        outcome = await self._run.run(
+            assessment.resolved,
+            target=target,
+            snapshot=snapshot,
+            catalog=catalog,
+        )
+        return await self.record_run(target, request, principal, query_id, outcome, facts)
+
+    async def record_run(
+        self,
+        target: ResolvedConnection,
+        request: QueryRequest,
+        principal: PrincipalKey,
+        query_id: int | None,
+        outcome: QueryRunResult,
+        facts: GenerationFacts | None,
+    ) -> QueryAnswer:
+        """Record one run: the failure with its trace, or the answer."""
+        trace = outcome.trace
+        payload = self.plan_payload(outcome.linked)
+        if outcome.cannot_answer is not None:
+            await self.record_failure(
+                target,
+                request,
+                principal,
+                query_id,
+                "cannot_answer",
+                plan=payload,
+                plan_hash=outcome.plan_hash,
+                facts=facts,
+                rounds=len(trace.rounds),
+                trace=trace.model_dump(mode="json"),
+            )
+            raise QueryGenerationFailedError(
+                "the request could not be answered",
+                details={
+                    "reasons": list(outcome.cannot_answer.reasons),
+                    "issues": [
+                        issue.model_dump(mode="json") for issue in outcome.cannot_answer.issues
+                    ],
+                },
+            )
+        result = outcome.result
+        if result is None:  # the run contract guarantees this; never fall through
+            raise QueryGenerationFailedError(
+                "the run finished without a result",
+                details={},
+            )
         execution_id = await self.record_success(
-            target, request, principal, query_id, plan_payload, plan_hash, result, generated
+            target,
+            request,
+            principal,
+            query_id,
+            payload,
+            outcome.plan_hash,
+            result,
+            facts=facts,
+            rounds=len(trace.rounds),
+            trace=trace.model_dump(mode="json"),
         )
         return QueryAnswerFactory.from_result(execution_id, result)
 
@@ -350,89 +401,32 @@ class AsyncQueryService:
                 details={"error": type(exc).__name__},
             ) from exc
         execution_id = await self.record_success(
-            target, request, principal, query_id, plan_payload, plan_hash, result, None
+            target, request, principal, query_id, plan_payload, plan_hash, result
         )
         return QueryAnswerFactory.from_result(execution_id, result)
 
-    async def draft_query(
+    async def parse_question(
         self,
         target: ResolvedConnection,
-        draft: QueryDraft,
         request: QueryRequest,
         principal: PrincipalKey,
-        query_id: int | None,
-    ) -> QueryAnswer:
-        """Assess one semantic draft, then run it through the bounded loop."""
-        snapshot = await self._connections.introspect(target.name)
-        catalog = await self._clarifications.active_catalog(target.id)
-        assessment = await self._clarifications.assess(
-            draft,
-            catalog=catalog,
-            snapshot=snapshot,
-            lookup=self._clarifications.lookup(target.name, principal),
+    ) -> tuple[QueryDraft, GenerationFacts]:
+        """Parse the request's question into a draft, with the caller's model hint.
+
+        This is the one place in the query path the model participates: the
+        answer is a semantic draft, and everything after it is deterministic.
+        The catalog the draft may name is the caller's visible part of it, so a
+        question cannot be parsed into a request the caller may not make.
+        """
+        if request.question is None:
+            raise QueryGenerationFailedError("the request carries no question", details={})
+        catalog = await self.visible_catalog(target.id, principal)
+        parsed = await self._clarifications.parse(
+            request.question,
+            catalog,
+            model=request.model or self._default_model,
         )
-        if not assessment.ready or assessment.resolved is None:
-            await self.record_failure(
-                target,
-                request,
-                principal,
-                query_id,
-                "clarification_incomplete",
-                trace=QueryLoopTrace(outcome="cannot_answer").model_dump(mode="json"),
-            )
-            raise QueryGenerationFailedError(
-                "the draft needs clarification before it can run",
-                details=self.assessment_details(assessment),
-            )
-        outcome = await self._loop.run(
-            assessment.resolved,
-            target=target,
-            snapshot=snapshot,
-            catalog=catalog,
-        )
-        trace = outcome.trace
-        if outcome.cannot_answer is not None:
-            await self.record_failure(
-                target,
-                request,
-                principal,
-                query_id,
-                "cannot_answer",
-                plan=self.plan_payload(outcome.plan),
-                plan_hash=outcome.plan_hash,
-                facts=LoopLedger.facts(trace),
-                rounds=len(trace.rounds),
-                trace=trace.model_dump(mode="json"),
-            )
-            raise QueryGenerationFailedError(
-                "the query loop could not answer",
-                details={
-                    "reasons": list(outcome.cannot_answer.reasons),
-                    "issues": [
-                        issue.model_dump(mode="json") for issue in outcome.cannot_answer.issues
-                    ],
-                },
-            )
-        result = outcome.result
-        if result is None:  # the loop contract guarantees this; never fall through
-            raise QueryGenerationFailedError(
-                "the query loop finished without a result",
-                details={},
-            )
-        execution_id = await self.record_success(
-            target,
-            request,
-            principal,
-            query_id,
-            self.plan_payload(outcome.plan),
-            outcome.plan_hash,
-            result,
-            None,
-            facts=LoopLedger.facts(trace),
-            rounds=len(trace.rounds),
-            trace=trace.model_dump(mode="json"),
-        )
-        return QueryAnswerFactory.from_result(execution_id, result)
+        return parsed.draft, parsed.facts
 
     @classmethod
     def assessment_details(cls, assessment: DraftAssessment) -> dict[str, Any]:
@@ -445,20 +439,24 @@ class AsyncQueryService:
         return payload
 
     @classmethod
-    def plan_payload(cls, plan: QueryPlan | None) -> dict[str, Any]:
-        """The stored shape of a plan, or an empty object when none parsed."""
-        return plan.model_dump(mode="json", exclude_none=True) if plan is not None else {}
+    def plan_payload(cls, linked: LinkedQuery | None) -> dict[str, Any]:
+        """The stored shape of a run: the linked request, or an empty object.
 
-    async def generate(self, request: QueryRequest, snapshot: SchemaSnapshot) -> GeneratedPlan:
-        """One plan through the generator, with the caller's model hint."""
-        if request.question is None:
-            raise QueryGenerationFailedError("the request carries no question", details={})
-        generator = AsyncPlanGenerator(
-            self._chat,
-            model=request.model or self._default_model,
-            max_output_tokens=self._max_output_tokens,
-        )
-        return await generator.generate(request.question, snapshot)
+        The execution row records what the caller asked for in semantic terms --
+        an entity, fields, filters, a time range, grouping, ordering and a
+        limit. It never records a statement, a physical name or a plan object;
+        the plan hash binds the compiled expression that was run.
+        """
+        return linked.model_dump(mode="json", exclude_none=True) if linked is not None else {}
+
+    async def visible_catalog(
+        self, connection_id: int, principal: PrincipalKey | None
+    ) -> SemanticCatalog:
+        """The active catalog, trimmed to what this caller may see."""
+        catalog = await self._clarifications.active_catalog(connection_id)
+        if principal is None:
+            return catalog
+        return self._clarifications.visible_catalog(catalog, principal)
 
     @staticmethod
     def assemble(rows: list[dict[str, Any]], max_rows: int, elapsed_ms: float) -> QueryResult:
@@ -570,17 +568,14 @@ class AsyncQueryService:
         result_hash: str,
         status: str,
         error_code: str,
-        generated: GeneratedPlan | None = None,
         facts: GenerationFacts | None = None,
         row_count: int = 0,
         latency_ms: int = 0,
         rounds: int = 0,
         trace: dict[str, Any] | None = None,
     ) -> Any:
-        """One execution row, filled from the request, plan and LLM facts."""
+        """One execution row, filled from the request, the linked request and LLM facts."""
         served = facts
-        if served is None and generated is not None:
-            served = generated.facts
         return AsyncNlqExecutionRecord(
             principal_issuer=principal.issuer,
             principal_subject=principal.subject,
@@ -619,7 +614,6 @@ class AsyncQueryService:
         plan: dict[str, Any],
         plan_hash: str,
         result: QueryResult,
-        generated: GeneratedPlan | None,
         *,
         facts: GenerationFacts | None = None,
         rounds: int = 0,
@@ -636,7 +630,6 @@ class AsyncQueryService:
             PayloadDigest.of_result(result),
             "succeeded",
             "",
-            generated=generated,
             facts=facts,
             row_count=result.row_count,
             latency_ms=int(round(result.elapsed_ms)),
@@ -668,7 +661,6 @@ class AsyncQueryService:
         *,
         plan: dict[str, Any] | None = None,
         plan_hash: str = "",
-        generated: GeneratedPlan | None = None,
         facts: GenerationFacts | None = None,
         rounds: int = 0,
         trace: dict[str, Any] | None = None,
@@ -684,7 +676,6 @@ class AsyncQueryService:
             "",
             "failed",
             error_code,
-            generated=generated,
             facts=facts,
             rounds=rounds,
             trace=trace,

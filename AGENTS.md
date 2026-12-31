@@ -16,11 +16,16 @@ of `python-llm-center`, `python-activerecord` or `python-agentplane`; it depends
 
 ## The one rule that shapes everything
 
-The model never produces executable SQL. It produces a typed query plan (JSON AST) over an
-allow-listed vocabulary. The application validates the plan against the introspected
-schema, materializes `rhosocial.activerecord` expression objects with bound parameters and
-executes them on a read-only connection. `to_sql()` is for internal display and audit only,
-never an execution path.
+The model never produces executable SQL, a physical name or a query structure. It produces a
+semantic draft (`QueryDraft`: entity, fields, filters, time range, grouping, ordering, limit,
+all by semantic name) over the published catalog. The clarify stage links that draft to an
+immutable catalog version (`LinkedQuery`), and `generation/compiler.py` compiles it, deterministically,
+into a typed `rhosocial.activerecord` expression (`ExpressionPlan`: a `QueryStatement` built
+against the connection's dialect, its projection names, the objects it reads and a content
+hash). Nothing here is an AST of our own invention: the plan *is* the expression. The
+validator checks the expression's recorded references against the introspected schema, and
+the executor runs it on a read-only connection with bound parameters. `to_sql()` is display
+and content hashing only, never an execution path.
 
 ## Boundaries
 
@@ -36,12 +41,13 @@ never an execution path.
 
 ## Runtime core
 
-- One path from plan to database: `PlanExecutor` / `AsyncPlanExecutor` validate the plan,
-  materialize it with `PlanExpressionBuilder`, and execute the rendered SELECT with bound
-  parameters. There is **no raw-SQL fallback**: a construct expressions cannot express
-  raises `UnsupportedPlanFeatureError` with a plan path.
-- Read-only is structural: the plan AST has no write node, so the executor can only build a
-  `QueryStatement`. A deployment still points it at a read-only role; server-side
+- One path from request to database: `PlanCompiler` builds the expression, `PlanValidator`
+  checks its references, `PlanExecutor` / `AsyncPlanExecutor` render it with the dialect and
+  execute the SELECT with bound parameters. There is **no raw-SQL fallback**: a construct
+  the expressions cannot express is a plan issue with its semantic slot, and a dialect that
+  refuses a node raises `UnsupportedPlanFeatureError`.
+- Read-only is structural: the plan holds one SELECT expression, so the executor can only
+  run a `QueryStatement`. A deployment still points it at a read-only role; server-side
   statement cancellation belongs to the connection configuration (PostgreSQL
   `options={"statement_timeout": "..."}`), because the executor can only measure the
   budget around the call.
@@ -52,8 +58,8 @@ never an execution path.
   strings, binary values base64; `QueryResult` refuses rows that are not JSON-safe.
 - Introspection reads one schema through `backend.introspector`; a relation with no
   columns is omitted and an empty schema is an error (`SchemaIntrospectionError`).
-- Estimation is EXPLAIN only: `PlanEstimator` / `AsyncPlanEstimator` render the
-  validated plan through the expression layer and run `EXPLAIN QUERY PLAN`
+- Estimation is EXPLAIN only: `PlanEstimator` / `AsyncPlanEstimator` render the plan's
+  expression the way the executor does and run `EXPLAIN QUERY PLAN`
   (SQLite) or `EXPLAIN (FORMAT JSON)` (PostgreSQL); every other backend answers
   `QueryEstimate(supported=False, ...)`. `EXPLAIN ANALYZE` is never issued -- it
   executes the statement -- and no code path can build it.
@@ -92,11 +98,12 @@ never an execution path.
   another connection.
 - Target connections are opened for one operation: PostgreSQL sessions run with
   `default_transaction_read_only=on` and a server-side `statement_timeout` from the
-  connection's `timeout_seconds`; SQLite relies on the structural read-only plan AST.
+  connection's `timeout_seconds`; SQLite relies on the structural read-only plan --
+  one SELECT expression, with no node for a write.
 - Services are paired (`ConnectionService`/`AsyncConnectionService`,
   `QueryService`/`AsyncQueryService`, `JobService`/`AsyncJobService`,
   `SemanticService`/`AsyncSemanticService`, `ResultRetention`/`AsyncResultRetention`,
-  plus `ClarificationService`/`AsyncClarificationService` and `QueryLoop`/`AsyncQueryLoop`)
+  plus `ClarificationService`/`AsyncClarificationService` and `QueryRun`/`AsyncQueryRun`)
   with identical method names. The protocol surfaces are async-only: `nlq.query`
   (REST + MCP `nlq_query`, `nlq.query:invoke`), `nlq.clarify` (REST + MCP
   `nlq_clarify`, same `nlq.query:invoke` scope),
@@ -106,6 +113,19 @@ never an execution path.
   visibility), `nlq.semantics.describe` / `nlq.semantics.resolve`
   (`nlq.semantics:read`, REST + MCP), `nlq.semantics.suggest` /
   `nlq.semantics.review` / `nlq.semantics.activate` (`nlq.semantics:admin`, REST).
+  The sources / preparation / run surface (`app/surface_specs.py`) declares one
+  action per tool, each `rest` + `mcp` + `cli` with its own typed input:
+  `nlq.sources.list` / `nlq.sources.describe` (`nlq.sources:read`, MCP
+  `nlq_sources` / `nlq_source_describe`), `nlq.query.dry_run` / `nlq.query.execute`
+  (`nlq.query:invoke`, MCP `nlq_dry_run` / `nlq_execute`), `nlq.runs.status` /
+  `nlq.runs.events` / `nlq.runs.result` / `nlq.runs.cancel` (`nlq.query:invoke`,
+  MCP `nlq_status` / `nlq_events` / `nlq_result` / `nlq_cancel`), CLI
+  `sources list|describe`, `query dry-run|execute`, `runs status|events|result|cancel`.
+  `nlq.sources.register` declares `web` alone (`nlq.connections:admin`): no REST
+  route, no MCP tool, no CLI command, because configuring a source is a person's act
+  on the administration page. No input of this surface accepts statement text, a
+  physical name, a whole schema or a credential; `sql_mode` only says whether a dry
+  run renders a preview, and that preview is an output.
   `list_executions` serves the Web listings (one principal's rows, or all of them for
   the admin page). Agentplane errors are mapped in the app layer (`NlqErrorMapper`),
   never in the services.
@@ -115,20 +135,38 @@ never an execution path.
   reviewed, active or rejected row; publication is one active version per connection,
   re-checked against the schema; `resolve` runs one bounded `SELECT DISTINCT` built
   from activerecord expressions and matches caller text in Python, never in SQL.
-- The two-stage pipeline is clarify -> query. `ClarificationService` assesses a
+- The two-stage pipeline is clarify -> run. `ClarificationService` assesses a
   `QueryDraft` against the active catalog (filtered for the caller) and the schema
   snapshot, deterministically: unknown entity/field `unsupported`, no field
   `missing`, a several-label enum value `ambiguous` through the same bounded
   `resolve` lookup, inverted time range / conflicting equalities / disallowed
   operator / aggregate on a dimension `conflicts`, defaults `assumptions`; ready
   is exactly the absence of the first four. An assessment issue never names a
-  physical table or column. A ready draft runs through `QueryLoop`: plan (the
-  existing generator), validate, execute read-only (the existing executor),
-  observe and repair -- at most three rounds, bounded by the run deadline and an
-  optional token/cost budget, re-validating before every execution, never raw
-  SQL and never a write. An empty result is repaired while rounds remain and
-  answered empty when they run out; exhaustion is a `CannotAnswer`. The round
-  count and the internal trace go on the execution row only.
+  physical table or column. A ready draft runs through `QueryRun`: compile, validate
+  the expression's references, execute read-only -- one deterministic pass, with no
+  model in it, so a run is replayable; an empty answer is `answered_empty` and a
+  request the catalog or the schema cannot compile is a `CannotAnswer` carrying its
+  semantic slots. The trace (one round: hash, issues, rows, elapsed) goes on the
+  execution row only. The execution row records the linked request -- the semantic
+  artifact -- never a statement, a physical name or a plan object; the plan hash
+  binds the compiled expression.
+- A named query is either stored **features** (a `QueryDraft` compiled against the
+  catalog of the moment) or a reviewed `admin_sql` statement. There is no stored
+  plan: a compiled expression is bound by its hash, not persisted as structure.
+- The preparation and run surface (`services/runs.py`, `services/sources.py`) sits
+  behind `NlqApp.build(sources=..., runs=...)`. Three ports are injected, never
+  invented: a source provider (one connection configuration per source, opened for
+  one operation, never exposed), an immutable catalog provider (addressed by
+  version, refusing an unknown one; NLQ keeps no catalog and no version) and an
+  optional value resolver (an enum label to its stored value; without one the
+  caller's text is bound as it stands). `dry_run` links, trims for the caller,
+  compiles, validates and answers `ready` with a `plan_hash`, `needs_input` with
+  semantic diagnostics, or `prepared_stale`. `execute` recompiles the cached
+  preparation against the catalog and schema of that moment and refuses with
+  `plan_hash_mismatch` when the content moved (TOCTOU guard). The prepared cache is
+  keyed by `(template_hash, catalog_version, object_shape_hash)` and is convenience,
+  never authority; runs live in an in-process log, and durable run storage is a
+  separate slice that this service never pretends to be.
 - A job's quota is checked and its row inserted in one transaction: over the
   concurrency (or daily) limit is `quota_exceeded` with a retry hint, and an
   unreadable quota is a storage failure answered fail-closed -- never "assume there

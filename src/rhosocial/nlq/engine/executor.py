@@ -1,18 +1,19 @@
 # src/rhosocial/nlq/engine/executor.py
 
-"""Executing a validated query plan on a live backend, read-only.
+"""Executing one compiled expression plan on a live backend, read-only.
 
-The executor is the only place a plan meets a database. It validates the plan
-against the introspected schema, materializes it through
-:class:`~rhosocial.nlq.engine.expression.PlanExpressionBuilder`, and runs the
-rendered SELECT through the backend with bound parameters. The plan AST has no
-node for DDL, DML or arbitrary functions, so what can be executed here is
-read-only by construction.
+The executor is the only place a plan meets a database. It validates the plan's
+recorded references against the introspected schema, renders the expression the
+compiler built (the dialect's own ``to_sql()`` pair) and runs that pair through
+the backend with bound parameters. The plan holds one SELECT -- there is no
+node for DDL, DML or arbitrary functions, and no way to hand it statement text
+instead -- so what can be executed here is read-only by construction.
 
 Two limits are enforced on every execution:
 
-* a hard row cap -- the statement's ``LIMIT`` is lowered to the cap (fetching
-  one extra row to detect truncation) and the returned rows are cut again;
+* a hard row cap -- the plan was compiled with the statement's ``LIMIT``
+  lowered to the cap (fetching one extra row to detect truncation) and the
+  returned rows are cut again;
 * a statement budget -- the wall-clock time of the database call is measured
   and a call that overruns raises :class:`QueryTimeoutError`, discarding its
   rows. Preemptive cancellation is the engine's job: a deployment points a
@@ -29,19 +30,18 @@ from rhosocial.activerecord.backend.base import StorageBackend
 from rhosocial.activerecord.backend.options import ExecutionOptions
 from rhosocial.activerecord.backend.schema import StatementType
 
-from ..contracts.plan import QueryPlan
+from ..contracts.plan import ExpressionPlan, RenderedQuery
 from ..contracts.result import QueryResult
 from ..contracts.schema import SchemaSnapshot
 from .clock import Clock, MonotonicClock
-from .errors import QueryTimeoutError
-from .expression import MaterializedPlan, PlanExpressionBuilder
+from .errors import QueryTimeoutError, UnsupportedPlanFeatureError
 from .limits import DEFAULT_MAX_ROWS, DEFAULT_STATEMENT_TIMEOUT_SECONDS
 from .results import ResultAssembler
 from .validator import PlanValidator
 
 
 class PlanExecutor:
-    """Run plans synchronously on a synchronous activerecord backend."""
+    """Run expression plans synchronously on a synchronous activerecord backend."""
 
     def __init__(
         self,
@@ -58,7 +58,6 @@ class PlanExecutor:
             raise ValueError("statement_timeout_seconds must be positive")
         self._backend = backend
         self._validator = PlanValidator(schema)
-        self._builder = PlanExpressionBuilder(backend.dialect)
         self._assembler = ResultAssembler()
         self._max_rows = max_rows
         self._statement_timeout_seconds = statement_timeout_seconds
@@ -72,26 +71,38 @@ class PlanExecutor:
     def statement_timeout_seconds(self) -> float:
         return self._statement_timeout_seconds
 
-    def execute(self, plan: QueryPlan) -> QueryResult:
-        """Validate, materialize and run *plan*; return its typed result."""
+    def execute(self, plan: ExpressionPlan) -> QueryResult:
+        """Validate, render and run *plan*; return its typed result."""
         self._validator.require_valid(plan)
-        materialized = self._builder.build(plan, max_rows=self._max_rows)
-        sql, params = materialized.render()
+        rendered = self.rendered(plan)
         started = self._clock.now()
         raw = self._backend.execute(
-            sql,
-            params,
+            rendered.sql,
+            rendered.parameters,
             options=ExecutionOptions(stmt_type=StatementType.DQL),
         )
         elapsed = max(0.0, self._clock.now() - started)
         self._check_budget(elapsed)
         rows: list[dict[str, Any]] = list(raw.data or [])
-        return self._assembler.assemble(materialized, rows, elapsed * 1000.0)
+        return self._assembler.assemble(plan, rows, elapsed * 1000.0)
 
-    def materialize(self, plan: QueryPlan) -> MaterializedPlan:
-        """The statement *plan* would run, without running it (audit/display)."""
+    def rendered(self, plan: ExpressionPlan) -> RenderedQuery:
+        """The main statement *plan* runs, rendered but not executed.
+
+        Internal display and audit only: execution hands the same pair to the
+        backend, which binds the parameters. A dialect that cannot express a
+        node raises its own ``UnsupportedFeatureError``, mapped here to the
+        plan-unsupported refusal.
+        """
         self._validator.require_valid(plan)
-        return self._builder.build(plan, max_rows=self._max_rows)
+        try:
+            return plan.render()[0]
+        except Exception as error:  # noqa: BLE001 - the dialect refused the node
+            raise UnsupportedPlanFeatureError(
+                path="statement",
+                feature="dialect support",
+                reason=str(error),
+            ) from error
 
     def _check_budget(self, elapsed: float) -> None:
         if elapsed > self._statement_timeout_seconds:
@@ -99,3 +110,6 @@ class PlanExecutor:
                 elapsed_ms=elapsed * 1000.0,
                 timeout_ms=self._statement_timeout_seconds * 1000.0,
             )
+
+
+__all__ = ["PlanExecutor"]
