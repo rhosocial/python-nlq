@@ -134,7 +134,7 @@ async def test_manifest_and_doctor() -> None:
     assert manifest.name == "NLQ Test"
     assert manifest.default_language == "en"
     assert {permission.name for permission in manifest.permissions} == set(NlqScopes.ALL)
-    assert set(manifest.capabilities["surfaces"]) == {"rest", "mcp"}
+    assert set(manifest.capabilities["surfaces"]) == {"cli", "mcp", "rest"}
     report = nlq.doctor()
     assert report.ok, report.as_dict()
     assert report.exit_code == 0
@@ -272,6 +272,14 @@ async def test_mcp_registers_the_query_tool(
         "nlq_jobs_cancel",
         "nlq_semantics_describe",
         "nlq_semantics_resolve",
+        "nlq_sources",
+        "nlq_source_describe",
+        "nlq_dry_run",
+        "nlq_execute",
+        "nlq_status",
+        "nlq_events",
+        "nlq_result",
+        "nlq_cancel",
     }
     tool = tools["nlq_query"]
     assert tool.annotations is not None

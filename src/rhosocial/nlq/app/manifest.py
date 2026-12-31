@@ -73,6 +73,7 @@ class NlqManifest:
         """One English label per scope this application can enforce."""
         return {
             NlqScopes.QUERY_INVOKE: "Ask natural-language questions and receive results",
+            NlqScopes.SOURCES_READ: "Discover the data sources this deployment publishes",
             NlqScopes.CONNECTIONS_ADMIN: "Manage stored database connections",
             NlqScopes.EXECUTIONS_READ: "Read execution metadata",
             NlqScopes.JOBS_SUBMIT: "Submit asynchronous query jobs",
@@ -95,9 +96,18 @@ class NlqManifest:
         )
 
     @classmethod
-    def surfaces(cls, specs: Iterable[ActionSpec]) -> tuple[str, ...]:
-        """The surfaces actually mounted, derived from the actions."""
+    def surfaces(cls, specs: Iterable[ActionSpec], *, web_enabled: bool) -> tuple[str, ...]:
+        """The surfaces actually deployed, derived from the actions.
+
+        A spec may declare the ``web`` surface while the deployment has no Web
+        adapter (``NLQ_WEB_ENABLED`` off); the manifest describes what is
+        reachable, so the declaration only counts when the surface is mounted.
+        """
         names = {surface for spec in specs for surface in spec.surfaces}
+        if web_enabled:
+            names.add("web")
+        else:
+            names.discard("web")
         return tuple(sorted(names))
 
     @classmethod
@@ -131,9 +141,9 @@ class NlqManifest:
                 "ready": f"{base}/readyz",
             }
         if specs is not None:
-            surfaces = cls.surfaces(specs)
+            surfaces = cls.surfaces(specs, web_enabled=config.web_enabled)
         else:
-            surfaces = ("mcp", "rest")
+            surfaces = ("cli", "mcp", "rest")
         if config.web_enabled:
             surfaces = tuple(sorted({*surfaces, "web"}))
         return AppManifest(
@@ -188,6 +198,7 @@ class ManifestDoctor:
                 cls.permission_check(manifest),
                 cls.action_scope_check(manifest, spec_list),
                 cls.surface_check(config, manifest, spec_list),
+                cls.configuration_surface_check(spec_list),
                 cls.identity_check(config, manifest),
                 cls.entry_point_check(config, manifest),
                 cls.language_check(manifest),
@@ -233,14 +244,33 @@ class ManifestDoctor:
         specs: tuple[ActionSpec, ...],
     ) -> DoctorCheck:
         declared = set(manifest.capabilities.get("surfaces", ()))
-        expected = set(NlqManifest.surfaces(specs))
-        if config.web_enabled:
-            expected.add("web")
+        expected = set(NlqManifest.surfaces(specs, web_enabled=config.web_enabled))
         ok = declared == expected
         return DoctorCheck(
             name="surfaces",
             ok=ok,
             detail="" if ok else f"declared={sorted(declared)} mounted={sorted(expected)}",
+        )
+
+    @staticmethod
+    def configuration_surface_check(specs: tuple[ActionSpec, ...]) -> DoctorCheck:
+        """Configuring a data source is never a model-facing action.
+
+        The MCP surface carries discovery and queries only: a person registers a
+        source on the administration page, in their own session. A spec that
+        gates on the administration scope and declares ``mcp`` would hand the
+        model a configuration channel, so this check refuses it instead of
+        trusting the declaration table to stay honest by itself.
+        """
+        exposed = sorted(
+            spec.id
+            for spec in specs
+            if NlqScopes.CONNECTIONS_ADMIN in spec.scopes and "mcp" in spec.surfaces
+        )
+        return DoctorCheck(
+            name="configuration_not_on_mcp",
+            ok=not exposed,
+            detail="" if not exposed else f"model-facing configuration: {exposed}",
         )
 
     @staticmethod

@@ -87,6 +87,8 @@ from .config import NlqConfig
 from .errors import NlqErrorMapper
 from .manifest import ManifestDoctor, NlqManifest
 from .scopes import NlqScopes
+from .surface_services import RunService, SourceService, StubRunService, StubSourceService
+from .surface_specs import NlqSurfaceSpecs
 
 
 class NlqApplication(AsyncApplication):
@@ -230,6 +232,8 @@ class NlqApp:
         queries: AsyncQueryService | None = None,
         jobs: AsyncJobService | None = None,
         semantics: AsyncSemanticService | None = None,
+        sources: SourceService | None = None,
+        runs: RunService | None = None,
         resolver: Any = None,
         storage: AsyncNlqStorageModule | None = None,
         web_identity: Any = None,
@@ -243,8 +247,14 @@ class NlqApp:
         ``NLQ_IDENTITY_CONNECTION`` / ``NLQ_IDENTITY_DB_*``, or the application
         database). Injecting it in ``agentplane`` mode is refused, so a
         deployment can never carry both identity systems.
+
+        ``sources`` and ``runs`` are the ports of the discovery and preparation
+        surface; without them a declared action still answers with a typed
+        refusal, never with an invented result.
         """
         settings = config or NlqConfig.from_env()
+        source_service = sources if sources is not None else StubSourceService()
+        run_service = runs if runs is not None else StubRunService()
         identity_provider = local_identity
         identity_connection = local_identity_connection
         local_token_resolver: LocalAccessTokenResolver | None = None
@@ -300,6 +310,15 @@ class NlqApp:
                 AsyncMountedAction(spec=cls.semantics_review_spec(review_action), surface="api"),
                 AsyncMountedAction(
                     spec=cls.semantics_activate_spec(activate_action), surface="api"
+                ),
+                *(
+                    AsyncMountedAction(spec=spec, surface="api")
+                    for spec in NlqSurfaceSpecs.build(
+                        connections=connections,
+                        queries=queries,
+                        sources=source_service,
+                        runs=run_service,
+                    )
                 ),
             ),
             surfaces={
@@ -723,6 +742,18 @@ class NlqApp:
         """The RFC 8707 resource identifier of the MCP endpoint."""
         base = self._config.base_url()
         return f"{base}/mcp" if base else "http://127.0.0.1/mcp"
+
+    def cli_shell(self, *, prog: str = "nlq", description: str = "") -> Any:
+        """The CLI shape: one command tree built from the bound actions.
+
+        The tree comes from the same ``CliBinding`` declarations the specs
+        carry, so a command exists exactly where a spec declares one and the
+        Web-only registration never appears here.
+        """
+        from rhosocial.agentplane.shell.cli.async_ import AsyncCliShell
+
+        shell = AsyncCliShell(prog=prog, description=description or self._config.name)
+        return shell.register(self._application)
 
     async def aclose(self) -> None:
         """Release the identity connection pool this deployment opened, if any."""

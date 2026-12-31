@@ -10,6 +10,8 @@ class NlqScopes:
 
     APP_ID = "nlq"
     QUERY_INVOKE = "nlq.query:invoke"
+    #: Discover the data sources this deployment publishes; never configure one.
+    SOURCES_READ = "nlq.sources:read"
     CONNECTIONS_ADMIN = "nlq.connections:admin"
     EXECUTIONS_READ = "nlq.executions:read"
     JOBS_SUBMIT = "nlq.jobs:submit"
@@ -24,6 +26,7 @@ class NlqScopes:
 
     ALL = (
         QUERY_INVOKE,
+        SOURCES_READ,
         CONNECTIONS_ADMIN,
         EXECUTIONS_READ,
         JOBS_SUBMIT,

@@ -44,22 +44,48 @@ _DECLARATIONS: dict[str, ScopeDeclaration] = {
         scope=NlqScopes.QUERY_INVOKE,
         allows=(
             "Ask a natural-language question or clarify a semantic draft and receive "
-            "a typed result."
+            "a typed result, and prepare, execute, inspect or cancel the runs those "
+            "invocations open."
         ),
         holder="user",
         risk="medium",
-        actions=("nlq.query", "nlq.clarify"),
+        actions=(
+            "nlq.query",
+            "nlq.clarify",
+            "nlq.query.dry_run",
+            "nlq.query.execute",
+            "nlq.runs.status",
+            "nlq.runs.events",
+            "nlq.runs.result",
+            "nlq.runs.cancel",
+        ),
         surfaces=("/query (web playground)",),
+    ),
+    NlqScopes.SOURCES_READ: ScopeDeclaration(
+        scope=NlqScopes.SOURCES_READ,
+        allows=(
+            "List the data sources this deployment publishes and read one source's "
+            "purpose, semantic entities, dialect and catalog version. Never an address, "
+            "a credential or a physical name, and never a way to configure one."
+        ),
+        holder="user",
+        risk="low",
+        actions=("nlq.sources.list", "nlq.sources.describe"),
     ),
     NlqScopes.CONNECTIONS_ADMIN: ScopeDeclaration(
         scope=NlqScopes.CONNECTIONS_ADMIN,
         allows=(
             "Register and list stored database connections (metadata only; credentials "
-            "are sealed)."
+            "are sealed). Registration is reachable from the administration page only, "
+            "in a person's own session; no model-facing surface carries it."
         ),
         holder="operator",
         risk="high",
-        actions=("nlq.connections.list", "nlq.connections.register"),
+        actions=(
+            "nlq.connections.list",
+            "nlq.connections.register",
+            "nlq.sources.register",
+        ),
         surfaces=("/admin/connections (web)",),
     ),
     NlqScopes.EXECUTIONS_READ: ScopeDeclaration(
