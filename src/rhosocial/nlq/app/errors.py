@@ -29,9 +29,18 @@ and ``invalid_connection_settings`` therefore carry it as
 ``details["configuration_task_url"]``, the declared detail key, and a refusal
 that a caller supplies an absolute URL for is reduced to that URL's path -- a
 refusal never names a host. The sentence keeps a short, host-free hint instead
-("the page itself is the ``configuration_task_url`` detail"): a text-only client
+("the page is the ``configuration_task_url`` detail"): a text-only client
 learns *that* there is a page and *where to read its path* (the detail key),
 never a host, a port or a path.
+
+**Which page.** For a source that has no connection configured, the value is the
+caller's own **one-action task page**
+(:mod:`rhosocial.nlq.services.config_tasks`) when the caller may hold
+``nlq.connections:admin``: the refusal opens a User Task for that caller and
+points at it, so the person acts on a page that asks for exactly this source and
+nothing else. Every other caller keeps the administration page, which they can
+read but cannot act on. Either way the value is a path on this service, and the
+task page grants nothing a person did not already have.
 
 Every other NLQ refusal travels as itself: it is an agentplane error whose own
 class declares its code and family, so ``details["nlq_code"]`` -- the second
@@ -179,8 +188,10 @@ class NlqErrorMapper:
             code=NlqWireCode.SOURCE_NOT_CONFIGURED,
             message=(
                 "the source exists but has no connection configured yet: a person configures "
-                "it on the administration page of this service, in their own session, not a "
-                "tool call -- the page itself is the configuration_task_url detail"
+                "it on this service's own page, in their own session, not a tool call -- the "
+                "administration page, or the one-action task page this refusal hands a caller "
+                "that could perform the configuration itself; the page is the "
+                "configuration_task_url detail"
             ),
             sources=(SourceNotConfiguredError,),
             locations=("configuration_task_url",),

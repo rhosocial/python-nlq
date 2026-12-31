@@ -1,0 +1,83 @@
+{% extends "base.html" %}
+{% block title %}{{ _("Configuration task") }} · {{ app_name }}{% endblock %}
+{% block content %}
+<h1>{{ _("Configuration task") }}</h1>
+
+<section class="card reason" aria-label="{{ _('Provided by the assistant, unverified') }}">
+  <p class="badge">{{ _("Provided by the assistant, unverified") }}</p>
+  <p>{{ task.intent }}</p>
+</section>
+
+<dl class="target">
+  <dt>{{ _("Source") }}</dt>
+  <dd><strong>{{ task.target.source }}</strong></dd>
+  <dt>{{ _("Read only") }}</dt>
+  <dd>{{ _("yes") }}</dd>
+  <dt>{{ _("Expires at") }}</dt>
+  <dd>{{ task.expires_label }}</dd>
+</dl>
+
+{% if screen.terminal %}
+<section class="card terminal" role="status">
+  <h2>{{ _("This task already ended.") }}</h2>
+  <dl>
+    <dt>{{ _("Status") }}</dt>
+    <dd><code>{{ task.state }}</code></dd>
+    {% if task.source %}
+    <dt>{{ _("Completed by") }}</dt>
+    <dd>{{ task.source }}</dd>
+    {% endif %}
+    {% if task.outcome %}
+    <dt>{{ _("Outcome") }}</dt>
+    <dd>{{ task.outcome.status }}{% if task.outcome.error_code %} <code>{{ task.outcome.error_code }}</code>{% endif %} {{ task.outcome.message }}</dd>
+    {% endif %}
+    {% if task.completed_at or task.declined_at %}
+    <dt>{{ _("Ended at") }}</dt>
+    <dd>{{ task.completed_at or task.declined_at }}</dd>
+    {% endif %}
+  </dl>
+</section>
+{% else %}
+<p class="muted">{{ _("This connection is stored read-only: this service never writes to a data source.") }}</p>
+
+<form class="card form" method="post" action="{{ screen.form_path }}">
+  <h2>{{ _("Configure this source") }}</h2>
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <div class="field-row">
+    <label for="host">{{ _("Host") }}</label>
+    <input id="host" name="host" type="text" required value="{{ values.host }}">
+    <label for="port">{{ _("Port") }}</label>
+    <input id="port" name="port" type="number" min="1" max="65535" value="{{ values.port }}">
+  </div>
+  <div class="field-row">
+    <label for="database">{{ _("Database") }}</label>
+    <input id="database" name="database" type="text" required value="{{ values.database }}">
+    <label for="default_schema">{{ _("Schema") }}</label>
+    <input id="default_schema" name="default_schema" type="text" value="{{ values.default_schema }}">
+  </div>
+  <div class="field-row">
+    <label for="username">{{ _("User name") }}</label>
+    <input id="username" name="username" type="text" autocomplete="off" value="{{ values.username }}">
+    <label for="password">{{ _("Password") }}</label>
+    <input id="password" name="password" type="password" autocomplete="new-password" value="">
+  </div>
+  <div class="field-row">
+    <label for="sslmode">{{ _("SSL mode") }}</label>
+    <select id="sslmode" name="sslmode">
+      <option value="" {% if not values.sslmode %}selected{% endif %}></option>
+      {% for mode in sslmodes %}
+      <option value="{{ mode }}" {% if values.sslmode == mode %}selected{% endif %}>{{ mode }}</option>
+      {% endfor %}
+    </select>
+    <label for="sslrootcert">{{ _("SSL root certificate") }}</label>
+    <input id="sslrootcert" name="sslrootcert" type="text" value="{{ values.sslrootcert }}">
+  </div>
+  <button type="submit">{{ _("Configure this source") }}</button>
+</form>
+
+<form class="card form" method="post" action="{{ screen.decline_path }}">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <button type="submit" class="link-button">{{ _("Decline") }}</button>
+</form>
+{% endif %}
+{% endblock %}

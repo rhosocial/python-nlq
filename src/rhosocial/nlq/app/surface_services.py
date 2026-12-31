@@ -72,11 +72,29 @@ class RunService(Protocol):
     neither a snapshot nor a result is ever reused across runs.
     """
 
-    async def dry_run(self, request: DryRunInput, principal: PrincipalKey) -> DryRunResult:
-        """Prepare one request, or explain why it is not ready."""
+    async def dry_run(
+        self,
+        request: DryRunInput,
+        principal: PrincipalKey,
+        *,
+        may_configure: bool = False,
+    ) -> DryRunResult:
+        """Prepare one request, or explain why it is not ready.
+
+        ``may_configure`` says whether this caller could perform the
+        administration action itself; when it could, the "source not configured"
+        refusal hands back that caller's own one-action configuration task
+        instead of a generic administration page.
+        """
         ...
 
-    async def execute(self, request: ExecuteInput, principal: PrincipalKey) -> ExecutionTicket:
+    async def execute(
+        self,
+        request: ExecuteInput,
+        principal: PrincipalKey,
+        *,
+        may_configure: bool = False,
+    ) -> ExecutionTicket:
         """Open one run for a plan hash that is still valid."""
         ...
 
@@ -150,13 +168,25 @@ class StubSourceService:
 class StubRunService:
     """Refuses every run call until preparation and execution exist."""
 
-    async def dry_run(self, request: DryRunInput, principal: PrincipalKey) -> DryRunResult:
+    async def dry_run(
+        self,
+        request: DryRunInput,
+        principal: PrincipalKey,
+        *,
+        may_configure: bool = False,
+    ) -> DryRunResult:
         raise NotImplementedError(
             "preparing a request needs linking, the catalog snapshot and expression "
             "building, which this deployment does not implement yet"
         )
 
-    async def execute(self, request: ExecuteInput, principal: PrincipalKey) -> ExecutionTicket:
+    async def execute(
+        self,
+        request: ExecuteInput,
+        principal: PrincipalKey,
+        *,
+        may_configure: bool = False,
+    ) -> ExecutionTicket:
         raise NotImplementedError(
             "executing a plan hash needs the prepared-plan store and the expression "
             "runner, which this deployment does not implement yet"

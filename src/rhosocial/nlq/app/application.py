@@ -64,6 +64,7 @@ from ..identity.local import (
     RhosocialUserIdentityProvider,
 )
 from ..models.module import AsyncNlqStorageModule
+from ..services.config_tasks import AsyncConfigTaskService
 from ..services.connections_async import AsyncConnectionService
 from ..services.jobs_async import AsyncJobService
 from ..services.queries_async import AsyncQueryService
@@ -135,6 +136,7 @@ class NlqApp:
         local_identity: LocalIdentityProvider | None = None,
         local_identity_connection: LocalIdentityConnection | None = None,
         local_token_resolver: LocalAccessTokenResolver | None = None,
+        tasks: AsyncConfigTaskService | None = None,
     ) -> None:
         self._config = config
         self._application = application
@@ -148,6 +150,7 @@ class NlqApp:
         self._local_identity = local_identity
         self._local_identity_connection = local_identity_connection
         self._local_token_resolver = local_token_resolver
+        self._tasks = tasks
         self._schema_state: tuple[str, ...] | None = None
         self._manifest = NlqManifest.build(
             config,
@@ -185,6 +188,11 @@ class NlqApp:
     @property
     def storage(self) -> AsyncNlqStorageModule | None:
         return self._storage
+
+    @property
+    def tasks(self) -> AsyncConfigTaskService | None:
+        """The configuration task service; ``None`` when this deployment has none."""
+        return self._tasks
 
     @property
     def web_identity(self) -> Any:
@@ -249,6 +257,7 @@ class NlqApp:
         web_identity: Any = None,
         local_identity: LocalIdentityProvider | None = None,
         local_identity_connection: LocalIdentityConnection | None = None,
+        tasks: AsyncConfigTaskService | None = None,
     ) -> NlqApp:
         """Assemble the application; services may be absent for manifest-only use.
 
@@ -352,7 +361,29 @@ class NlqApp:
             local_identity=identity_provider,
             local_identity_connection=identity_connection,
             local_token_resolver=local_token_resolver,
+            tasks=cls.configuration_tasks(settings, storage, connections, tasks),
         )
+
+    @classmethod
+    def configuration_tasks(
+        cls,
+        settings: NlqConfig,
+        storage: AsyncNlqStorageModule | None,
+        connections: AsyncConnectionService | None,
+        tasks: AsyncConfigTaskService | None,
+    ) -> AsyncConfigTaskService | None:
+        """The configuration task service an injected one or this deployment's.
+
+        A deployment that injects its own (a different prober, a fixed clock)
+        keeps it; otherwise one is built over the storage and connection services
+        already in hand. Without both, there is no task service -- and therefore
+        no task page -- rather than a task page that cannot store a task.
+        """
+        if tasks is not None:
+            return tasks
+        if storage is None or connections is None:
+            return None
+        return AsyncConfigTaskService(storage, connections)
 
     @classmethod
     def identity_connection_for(
@@ -719,6 +750,7 @@ class NlqApp:
             local_identity=local_identity,
             connections=self._connections,
             queries=self._queries,
+            tasks=self._tasks,
         )
         routes.mount(app)
 

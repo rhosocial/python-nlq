@@ -40,6 +40,8 @@ rewritten or deleted)::
     ALTER TABLE public.nlq_results             SET SCHEMA nlq;
     ALTER TABLE public.nlq_task_runs           SET SCHEMA nlq;
     ALTER TABLE public.nlq_task_run_events     SET SCHEMA nlq;
+    ALTER TABLE public.nlq_config_tasks        SET SCHEMA nlq;
+    ALTER TABLE public.nlq_config_task_events  SET SCHEMA nlq;
 
 It is stated here, as the operator's command, and deliberately **not** as a
 step the runner applies: the expression layer has no ``ALTER TABLE ... SET
@@ -163,6 +165,10 @@ class NlqMigrations:
             version=8,
             name="placement: every table lives in the nlq schema, never in public",
             check_placement=True,
+        ),
+        NlqMigration(
+            version=9,
+            name="data-source configuration is a one-action user task",
         ),
     )
 

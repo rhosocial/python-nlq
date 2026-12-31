@@ -109,6 +109,18 @@ from ...runs import (
     NlqTaskRunEventRecord,
     NlqTaskRunRecord,
 )
+from ...tasks import ACTION_LENGTH as TASK_ACTION_LENGTH
+from ...tasks import EVENT_LENGTH as TASK_EVENT_LENGTH
+from ...tasks import INTENT_LENGTH as TASK_INTENT_LENGTH
+from ...tasks import NAME_LENGTH as TASK_NAME_LENGTH
+from ...tasks import REFERENCE_DIGEST_LENGTH as TASK_DIGEST_LENGTH
+from ...tasks import STATE_LENGTH as TASK_STATE_LENGTH
+from ...tasks import (
+    AsyncNlqConfigTaskEventRecord,
+    AsyncNlqConfigTaskRecord,
+    NlqConfigTaskEventRecord,
+    NlqConfigTaskRecord,
+)
 
 #: PostgreSQL schema holding every operational table.
 #:
@@ -149,6 +161,8 @@ class NlqTables:
         NlqResultRecord,
         NlqTaskRunRecord,
         NlqTaskRunEventRecord,
+        NlqConfigTaskRecord,
+        NlqConfigTaskEventRecord,
     )
 
     #: The asynchronous record twins, in the same table order.
@@ -167,6 +181,8 @@ class NlqTables:
         AsyncNlqResultRecord,
         AsyncNlqTaskRunRecord,
         AsyncNlqTaskRunEventRecord,
+        AsyncNlqConfigTaskRecord,
+        AsyncNlqConfigTaskEventRecord,
     )
 
     #: ``(table, index name, columns)`` enforced by the database, not by hope.
@@ -210,6 +226,16 @@ class NlqTables:
             ("run_id", "seq"),
         ),
         ("nlq_task_runs", "uq_nlq_task_runs_idempotency", ("idempotency_scope",)),
+        (
+            "nlq_config_tasks",
+            "uq_nlq_config_tasks_reference",
+            ("reference_hash",),
+        ),
+        (
+            "nlq_config_tasks",
+            "uq_nlq_config_tasks_live",
+            ("principal_issuer", "principal_subject", "principal_type", "active_key"),
+        ),
     )
 
     #: Non-unique indexes serving the reads the services actually make.
@@ -255,6 +281,13 @@ class NlqTables:
         ),
         ("nlq_task_runs", "ix_nlq_task_runs_state", ("state", "expires_at")),
         ("nlq_task_run_events", "ix_nlq_task_run_events_run", ("run_id", "seq")),
+        (
+            "nlq_config_tasks",
+            "ix_nlq_config_tasks_principal",
+            ("principal_issuer", "principal_subject", "principal_type", "state"),
+        ),
+        ("nlq_config_tasks", "ix_nlq_config_tasks_expiry", ("state", "expires_at")),
+        ("nlq_config_task_events", "ix_nlq_config_task_events_task", ("task_id", "at")),
     )
 
     INDEXES: tuple[Index, ...] = UNIQUE_INDEXES + SECONDARY_INDEXES
@@ -785,6 +818,74 @@ def create_nlq_task_run_events(dialect: Any, *, if_not_exists: bool = True) -> C
     )
 
 
+def create_nlq_config_tasks(dialect: Any, *, if_not_exists: bool = True) -> CreateTableStatement:
+    """The ``CREATE TABLE`` for ``nlq_config_tasks``.
+
+    A configuration is a one-action User Task: the action id, the read-only
+    target, the principal that asked, its bounded reason, the hashed page
+    reference and a deadline of at most ten minutes. No column holds a
+    credential, a ciphertext or a password hash -- the person's password is
+    sealed into ``nlq_connections`` by the connection service instead.
+    """
+    return CreateTableStatement(
+        dialect,
+        NlqObjects.table(dialect, "nlq_config_tasks"),
+        [
+            NlqColumns.string(dialect, "reference_hash", TASK_DIGEST_LENGTH),
+            NlqColumns.string(dialect, "action_id", TASK_ACTION_LENGTH),
+            NlqColumns.string(dialect, "principal_issuer", TASK_NAME_LENGTH),
+            NlqColumns.string(dialect, "principal_subject", TASK_NAME_LENGTH),
+            NlqColumns.string(dialect, "principal_type", TASK_STATE_LENGTH),
+            NlqColumns.string(dialect, "principal_client_id", TASK_NAME_LENGTH),
+            NlqColumns.string(dialect, "target_source", TASK_NAME_LENGTH),
+            NlqColumns.string(dialect, "target_key", TASK_NAME_LENGTH),
+            NlqColumns.string(dialect, "active_key", TASK_NAME_LENGTH, nullable=True),
+            NlqColumns.string(dialect, "intent", TASK_INTENT_LENGTH),
+            NlqColumns.string(dialect, "state", TASK_STATE_LENGTH),
+            NlqColumns.string(dialect, "source", TASK_STATE_LENGTH, nullable=True),
+            NlqColumns.json(dialect, "outcome", nullable=True),
+            NlqColumns.moment(dialect, "created_at", nullable=True),
+            NlqColumns.moment(dialect, "expires_at", nullable=True),
+            NlqColumns.moment(dialect, "completed_at", nullable=True),
+            NlqColumns.string(dialect, "completed_by", TASK_NAME_LENGTH, nullable=True),
+            NlqColumns.moment(dialect, "declined_at", nullable=True),
+            NlqColumns.string(dialect, "declined_by", TASK_NAME_LENGTH, nullable=True),
+            NlqColumns.moment(dialect, "expired_at", nullable=True),
+            NlqColumns.identifier(dialect),
+        ],
+        if_not_exists=if_not_exists,
+    )
+
+
+def create_nlq_config_task_events(
+    dialect: Any, *, if_not_exists: bool = True
+) -> CreateTableStatement:
+    """The ``CREATE TABLE`` for ``nlq_config_task_events``.
+
+    One append-only audit row per event: who acted, which action and target the
+    task named, the agent's stated reason and, once terminal, the outcome.
+    """
+    return CreateTableStatement(
+        dialect,
+        NlqObjects.table(dialect, "nlq_config_task_events"),
+        [
+            NlqColumns.integer(dialect, "task_id"),
+            NlqColumns.string(dialect, "event", TASK_EVENT_LENGTH),
+            NlqColumns.moment(dialect, "at", nullable=True),
+            NlqColumns.string(dialect, "actor_issuer", TASK_NAME_LENGTH),
+            NlqColumns.string(dialect, "actor_subject", TASK_NAME_LENGTH),
+            NlqColumns.string(dialect, "actor_type", TASK_STATE_LENGTH),
+            NlqColumns.string(dialect, "action_id", TASK_ACTION_LENGTH),
+            NlqColumns.string(dialect, "target_source", TASK_NAME_LENGTH),
+            NlqColumns.string(dialect, "intent", TASK_INTENT_LENGTH),
+            NlqColumns.string(dialect, "source", TASK_STATE_LENGTH, nullable=True),
+            NlqColumns.json(dialect, "outcome", nullable=True),
+            NlqColumns.identifier(dialect),
+        ],
+        if_not_exists=if_not_exists,
+    )
+
+
 def drop_nlq_table(dialect: Any, *, table: str, if_exists: bool = True) -> DropTableStatement:
     """The ``DROP TABLE`` for one of the tables this application owns."""
     return DropTableStatement(dialect, NlqObjects.table(dialect, table), if_exists=if_exists)
@@ -874,6 +975,8 @@ class NlqDDL:
             "nlq_results": create_nlq_results,
             "nlq_task_runs": create_nlq_task_runs,
             "nlq_task_run_events": create_nlq_task_run_events,
+            "nlq_config_tasks": create_nlq_config_tasks,
+            "nlq_config_task_events": create_nlq_config_task_events,
         }
     )
 

@@ -114,6 +114,7 @@ from ..generation.conversation import AsyncModelConversation
 from ..generation.draft import AsyncDraftParser, DraftPromptBuilder
 from ..generation.layout import LayoutProvider, SourceLayout, UndeclaredLayouts
 from .clarification_support import DraftAssessor
+from .config_tasks import AsyncConfigTaskService
 from .run_lifecycle import LiveRuns
 from .run_store import PREPARED_REUSED, RUN_CONFLICTS, AsyncRunStore, RunDigests, RunFactory
 from .semantic_support import AllowAllSemantics, SemanticAuthorizer, SemanticMapping
@@ -368,6 +369,7 @@ class NlqRunService:
         model: str | None = None,
         max_output_tokens: int = 2_048,
         assessor: DraftAssessor | None = None,
+        tasks: AsyncConfigTaskService | None = None,
     ) -> None:
         self._sources = sources
         self._catalogs = catalogs
@@ -383,6 +385,7 @@ class NlqRunService:
         self._model = model
         self._max_output_tokens = max_output_tokens
         self._assessor = assessor if assessor is not None else DraftAssessor()
+        self._tasks: AsyncConfigTaskService | None = tasks
 
     @property
     def sources(self) -> AsyncSourceProvider:
@@ -421,13 +424,29 @@ class NlqRunService:
         """The reused schema snapshots: one introspection per catalog version."""
         return self._snapshots
 
+    @property
+    def tasks(self) -> AsyncConfigTaskService | None:
+        """The configuration task service, or ``None`` when this deployment has none.
+
+        A deployment that wires it can hand a person a one-action page instead of
+        a generic administration page; without it the refusal still names the
+        administration page, never a fabricated task.
+        """
+        return self._tasks
+
     def invalidate_snapshots(self, source: str) -> int:
         """Drop one source's snapshots: call it when that source changed."""
         return self._snapshots.invalidate(source)
 
     # ---- dry run ------------------------------------------------------------
 
-    async def dry_run(self, request: DryRunInput, principal: PrincipalKey) -> DryRunResult:
+    async def dry_run(
+        self,
+        request: DryRunInput,
+        principal: PrincipalKey,
+        *,
+        may_configure: bool = False,
+    ) -> DryRunResult:
         """Prepare one request, or explain what the caller still has to answer.
 
         Four paths, one entry point:
@@ -451,7 +470,9 @@ class NlqRunService:
                 "this template is pinned to a different source than the one named",
                 slot="template_id",
             )
-        catalog = await self._catalog(descriptor, request.catalog_version, principal)
+        catalog = await self._catalog(
+            descriptor, request.catalog_version, principal, may_configure=may_configure
+        )
         if (
             template is not None
             and template.catalog_version
@@ -848,7 +869,13 @@ class NlqRunService:
 
     # ---- execute ------------------------------------------------------------
 
-    async def execute(self, request: ExecuteInput, principal: PrincipalKey) -> ExecutionTicket:
+    async def execute(
+        self,
+        request: ExecuteInput,
+        principal: PrincipalKey,
+        *,
+        may_configure: bool = False,
+    ) -> ExecutionTicket:
         """Open one run for a plan hash that still compiles to the same content."""
         scope = (
             None
@@ -870,7 +897,12 @@ class NlqRunService:
                 details={"plan_hash": request.plan_hash},
             )
         descriptor = await self._sources.descriptor(preparation.source)
-        catalog = await self._catalog(descriptor, preparation.catalog_version, principal)
+        catalog = await self._catalog(
+            descriptor,
+            preparation.catalog_version,
+            principal,
+            may_configure=may_configure,
+        )
         request_model = DryRunInput(
             features=preparation.features,
             source=preparation.source,
@@ -1243,12 +1275,16 @@ class NlqRunService:
         descriptor: SourceDescriptor,
         version: str,
         principal: PrincipalKey,
+        *,
+        may_configure: bool = False,
     ) -> SemanticCatalog:
         """The immutable catalog version, trimmed to what this caller may see."""
         if not descriptor.configured:
             raise SourceNotConfiguredError(
                 "the source has no connection configured yet",
-                details={"source": descriptor.source},
+                details=await self.unconfigured_details(
+                    descriptor, principal, may_configure=may_configure
+                ),
             )
         catalog = await self._catalogs.snapshot(descriptor.source, version)
         return SemanticMapping.select(
@@ -1257,6 +1293,38 @@ class NlqRunService:
             authorizer=self._authorizer,
             limit=None,
         )
+
+    async def unconfigured_details(
+        self,
+        descriptor: SourceDescriptor,
+        principal: PrincipalKey,
+        *,
+        may_configure: bool = False,
+    ) -> dict[str, Any]:
+        """Which page the refusal hands back for a source that has no configuration.
+
+        A caller that may hold the administration scope is asked to do the one
+        thing only a person can: open a configuration task for itself and follow
+        its page. That page is this task's own path, and the task row is written
+        only for that caller -- it grants nothing beyond the action the caller
+        could already reach on the administration page.
+
+        Every other caller keeps the administration page path: it cannot act on a
+        task that is not its own, and naming one would be a second, useless link.
+        """
+        details: dict[str, Any] = {"source": descriptor.source}
+        if not may_configure or self._tasks is None:
+            return details
+        issue = await self._tasks.open(
+            principal,
+            descriptor.source,
+            intent=(
+                f"a query asked for the data source {descriptor.source!r}, which has no "
+                "connection configured yet; configure it read-only so the query can run"
+            ),
+        )
+        details["configuration_task_url"] = issue.page_path
+        return details
 
     def template_hash(self, request: DryRunInput) -> str:
         """The template and its slot values, as one stable content hash."""

@@ -52,8 +52,11 @@ from ..contracts.connection import (
 from ..contracts.errors import NlqError, StorageUnavailableError
 from ..contracts.execution import ExecutionView
 from ..contracts.query import QueryAnswer, QueryRequest
+from ..contracts.task import ConfigTaskView
+from ..services.config_tasks import AsyncConfigTaskService
 from ..services.connections_async import AsyncConnectionService
 from ..services.queries_async import AsyncQueryService
+from .config_tasks import SSLMODES, ConfigTaskScreen, TaskConnectionForm
 from .csrf import CsrfProtector, CsrfRejectedError
 from .i18n import WebI18n
 from .identity import IdentityError, IdentityProvider, LoginTransaction, Pkce, WebIdentity
@@ -268,6 +271,7 @@ class WebRoutes:
         local_identity: LocalWebIdentity | None = None,
         connections: AsyncConnectionService | None = None,
         queries: AsyncQueryService | None = None,
+        tasks: AsyncConfigTaskService | None = None,
         i18n: WebI18n | None = None,
         templates: WebTemplates | None = None,
         clock: Clock | None = None,
@@ -277,6 +281,7 @@ class WebRoutes:
         self._local_identity = local_identity
         self._connections = connections
         self._queries = queries
+        self._tasks = tasks
         self._clock = clock or SystemClock()
         self._i18n = i18n or WebI18n.discover()
         self._templates = templates or WebTemplates(self._i18n)
@@ -333,6 +338,9 @@ class WebRoutes:
             ("/executions/{execution_id}", self.execution_detail, ["GET"]),
             ("/admin/connections", self.admin_connections, ["GET"]),
             ("/admin/connections", self.admin_register, ["POST"]),
+            ("/admin/tasks/{reference}", self.config_task, ["GET"]),
+            ("/admin/tasks/{reference}", self.config_task_submit, ["POST"]),
+            ("/admin/tasks/{reference}/decline", self.config_task_decline, ["POST"]),
             ("/admin/executions", self.admin_executions, ["GET"]),
             ("/admin/permissions", self.admin_permissions, ["GET"]),
         )
@@ -711,6 +719,129 @@ class WebRoutes:
             f"/admin/connections?registered={quote(view.name, safe='')}", status_code=303
         )
 
+    # ---- configuration tasks ----------------------------------------------
+
+    async def config_task(self, request: Request, reference: str) -> Response:
+        """One task, one action: the target is read-only and comes from the row.
+
+        The page exists exactly for the principal that asked for the task (or an
+        administrator of this surface, who may read it but not act on it), and it
+        renders its current state: a task that already ended shows its answer and
+        offers no submit control, so a bookmark cannot re-run anything.
+        """
+        session = self.require_session(await self.session(request), next_path=request.url.path)
+        view = await self.require_tasks().view(
+            reference,
+            session.principal,
+            is_admin=session.has_scope(NlqScopes.CONNECTIONS_ADMIN),
+        )
+        self.require_task_owner(session, view)
+        return self.config_task_screen(request, session, reference, view)
+
+    async def config_task_submit(self, request: Request, reference: str) -> Response:
+        """Run the task's one action -- once -- in the person's own session.
+
+        The order is the page contract: CSRF, ownership, the action's scope,
+        step-up evidence, then the typed form. A terminal task answers the state
+        it reached instead of executing again, which is what makes a refresh,
+        a back button or a duplicated submission harmless.
+        """
+        session = self.require_session(await self.session(request), next_path=request.url.path)
+        form_data = await request.form()
+        CsrfProtector.require(
+            session,
+            form_token=self.form_value(form_data, CsrfProtector.FIELD),
+            header_token=request.headers.get(CsrfProtector.HEADER),
+        )
+        view = await self.require_tasks().view(reference, session.principal, is_admin=True)
+        self.require_task_owner(session, view)
+        self.require_scope(session, NlqScopes.CONNECTIONS_ADMIN, next_path=request.url.path)
+        if view.terminal:
+            return self.config_task_screen(request, session, reference, view)
+        self.require_fresh(session, next_path=self.task_path(reference))
+        try:
+            submitted = TaskConnectionForm.model_validate(dict(form_data))
+        except ValidationError as exc:
+            return self.config_task_screen(
+                request,
+                session,
+                reference,
+                view,
+                values={},
+                error=PageError(code="invalid_request", message=self.validation_message(exc)),
+            )
+        try:
+            settled = await self.require_tasks().complete(
+                reference, session.principal, submitted.registration(view.target.source)
+            )
+        except NlqError as exc:
+            # A refusal is a form error, not a state: nothing was written and the
+            # task is still pending, so the person can correct the form and retry.
+            return self.config_task_screen(
+                request,
+                session,
+                reference,
+                view,
+                values=submitted.echo(),
+                error=PageError(code=exc.code, message=exc.message),
+            )
+        return self.config_task_screen(request, session, reference, settled)
+
+    async def config_task_decline(self, request: Request, reference: str) -> Response:
+        """Record the person's refusal: a first-class action, not a timeout."""
+        session = self.require_session(await self.session(request), next_path=request.url.path)
+        form_data = await request.form()
+        CsrfProtector.require(
+            session,
+            form_token=self.form_value(form_data, CsrfProtector.FIELD),
+            header_token=request.headers.get(CsrfProtector.HEADER),
+        )
+        view = await self.require_tasks().view(reference, session.principal, is_admin=True)
+        self.require_task_owner(session, view)
+        self.require_scope(session, NlqScopes.CONNECTIONS_ADMIN, next_path=request.url.path)
+        if view.terminal:
+            return self.config_task_screen(request, session, reference, view)
+        declined = await self.require_tasks().decline(reference, session.principal)
+        return self.config_task_screen(request, session, reference, declined)
+
+    def config_task_screen(
+        self,
+        request: Request,
+        session: WebSession,
+        reference: str,
+        task: ConfigTaskView,
+        *,
+        values: dict[str, str] | None = None,
+        error: PageError | None = None,
+    ) -> Response:
+        """Render one task page: the reason, the target, the form or the answer."""
+        screen = ConfigTaskScreen(
+            reference=reference,
+            task=task,
+            values=dict(values or {}),
+            error=error,
+        )
+        return self.render(
+            request,
+            "config_task.html",
+            session=session,
+            error=error,
+            task=task,
+            screen=screen,
+            values=screen.values,
+            sslmodes=SSLMODES,
+        )
+
+    def require_task_owner(self, session: WebSession, task: ConfigTaskView) -> None:
+        """A task belongs to the principal that asked for it; everyone else gets 403."""
+        if not task.principal.same_identity(session.principal):
+            raise ForbiddenPageError(NlqScopes.CONNECTIONS_ADMIN)
+
+    @staticmethod
+    def task_path(reference: str) -> str:
+        """The path of one task page (the reference is URL-safe and quoted anyway)."""
+        return f"/admin/tasks/{quote(reference, safe='')}"
+
     async def admin_executions(
         self,
         request: Request,
@@ -982,6 +1113,11 @@ class WebRoutes:
         if self._connections is None:
             raise StorageUnavailableError("connection storage is not configured")
         return self._connections
+
+    def require_tasks(self) -> AsyncConfigTaskService:
+        if self._tasks is None:
+            raise StorageUnavailableError("configuration task storage is not configured")
+        return self._tasks
 
     def require_session(self, session: WebSession | None, *, next_path: str) -> WebSession:
         if session is None:

@@ -172,3 +172,42 @@ msgstr "medio"
 
 msgid "high"
 msgstr "alto"
+
+msgid "Configuration task"
+msgstr "Tarea de configuración"
+
+msgid "Provided by the assistant, unverified"
+msgstr "Proporcionado por el asistente, sin verificar"
+
+msgid "Source"
+msgstr "Origen de datos"
+
+msgid "Expires at"
+msgstr "Caduca el"
+
+msgid "This task already ended."
+msgstr "Esta tarea ya terminó."
+
+msgid "Completed by"
+msgstr "Completada mediante"
+
+msgid "Outcome"
+msgstr "Resultado"
+
+msgid "Ended at"
+msgstr "Terminada el"
+
+msgid "This connection is stored read-only: this service never writes to a data source."
+msgstr "Esta conexión se guarda como de solo lectura: este servicio nunca escribe en un origen de datos."
+
+msgid "Configure this source"
+msgstr "Configurar este origen"
+
+msgid "Decline"
+msgstr "Rechazar"
+
+msgid "SSL mode"
+msgstr "Modo SSL"
+
+msgid "SSL root certificate"
+msgstr "Certificado raíz SSL"

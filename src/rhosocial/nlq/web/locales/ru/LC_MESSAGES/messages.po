@@ -172,3 +172,42 @@ msgstr "???????"
 
 msgid "high"
 msgstr "???????"
+
+msgid "Configuration task"
+msgstr "Задача настройки"
+
+msgid "Provided by the assistant, unverified"
+msgstr "Предоставлено ассистентом, не проверено"
+
+msgid "Source"
+msgstr "Источник данных"
+
+msgid "Expires at"
+msgstr "Истекает"
+
+msgid "This task already ended."
+msgstr "Эта задача уже завершена."
+
+msgid "Completed by"
+msgstr "Выполнено через"
+
+msgid "Outcome"
+msgstr "Результат"
+
+msgid "Ended at"
+msgstr "Завершено"
+
+msgid "This connection is stored read-only: this service never writes to a data source."
+msgstr "Это подключение хранится только для чтения: сервис никогда не пишет в источник данных."
+
+msgid "Configure this source"
+msgstr "Настроить этот источник"
+
+msgid "Decline"
+msgstr "Отклонить"
+
+msgid "SSL mode"
+msgstr "Режим SSL"
+
+msgid "SSL root certificate"
+msgstr "Корневой сертификат SSL"

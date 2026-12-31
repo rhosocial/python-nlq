@@ -173,7 +173,7 @@ class RefusingRuns:
     def __init__(self, error: BaseException) -> None:
         self._error = error
 
-    async def dry_run(self, request: Any, principal: Any) -> Any:
+    async def dry_run(self, request: Any, principal: Any, *, may_configure: bool = False) -> Any:
         raise self._error
 
 

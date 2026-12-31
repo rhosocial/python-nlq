@@ -367,3 +367,42 @@ msgstr "?????"
 
 msgid "high"
 msgstr "?????"
+
+msgid "Configuration task"
+msgstr "مهمة إعداد"
+
+msgid "Provided by the assistant, unverified"
+msgstr "مقدَّم من المساعد، غير مُتحقَّق منه"
+
+msgid "Source"
+msgstr "مصدر البيانات"
+
+msgid "Expires at"
+msgstr "ينتهي في"
+
+msgid "This task already ended."
+msgstr "انتهت هذه المهمة بالفعل."
+
+msgid "Completed by"
+msgstr "أُنجزت عبر"
+
+msgid "Outcome"
+msgstr "النتيجة"
+
+msgid "Ended at"
+msgstr "انتهت في"
+
+msgid "This connection is stored read-only: this service never writes to a data source."
+msgstr "يُخزَّن هذا الاتصال للقراءة فقط: لا تكتب هذه الخدمة في مصدر البيانات أبدًا."
+
+msgid "Configure this source"
+msgstr "إعداد مصدر البيانات هذا"
+
+msgid "Decline"
+msgstr "الرفض"
+
+msgid "SSL mode"
+msgstr "وضع SSL"
+
+msgid "SSL root certificate"
+msgstr "الشهادة الجذرية لـ SSL"

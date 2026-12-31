@@ -651,7 +651,7 @@ own class code (`connection_disabled`, `quota_exceeded`, ...).
 | Condition | Code | Status |
 |---|---|---|
 | the deployment offers no source with that name | `source_not_found` | 404 |
-| the source has no connection configured yet (`details["configuration_task_url"]` carries `/admin/connections`) | `source_not_configured` | 409 |
+| the source has no connection configured yet (`details["configuration_task_url"]` carries the caller's own task page, or `/admin/connections`) | `source_not_configured` | 409 |
 | no such catalog version is published for that source | `semantic_catalog_not_found` | 404 |
 | the stored connection settings cannot describe a reachable backend | `invalid_connection_settings` | 422 |
 | the plan changed since the dry run: dry-run again | `plan_hash_mismatch` | 409 |
@@ -665,7 +665,12 @@ own class code (`connection_disabled`, `quota_exceeded`, ...).
 
 The administration page travels as that detail -- reduced to a path, so a refusal
 never names a host -- and the sentence only says that a page exists; a text-only
-client therefore learns the detail key, a machine client reads its value.
+client therefore learns the detail key, a machine client reads its value. When
+the caller may hold `nlq.connections:admin`, `source_not_configured` answers the
+path of **that caller's own configuration task** (`/admin/tasks/{reference}`,
+see *Configuration tasks* below) instead of the generic administration page: the
+refusal then hands a person one action on one source rather than a form that could
+ask for anything. Every other caller keeps `/admin/connections`.
 
 A cancellation is a refusal, not a failure: a driver that reports a cancelled
 statement (`QueryCanceledError` / `QueryCanceled`, or SQLSTATE `57014`) answers
@@ -701,6 +706,7 @@ in-process; they never call the REST surface over HTTP.
 | `/executions` | any session | the caller's own execution metadata |
 | `/executions/{id}` | own row, or `nlq.executions:read` | one execution, metadata only |
 | `/admin/connections` | `nlq.connections:admin` | stored connections + registration form |
+| `/admin/tasks/{reference}` | the task's own principal (+ `nlq.connections:admin`, fresh evidence) | one configuration task: one action on one read-only source |
 | `/admin/executions` | `nlq.executions:read` | every principal's execution metadata |
 | `/admin/permissions` | signed-in session (read-only; no single admin scope) | permission declaration page |
 | `/login`, `/callback`, `/logout` | -- | sign-in (OIDC or the identity application), CSRF-checked logout |
@@ -729,6 +735,51 @@ in-process; they never call the REST surface over HTTP.
   execution id. Registering a connection accepts the credential as a
   write-only field and never echoes it; it needs a fresh authentication
   (`NLQ_WEB_STEP_UP_SECONDS`).
+
+### Configuration tasks
+
+A data source is configured by a person, on this service's own page, in their own
+session -- and the agent that needs it may only ask. The ask is a **User Task**
+(BPMN sense, `nlq_config_tasks` + `nlq_config_task_events`), not a capability
+link: it names one declared action (`nlq.sources.register`), one read-only target
+(the source), the principal that asked, that principal's stated reason (bounded,
+shown verbatim, labelled as the assistant's own unverified statement) and a
+deadline of **at most ten minutes** (`ConfigTaskDeadline`, validated by the record
+itself, so no path stores a longer one). Opening it returns a page reference; only
+its SHA-256 digest is stored, so a finished or expired row cannot be turned back
+into a working URL, and only one completion ends it.
+
+| Field | Meaning |
+|---|---|
+| `reference_hash` | SHA-256 of the page reference: the only stored form |
+| `action_id` | one of `ConfigTaskAction.DECLARED`, pinned to the Web-only write actions |
+| `principal_*` | the caller that asked (the task's owner) |
+| `target_source` / `target_key` / `active_key` | the read-only target; `active_key` is NULL once terminal, and `UNIQUE(principal, active_key)` means one live task per principal per source |
+| `intent` | the agent's stated reason, ≤ 512 characters |
+| `state` | `pending` → `completed` / `declined` / `expired` |
+| `source` / `outcome` | on completion: `executed` / `observed`, `succeeded` / `failed` with a code and a message |
+
+- **The page** (`/admin/tasks/{reference}`) is one action on one read-only target:
+  anonymous visitors go to `/login`, a non-owner gets 403, every POST is
+  CSRF-checked and the write needs fresh evidence; the target is rendered, never
+  accepted by a form. A terminal or expired page renders the answer it reached and
+  offers no submit control, so a refresh or a back button cannot run the action
+  twice.
+- **The fields** are the driver's own `PostgresConnectionConfig` fields (`host`,
+  `port`, `database`, `username`, `password`, `sslmode`, `sslrootcert`,
+  `default_schema`), validated by `TaskConnectionForm`; the password is typed on
+  the page, sealed by the connection service and never echoed, logged or copied
+  into a task row.
+- **The ping comes first**: the submitted settings must open a backend and answer
+  before anything is stored. A failure is a form error -- nothing is written and
+  the task stays pending -- so a typo is correctable inside the same task.
+- **`observed`** is the action's own postcondition: a stored, read-only connection
+  under the source's name. When it already holds, the task closes as
+  `completed(observed, succeeded)` instead of waiting for the deadline.
+- **The audit trail** (`nlq_config_task_events`) records the actor, the intent, the
+  action, the target and, once terminal, the source and the outcome.
+- A deployment sweeps due tasks with `AsyncConfigTaskService.expire_due()`; expiry
+  is also derived on read, so an unswept row still answers the truth.
 
 ### PostgreSQL service walkthrough
 

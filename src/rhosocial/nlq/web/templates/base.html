@@ -19,7 +19,7 @@
       {% endif %}
       <a href="/executions" {% if path.startswith("/executions") %}class="active"{% endif %}>{{ _("Executions") }}</a>
       {% if session.has_any_scope(admin_scopes) %}
-        <a href="/admin/connections" {% if path.startswith("/admin/connections") or path.startswith("/admin/executions") %}class="active"{% endif %}>{{ _("Admin") }}</a>
+        <a href="/admin/connections" {% if path.startswith("/admin/connections") or path.startswith("/admin/executions") or path.startswith("/admin/tasks") %}class="active"{% endif %}>{{ _("Admin") }}</a>
       {% endif %}
       <a href="/admin/permissions" {% if path.startswith("/admin/permissions") %}class="active"{% endif %}>{{ _("Permissions") }}</a>
     {% endif %}

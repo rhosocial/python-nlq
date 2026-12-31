@@ -367,6 +367,30 @@ class RunNotFoundError(NlqError, NotFound):
     declared_details: frozenset[str] | None = frozenset({"run_id"})
 
 
+class ConfigTaskNotFoundError(NlqError, NotFound):
+    """No configuration task carries that page reference, or it is not this caller's.
+
+    A page refusal only: the task page answers an unknown or foreign reference
+    with the same sentence, so a person who was not handed the task learns
+    nothing about it.
+    """
+
+    code = "config_task_not_found"
+
+
+class ConfigTaskNotLiveError(NlqError, StateConflict):
+    """The task is no longer pending, so the action is not repeated.
+
+    A page refusal only: a refresh, a back button or a second submission of a
+    finished task answers the state it already reached instead of executing the
+    action twice. :class:`~rhosocial.nlq.services.config_tasks.ConfigTaskService`
+    folds this into the terminal read; it exists so a caller that insists on
+    knowing why nothing ran has a typed answer.
+    """
+
+    code = "config_task_not_live"
+
+
 class TemplateUnavailableError(NlqError, ServiceUnavailable):
     """The deployment has no task template registry to honour the request.
 

@@ -172,3 +172,42 @@ msgstr "moyen"
 
 msgid "high"
 msgstr "?lev?"
+
+msgid "Configuration task"
+msgstr "Tâche de configuration"
+
+msgid "Provided by the assistant, unverified"
+msgstr "Fourni par l'assistant, non vérifié"
+
+msgid "Source"
+msgstr "Source de données"
+
+msgid "Expires at"
+msgstr "Expire à"
+
+msgid "This task already ended."
+msgstr "Cette tâche est déjà terminée."
+
+msgid "Completed by"
+msgstr "Réalisée par"
+
+msgid "Outcome"
+msgstr "Résultat"
+
+msgid "Ended at"
+msgstr "Terminée à"
+
+msgid "This connection is stored read-only: this service never writes to a data source."
+msgstr "Cette connexion est enregistrée en lecture seule : ce service n'écrit jamais dans une source de données."
+
+msgid "Configure this source"
+msgstr "Configurer cette source"
+
+msgid "Decline"
+msgstr "Refuser"
+
+msgid "SSL mode"
+msgstr "Mode SSL"
+
+msgid "SSL root certificate"
+msgstr "Certificat racine SSL"

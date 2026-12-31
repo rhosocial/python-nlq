@@ -83,8 +83,9 @@ and content hashing only, never an execution path.
 - Storage is activerecord over the `nlq` schema (SQLite in tests, PostgreSQL in
   deployment): `nlq_connections`, `nlq_queries`, `nlq_introspection`, `nlq_executions`,
   `nlq_jobs`, `nlq_job_limits`, `nlq_semantic_entities`, `nlq_semantic_fields`,
-  `nlq_semantic_relations`, `nlq_semantic_reviews`, `nlq_results` and
-  `nlq_schema_migrations`.
+  `nlq_semantic_relations`, `nlq_semantic_reviews`, `nlq_results`,
+  `nlq_task_runs`, `nlq_task_run_events`, `nlq_config_tasks`,
+  `nlq_config_task_events` and `nlq_schema_migrations`.
   Every table has a sync and an async record twin over the same table name, sharing
   their field declarations; the tracks never import each other. Provision with
   `NlqStorageModule.provision()` or the versioned migrators, never ad-hoc DDL in a
@@ -145,8 +146,10 @@ and content hashing only, never an execution path.
   run id, question, semantic features, flat slot overrides); SQL appears only as
   `dry_run` output; catalogs and sources are supplied from outside and NLQ keeps
   neither; a connection is configured only through `nlq.sources.register`, and
-  the model-facing surface answers with the administration page link
-  (`/admin/connections`) instead of a write path. `sql_mode` only says whether a
+  the model-facing surface answers with a page path (`/admin/connections`), or --
+  for a caller that may hold `nlq.connections:admin` -- that caller's own one-action
+  configuration task (`/admin/tasks/{reference}`, a User Task that grants
+  nothing and carries no credential), instead of a write path. `sql_mode` only says whether a
   dry run renders a preview, and that preview is an output.
   `list_executions` serves the Web listings (one principal's rows, or all of them for
   the admin page). Agentplane errors are mapped in the app layer (`NlqErrorMapper`),
@@ -172,7 +175,7 @@ and content hashing only, never an execution path.
   | Condition | Code | Status |
   |---|---|---|
   | no source with that name | `source_not_found` | 404 |
-  | source not configured yet (`details["configuration_task_url"]` carries `/admin/connections`) | `source_not_configured` | 409 |
+  | source not configured yet (`details["configuration_task_url"]` carries the caller's own task page when it may hold `nlq.connections:admin`, else `/admin/connections`) | `source_not_configured` | 409 |
   | no such catalog version for that source | `semantic_catalog_not_found` | 404 |
   | stored connection settings cannot describe a reachable backend | `invalid_connection_settings` | 422 |
   | plan changed since the dry run (dry-run again) | `plan_hash_mismatch` | 409 |
@@ -350,6 +353,20 @@ and content hashing only, never an execution path.
   `nlq.executions:read`, and another principal's execution detail needs it too.
 - The registration credential field is write-only and never echoed; the
   execution detail page shows metadata only, never result rows.
+- `/admin/tasks/{reference}` is the **configuration task page**: one declared
+  action (`nlq.sources.register`) on one read-only target (the source), for the
+  principal that asked for the task and no one else (an administrator of the
+  surface may read it, not act on it). The target comes from the task row and is
+  never a form field; the form carries only `PostgresConnectionConfig`'s own
+  fields; the submitted settings are pinged before anything is stored, so a
+  failure is a form error that writes nothing and leaves the task pending. Every
+  POST is CSRF-checked and the write needs a fresh authentication. A terminal or
+  expired task renders the answer it reached and offers no submit control, so a
+  refresh cannot run the action twice. `AsyncConfigTaskService`
+  (`services/config_tasks.py`, sync/async twins) owns the state machine: `pending`
+  → `completed` (`executed` / `observed`, `succeeded` / `failed`), `declined`,
+  `expired`; `observed` means the action's own postcondition -- a stored read-only
+  connection for that source -- already holds.
 - `/admin/permissions` is the human-readable permission declaration (read-only,
   no secrets, no DB lookup, no console callback). Access rule: any signed-in
   session (this service has no single admin/operator scope; administration is

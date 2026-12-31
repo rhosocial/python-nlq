@@ -367,3 +367,42 @@ msgstr "?"
 
 msgid "high"
 msgstr "?"
+
+msgid "Configuration task"
+msgstr "配置任务"
+
+msgid "Provided by the assistant, unverified"
+msgstr "由助手提供，未经核实"
+
+msgid "Source"
+msgstr "数据源"
+
+msgid "Expires at"
+msgstr "到期时间"
+
+msgid "This task already ended."
+msgstr "此任务已结束。"
+
+msgid "Completed by"
+msgstr "完成方式"
+
+msgid "Outcome"
+msgstr "结果"
+
+msgid "Ended at"
+msgstr "结束于"
+
+msgid "This connection is stored read-only: this service never writes to a data source."
+msgstr "此连接以只读方式保存：本服务从不写入数据源。"
+
+msgid "Configure this source"
+msgstr "配置此数据源"
+
+msgid "Decline"
+msgstr "拒绝"
+
+msgid "SSL mode"
+msgstr "SSL 模式"
+
+msgid "SSL root certificate"
+msgstr "SSL 根证书"

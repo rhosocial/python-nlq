@@ -113,7 +113,11 @@ class DryRunAction(SurfaceAction):
     async def run(self, ctx: ActionContext) -> DryRunResult:
         identity = ctx.require_identity()
         request = DryRunInput.coerce(ctx.input)
-        return await self.require_runs().dry_run(request, PrincipalKey.from_identity(identity))
+        return await self.require_runs().dry_run(
+            request,
+            PrincipalKey.from_identity(identity),
+            may_configure=identity.has_scope(NlqScopes.CONNECTIONS_ADMIN),
+        )
 
 
 class ExecuteAction(SurfaceAction):
@@ -122,7 +126,11 @@ class ExecuteAction(SurfaceAction):
     async def run(self, ctx: ActionContext) -> ExecutionTicket:
         identity = ctx.require_identity()
         request = ExecuteInput.coerce(ctx.input)
-        return await self.require_runs().execute(request, PrincipalKey.from_identity(identity))
+        return await self.require_runs().execute(
+            request,
+            PrincipalKey.from_identity(identity),
+            may_configure=identity.has_scope(NlqScopes.CONNECTIONS_ADMIN),
+        )
 
 
 class RunStatusAction(SurfaceAction):
