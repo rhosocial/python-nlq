@@ -211,8 +211,17 @@ and content hashing only, never an execution path.
   preparation against the catalog and schema of that moment and refuses with
   `plan_hash_mismatch` when the content moved (TOCTOU guard). The prepared cache is
   keyed by `(template_hash, catalog_version, object_shape_hash)` and is convenience,
-  never authority; runs live in an in-process log, and durable run storage is a
-  separate slice that this service never pretends to be.
+  never authority. Runs are durable: `services/run_store.py` implements the framework
+  `AsyncTaskRunStore` port over `nlq_task_runs` / `nlq_task_run_events` with the
+  framework's own `TaskRun` / `TaskEvent` models, an explicit postgres vendor and no
+  dialect fallback, so status, events and results survive a restart and a run is
+  addressed by `run_id` or by `project_id` (the source). Only the in-flight task
+  handle is in process (`services/run_lifecycle.py`): cancelling settles the run as
+  terminal first, cancels the awaiting task (the driver call is aborted), and a late
+  outcome is recorded as a typed observation instead of overwriting a terminal phase.
+  Schema snapshots are cached per `(source, catalog_version, relations, content_hash)`
+  (`services/snapshots.py`) with an explicit invalidation entry point, so a dry run
+  and its execution introspect once.
 - A fourth, optional port states the source's **physical** half:
   `SourceLayout` / `LayoutProvider` (`generation/layout.py`) answers the schema
   its relations live in and, per column, a **read cast** from a closed
