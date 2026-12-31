@@ -3,10 +3,14 @@
 """Opt-in end-to-end walkthrough of the service layer against PostgreSQL.
 
 Skipped unless ``NLQ_TEST_POSTGRES_HOST`` and ``NLQ_TEST_POSTGRES_NAME`` are
-set. The operational store stays the in-process SQLite one; only the *target*
-connection is PostgreSQL. It is strictly read-only: the connection factory runs
-the session with ``default_transaction_read_only=on``, the plan AST can only
-build SELECTs and the test never issues DDL or DML.
+set. The schema is ``NLQ_TEST_POSTGRES_SCHEMA`` (default ``public``); a schema
+that holds none of the tracker's tables skips the walkthrough instead of failing
+it, because a database which moved them to their own schema is a different
+deployment rather than a broken fixture. The operational store stays the
+in-process SQLite one; only the *target* connection is PostgreSQL. It is strictly
+read-only: the connection factory runs the session with
+``default_transaction_read_only=on``, the plan AST can only build SELECTs and the
+test never issues DDL or DML.
 """
 
 from __future__ import annotations
@@ -24,6 +28,7 @@ from rhosocial.nlq.contracts.connection import (
 )
 from rhosocial.nlq.contracts.principal import PrincipalKey
 from rhosocial.nlq.contracts.query import QueryRequest
+from rhosocial.nlq.contracts.schema import SchemaSnapshot
 from rhosocial.nlq.contracts.semantics import (
     ActivateInput,
     DescribeInput,
@@ -50,6 +55,11 @@ class WalkthroughEnvironment:
     PASSWORD_ENV: ClassVar[str] = "NLQ_TEST_POSTGRES_PASSWORD"
     SSLROOTCERT_ENV: ClassVar[str] = "NLQ_TEST_POSTGRES_SSLROOTCERT"
     PORT_ENV: ClassVar[str] = "NLQ_TEST_POSTGRES_PORT"
+    SCHEMA_ENV: ClassVar[str] = "NLQ_TEST_POSTGRES_SCHEMA"
+    #: The tables this walkthrough reads. A schema that holds none of them is
+    #: a different deployment (they may live in their own schema), so the
+    #: walkthrough skips rather than failing.
+    TRACKER_RELATIONS: ClassVar[tuple[str, ...]] = ("ghat_jobs", "ghat_repositories")
 
     host: str
     database: str
@@ -57,6 +67,7 @@ class WalkthroughEnvironment:
     password: str = ""
     sslrootcert: str | None = None
     port: int = 5432
+    schema: str = "public"
 
     @classmethod
     def from_environ(cls) -> WalkthroughEnvironment | None:
@@ -72,7 +83,19 @@ class WalkthroughEnvironment:
             password=os.getenv(cls.PASSWORD_ENV, ""),
             sslrootcert=os.getenv(cls.SSLROOTCERT_ENV) or None,
             port=int(os.getenv(cls.PORT_ENV, "5432")),
+            schema=os.getenv(cls.SCHEMA_ENV) or "public",
         )
+
+    def require(self, snapshot: SchemaSnapshot) -> None:
+        """Skip -- do not fail -- when the schema holds no tracker table."""
+        missing = tuple(
+            name for name in self.TRACKER_RELATIONS if name not in snapshot.table_names()
+        )
+        if missing:
+            pytest.skip(
+                f"schema {self.schema!r} of {self.database!r} has no {', '.join(missing)}; "
+                f"set {self.SCHEMA_ENV} to the schema that holds the tracker's tables"
+            )
 
     def registration(self) -> ConnectionRegistration:
         """A read-only registration of the tracker test database."""
@@ -86,7 +109,7 @@ class WalkthroughEnvironment:
                 host=self.host,
                 port=self.port,
                 database=self.database,
-                schema="public",
+                schema=self.schema,
                 options=options,
             ),
             credential=ConnectionCredential(
@@ -106,23 +129,43 @@ pytestmark = pytest.mark.skipif(
 )
 
 
-async def test_end_to_end_read_only_query(
+@pytest.fixture
+async def tracker(
     async_storage: AsyncNlqStorageModule,
     cipher: CredentialCipher,
-) -> None:
+) -> AsyncConnectionService:
+    """The registered target connection this module's tests read."""
     assert ENVIRONMENT is not None
     connections = AsyncConnectionService(async_storage, cipher)
-    view = await connections.register(ENVIRONMENT.registration())
-    assert view.backend == "postgresql"
-    assert "password" not in view.model_dump_json()
+    await connections.register(ENVIRONMENT.registration())
+    return connections
 
-    tested = await connections.test("tracker")
+
+@pytest.fixture
+async def tracker_snapshot(tracker: AsyncConnectionService) -> SchemaSnapshot:
+    """The target schema, or a skip when it holds none of the tracker's tables."""
+    assert ENVIRONMENT is not None
+    snapshot = await tracker.introspect("tracker")
+    ENVIRONMENT.require(snapshot)
+    return snapshot
+
+
+async def test_end_to_end_read_only_query(
+    async_storage: AsyncNlqStorageModule,
+    tracker: AsyncConnectionService,
+    tracker_snapshot: SchemaSnapshot,
+) -> None:
+    assert ENVIRONMENT is not None
+    registered = await tracker.get("tracker")
+    assert registered.backend == "postgresql"
+    assert "password" not in registered.model_dump_json()
+
+    tested = await tracker.test("tracker")
     assert tested.ok is True, tested.detail
     assert tested.dialect == "Postgres"
 
-    snapshot = await connections.introspect("tracker")
-    assert len(snapshot.tables) >= 50
-    assert "ghat_repositories" in snapshot.table_names()
+    assert len(tracker_snapshot.tables) >= 50
+    assert "ghat_repositories" in tracker_snapshot.table_names()
 
     answer_json = (
         '{"table": "ghat_repositories", '
@@ -130,7 +173,7 @@ async def test_end_to_end_read_only_query(
         '"aggregate": "count", "alias": "repositories"}], "limit": 10}'
     )
     provider = FakeAsyncProvider([answer_json])
-    queries = AsyncQueryService(connections, async_chat_service(provider), async_storage)
+    queries = AsyncQueryService(tracker, async_chat_service(provider), async_storage)
     answer = await queries.query(
         QueryRequest(question="how many repositories are tracked?", connection="tracker"),
         PRINCIPAL,
@@ -142,14 +185,15 @@ async def test_end_to_end_read_only_query(
 
     execution = await queries.get_execution(answer.execution_id)
     assert execution.status == "succeeded"
-    assert execution.connection_id == view.id
+    assert execution.connection_id == registered.id
     assert execution.plan_hash and execution.result_hash
     assert execution.row_count == 1
 
 
 async def test_semantic_suggestions_from_the_live_schema(
     async_storage: AsyncNlqStorageModule,
-    cipher: CredentialCipher,
+    tracker: AsyncConnectionService,
+    tracker_snapshot: SchemaSnapshot,
 ) -> None:
     """Suggest, review and publish a catalog of the real schema, read-only.
 
@@ -159,9 +203,8 @@ async def test_semantic_suggestions_from_the_live_schema(
     of a type DISTINCT cannot compare.
     """
     assert ENVIRONMENT is not None
-    connections = AsyncConnectionService(async_storage, cipher)
-    await connections.register(ENVIRONMENT.registration())
-    semantics = AsyncSemanticService(connections, async_storage)
+    assert "ghat_repositories" in tracker_snapshot.table_names()
+    semantics = AsyncSemanticService(tracker, async_storage)
 
     draft = await semantics.suggest(SuggestionInput(connection="tracker"), PRINCIPAL)
     assert draft.state == "draft"

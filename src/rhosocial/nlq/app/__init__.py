@@ -21,7 +21,7 @@ from .actions import (
 )
 from .application import NlqApp, NlqApplication
 from .config import NlqConfig
-from .errors import NlqErrorMapper
+from .errors import NlqErrorMapper, NlqWireCode, WireRefusal
 from .manifest import DoctorCheck, DoctorReport, ManifestDoctor, NlqManifest
 from .scopes import NlqScopes
 
@@ -41,6 +41,7 @@ __all__ = [
     "NlqErrorMapper",
     "NlqManifest",
     "NlqScopes",
+    "NlqWireCode",
     "QueryInvokeAction",
     "SemanticsActivateAction",
     "SemanticsDescribeAction",
@@ -48,4 +49,5 @@ __all__ = [
     "SemanticsReviewAction",
     "SemanticsSuggestAction",
     "StorageBackedAction",
+    "WireRefusal",
 ]

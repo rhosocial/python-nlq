@@ -3,7 +3,10 @@
 """Opt-in walkthrough against the tracker's PostgreSQL test database.
 
 Skipped unless ``NLQ_TEST_POSTGRES_HOST`` and ``NLQ_TEST_POSTGRES_NAME`` are
-set. It is strictly read-only: the connection runs with
+set. The schema is ``NLQ_TEST_POSTGRES_SCHEMA`` (default ``public``), and the
+walkthrough skips itself when that schema does not hold the tracker's tables:
+a database that moved them to their own schema is a different deployment, not a
+failure. It is strictly read-only: the connection runs with
 ``default_transaction_read_only=on`` and the only statements the executor can
 build from a plan are SELECTs. It asserts shapes and types, never data -- the
 test database may legitimately be empty.
@@ -41,6 +44,11 @@ class WalkthroughEnvironment:
     PASSWORD_ENV: ClassVar[str] = "NLQ_TEST_POSTGRES_PASSWORD"
     SSLROOTCERT_ENV: ClassVar[str] = "NLQ_TEST_POSTGRES_SSLROOTCERT"
     PORT_ENV: ClassVar[str] = "NLQ_TEST_POSTGRES_PORT"
+    SCHEMA_ENV: ClassVar[str] = "NLQ_TEST_POSTGRES_SCHEMA"
+    #: The tables this walkthrough walks. A database that keeps them somewhere
+    #: else (their own schema, for instance) has them; it is a different schema
+    #: name, not a missing fixture, so it names the schema instead of failing.
+    TRACKER_RELATIONS: ClassVar[tuple[str, ...]] = ("ghat_jobs", "ghat_repositories")
 
     host: str
     database: str
@@ -48,6 +56,7 @@ class WalkthroughEnvironment:
     password: str = ""
     sslrootcert: str | None = None
     port: int = 5432
+    schema: str = "public"
 
     @classmethod
     def from_environ(cls) -> WalkthroughEnvironment | None:
@@ -63,7 +72,24 @@ class WalkthroughEnvironment:
             password=os.getenv(cls.PASSWORD_ENV, ""),
             sslrootcert=os.getenv(cls.SSLROOTCERT_ENV) or None,
             port=int(os.getenv(cls.PORT_ENV, "5432")),
+            schema=os.getenv(cls.SCHEMA_ENV) or "public",
         )
+
+    def require(self, snapshot: SchemaSnapshot) -> None:
+        """Skip -- do not fail -- when the schema holds no tracker table.
+
+        The tables live in the tracker's own schema; a deployment that keeps
+        them elsewhere names it in ``NLQ_TEST_POSTGRES_SCHEMA``. There is
+        nothing to assert about a schema that has none of them.
+        """
+        missing = tuple(
+            name for name in self.TRACKER_RELATIONS if name not in snapshot.table_names()
+        )
+        if missing:
+            pytest.skip(
+                f"schema {self.schema!r} of {self.database!r} has no {', '.join(missing)}; "
+                f"set {self.SCHEMA_ENV} to the schema that holds the tracker's tables"
+            )
 
     def connection_config(self) -> PostgresConnectionConfig:
         """A read-only connection configuration for the walkthrough."""
@@ -100,7 +126,11 @@ def backend() -> Iterator[PostgresBackend]:
 
 @pytest.fixture(scope="module")
 def snapshot(backend: PostgresBackend) -> SchemaSnapshot:
-    return SchemaIntrospector(backend).snapshot(schema="public")
+    """The walked schema, or a skip when it is not the tracker's deployment."""
+    assert ENVIRONMENT is not None
+    probe = SchemaIntrospector(backend).snapshot(schema=ENVIRONMENT.schema)
+    ENVIRONMENT.require(probe)
+    return probe
 
 
 @pytest.fixture(scope="module")

@@ -115,20 +115,66 @@ and content hashing only, never an execution path.
   `nlq.semantics.review` / `nlq.semantics.activate` (`nlq.semantics:admin`, REST).
   The sources / preparation / run surface (`app/surface_specs.py`) declares one
   action per tool, each `rest` + `mcp` + `cli` with its own typed input:
-  `nlq.sources.list` / `nlq.sources.describe` (`nlq.sources:read`, MCP
-  `nlq_sources` / `nlq_source_describe`), `nlq.query.dry_run` / `nlq.query.execute`
-  (`nlq.query:invoke`, MCP `nlq_dry_run` / `nlq_execute`), `nlq.runs.status` /
-  `nlq.runs.events` / `nlq.runs.result` / `nlq.runs.cancel` (`nlq.query:invoke`,
-  MCP `nlq_status` / `nlq_events` / `nlq_result` / `nlq_cancel`), CLI
-  `sources list|describe`, `query dry-run|execute`, `runs status|events|result|cancel`.
-  `nlq.sources.register` declares `web` alone (`nlq.connections:admin`): no REST
-  route, no MCP tool, no CLI command, because configuring a source is a person's act
-  on the administration page. No input of this surface accepts statement text, a
-  physical name, a whole schema or a credential; `sql_mode` only says whether a dry
-  run renders a preview, and that preview is an output.
+
+  | Action | MCP tool | CLI (`NlqApp.cli_shell()`) | Scope |
+  |---|---|---|---|
+  | `nlq.sources.list` | `nlq_sources` | `sources list` | `nlq.sources:read` |
+  | `nlq.sources.describe` | `nlq_source_describe` | `sources describe` | `nlq.sources:read` |
+  | `nlq.query.dry_run` | `nlq_dry_run` | `query dry-run` | `nlq.query:invoke` |
+  | `nlq.query.execute` | `nlq_execute` | `query execute` | `nlq.query:invoke` |
+  | `nlq.runs.status` | `nlq_status` | `runs status` | `nlq.query:invoke` |
+  | `nlq.runs.events` | `nlq_events` | `runs events` | `nlq.query:invoke` |
+  | `nlq.runs.result` | `nlq_result` | `runs result` | `nlq.query:invoke` |
+  | `nlq.runs.cancel` | `nlq_cancel` | `runs cancel` | `nlq.query:invoke` |
+  | `nlq.sources.register` | -- (Web only) | -- (Web only) | `nlq.connections:admin` |
+
+  The convenience entry `nlq_query` (`nlq.query`) stays the one-shot
+  question -> answer path; the surface above is the prepare -> execute -> inspect
+  one. `nlq.sources.register` declares `web` alone (`nlq.connections:admin`): no
+  REST route, no MCP tool, no CLI command, because configuring a source is a
+  person's act on the administration page. The CLI tree is generated from the
+  specs' `CliBinding`s by `NlqApp.cli_shell()`, so a command exists exactly where
+  a spec declares one; `--token` supplies a credential and `--json` the payload
+  form, but the shell resolves no principal of its own, so a principal-gated
+  action answers `unauthorized` from the CLI until the framework shell carries
+  one.
+
+  The boundary is stated once for every surface: a parameter is a scalar or
+  natural language (source, catalog version, template id, prepared reference,
+  run id, question, semantic features, flat slot overrides); SQL appears only as
+  `dry_run` output; catalogs and sources are supplied from outside and NLQ keeps
+  neither; a connection is configured only through `nlq.sources.register`, and
+  the model-facing surface answers with the administration page link
+  (`/admin/connections`) instead of a write path. `sql_mode` only says whether a
+  dry run renders a preview, and that preview is an output.
   `list_executions` serves the Web listings (one principal's rows, or all of them for
   the admin page). Agentplane errors are mapped in the app layer (`NlqErrorMapper`),
   never in the services.
+- The refusals of that surface are declared once, in
+  `NlqErrorMapper.CODE_CATALOGUE` (`app/errors.py`): a code per condition, the
+  agentplane error family that decides the HTTP status, and the one sentence a
+  caller ever sees (written in the table, so a driver message, an address, a path
+  or a physical name cannot reach an answer; `details` is an allow-list per entry).
+  REST puts the code in `error.code`, MCP prefixes the tool error with it, the CLI
+  prints `code: message` -- one tag on every surface the action declares.
+
+  | Condition | Code | Status |
+  |---|---|---|
+  | no source with that name | `source_not_found` | 404 |
+  | source not configured yet (the answer names `/admin/connections`) | `source_not_configured` | 409 |
+  | no such catalog version for that source | `semantic_catalog_not_found` | 404 |
+  | stored connection settings cannot describe a reachable backend | `invalid_connection_settings` | 422 |
+  | plan changed since the dry run (dry-run again) | `plan_hash_mismatch` | 409 |
+  | catalog version or object shapes moved (dry-run again) | `preparation_stale` | 409 |
+  | no run with that id is visible | `run_not_found` | 404 |
+  | no task templates or prepared-reference overrides here | `template_unavailable` | 503 |
+  | statement cancelled before it answered | `query_cancelled` | 409 |
+
+  A cancelled statement is a refusal, not a failure: a driver cancellation
+  (`QueryCanceledError` / `QueryCanceled`, SQLSTATE `57014`) answers
+  `query_cancelled`, while any other target failure stays `service_unavailable`.
+  Every other refusal keeps the older `MAPPING` table and travels with
+  `details["nlq_code"]`.
 - The semantic layer keeps the physical mapping server-side: `SemanticField` carries
   the 1:1 `PhysicalMapping`, and the public views (`CatalogView`, `EntityView`,
   `FieldView`, `ResolveCandidate`) never do. A suggestion run never overwrites a

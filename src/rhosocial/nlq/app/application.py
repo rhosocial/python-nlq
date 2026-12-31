@@ -105,6 +105,11 @@ class NlqApplication(AsyncApplication):
             return await super().dispatch(action_id, ctx, surface=surface)
         except NlqError as exc:
             raise NlqErrorMapper.translate(exc) from exc
+        except Exception as exc:  # noqa: BLE001 - a cancelled statement is a refusal
+            refusal = NlqErrorMapper.cancellation(exc)
+            if refusal is None:
+                raise
+            raise refusal from exc
 
 
 class NlqApp:

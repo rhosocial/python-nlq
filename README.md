@@ -526,6 +526,16 @@ runs status / runs events / runs result / runs cancel
   configuration task page, never a connection: configuring it is a person's act
   in their own session, outside the model-facing surface.
 
+The boundary is the same on every surface: a parameter is a **scalar or natural
+language** (a source name, a catalog version, a template id, a prepared
+reference, a run id, a question, semantic features, flat slot overrides); SQL
+appears only as `dry_run` output; catalogs and sources are **supplied from
+outside** and this service keeps neither; and a connection is configured **only**
+through the Web action `nlq.sources.register` -- the model-facing surface answers
+with the administration page link instead of a write path. No input of this
+surface accepts statement text, a physical table or column name, a whole schema
+object or a credential, and no answer repeats one.
+
 `NlqRunService` is the service behind those ports; the deployment injects its
 source provider (a connection configuration per source, opened for one
 operation), its immutable catalog provider and an optional value resolver that
@@ -541,33 +551,66 @@ declared with their scopes. A spec that declares `rest` + `mcp` + `cli` is serve
 by all three; `nlq.sources.register` declares `web` alone, because configuring a
 source is a person's act on the administration page and never a tool call.
 
-| Action | REST | MCP tool | Scope |
-|---|---|---|---|
-| `nlq.query` | `POST /v1/query` | `nlq_query` | `nlq.query:invoke` |
-| `nlq.clarify` | `POST /v1/clarify` | `nlq_clarify` | `nlq.query:invoke` |
-| `nlq.connections.list` | `GET /v1/admin/connections` | -- | `nlq.connections:admin` |
-| `nlq.connections.register` | `POST /v1/admin/connections` | -- | `nlq.connections:admin` |
-| `nlq.executions.get` | `GET /v1/admin/executions/{execution_id}` | -- | `nlq.executions:read` |
-| `nlq.jobs.submit` | `POST /v1/jobs` | `nlq_jobs_submit` | `nlq.jobs:submit` |
-| `nlq.jobs.status` | `GET /v1/jobs/{job_id}` | `nlq_jobs_status` | `nlq.jobs:read` |
-| `nlq.jobs.cancel` | `POST /v1/jobs/{job_id}/cancel` | `nlq_jobs_cancel` | `nlq.jobs:cancel` |
-| `nlq.semantics.describe` | `GET /v1/semantics/describe` | `nlq_semantics_describe` | `nlq.semantics:read` |
-| `nlq.semantics.resolve` | `GET /v1/semantics/resolve` | `nlq_semantics_resolve` | `nlq.semantics:read` |
-| `nlq.semantics.suggest` | `POST /v1/admin/semantics/suggest` | -- | `nlq.semantics:admin` |
-| `nlq.semantics.review` | `POST /v1/admin/semantics/review` | -- | `nlq.semantics:admin` |
-| `nlq.semantics.activate` | `POST /v1/admin/semantics/activate` | -- | `nlq.semantics:admin` |
-| `nlq.sources.list` | `GET /v1/sources` | `nlq_sources` | `nlq.sources:read` |
-| `nlq.sources.describe` | `GET /v1/sources/{source}` | `nlq_source_describe` | `nlq.sources:read` |
-| `nlq.query.dry_run` | `POST /v1/query/dry-run` | `nlq_dry_run` | `nlq.query:invoke` |
-| `nlq.query.execute` | `POST /v1/query/execute` | `nlq_execute` | `nlq.query:invoke` |
-| `nlq.runs.status` | `GET /v1/runs/status` | `nlq_status` | `nlq.query:invoke` |
-| `nlq.runs.events` | `GET /v1/runs/events` | `nlq_events` | `nlq.query:invoke` |
-| `nlq.runs.result` | `GET /v1/runs/result` | `nlq_result` | `nlq.query:invoke` |
-| `nlq.runs.cancel` | `POST /v1/runs/cancel` | `nlq_cancel` | `nlq.query:invoke` |
-| `nlq.sources.register` | -- (Web only) | -- | `nlq.connections:admin` |
+| Action | REST | MCP tool | CLI (`nlq`) | Scope |
+|---|---|---|---|---|
+| `nlq.query` | `POST /v1/query` | `nlq_query` | -- | `nlq.query:invoke` |
+| `nlq.clarify` | `POST /v1/clarify` | `nlq_clarify` | -- | `nlq.query:invoke` |
+| `nlq.connections.list` | `GET /v1/admin/connections` | -- | -- | `nlq.connections:admin` |
+| `nlq.connections.register` | `POST /v1/admin/connections` | -- | -- | `nlq.connections:admin` |
+| `nlq.executions.get` | `GET /v1/admin/executions/{execution_id}` | -- | -- | `nlq.executions:read` |
+| `nlq.jobs.submit` | `POST /v1/jobs` | `nlq_jobs_submit` | -- | `nlq.jobs:submit` |
+| `nlq.jobs.status` | `GET /v1/jobs/{job_id}` | `nlq_jobs_status` | -- | `nlq.jobs:read` |
+| `nlq.jobs.cancel` | `POST /v1/jobs/{job_id}/cancel` | `nlq_jobs_cancel` | -- | `nlq.jobs:cancel` |
+| `nlq.semantics.describe` | `GET /v1/semantics/describe` | `nlq_semantics_describe` | -- | `nlq.semantics:read` |
+| `nlq.semantics.resolve` | `GET /v1/semantics/resolve` | `nlq_semantics_resolve` | -- | `nlq.semantics:read` |
+| `nlq.semantics.suggest` | `POST /v1/admin/semantics/suggest` | -- | -- | `nlq.semantics:admin` |
+| `nlq.semantics.review` | `POST /v1/admin/semantics/review` | -- | -- | `nlq.semantics:admin` |
+| `nlq.semantics.activate` | `POST /v1/admin/semantics/activate` | -- | -- | `nlq.semantics:admin` |
+| `nlq.sources.list` | `GET /v1/sources` | `nlq_sources` | `sources list` | `nlq.sources:read` |
+| `nlq.sources.describe` | `GET /v1/sources/{source}` | `nlq_source_describe` | `sources describe` | `nlq.sources:read` |
+| `nlq.query.dry_run` | `POST /v1/query/dry-run` | `nlq_dry_run` | `query dry-run` | `nlq.query:invoke` |
+| `nlq.query.execute` | `POST /v1/query/execute` | `nlq_execute` | `query execute` | `nlq.query:invoke` |
+| `nlq.runs.status` | `GET /v1/runs/status` | `nlq_status` | `runs status` | `nlq.query:invoke` |
+| `nlq.runs.events` | `GET /v1/runs/events` | `nlq_events` | `runs events` | `nlq.query:invoke` |
+| `nlq.runs.result` | `GET /v1/runs/result` | `nlq_result` | `runs result` | `nlq.query:invoke` |
+| `nlq.runs.cancel` | `POST /v1/runs/cancel` | `nlq_cancel` | `runs cancel` | `nlq.query:invoke` |
+| `nlq.sources.register` | -- (Web only) | -- | -- | `nlq.connections:admin` |
+
+The CLI tree is the same table: `NlqApp.cli_shell()` builds every command from the
+spec's own `CliBinding`, so a command exists exactly where a spec declares one and
+the Web-only registration never appears. `--token` supplies a credential and
+`--json` switches the payload to JSON; the shell has no principal resolver of its
+own yet, so an action that requires a principal answers `unauthorized` before it
+reaches a service.
 
 Job reads and cancels are principal-filtered; a caller holding
 `nlq.jobs:admin` sees and cancels any principal's jobs.
+
+### Refusals
+
+Every refusal of the sources / preparation / runs surface is declared once in
+`app/errors.py` (`NlqErrorMapper.CODE_CATALOGUE`): one code per condition, the
+error family that decides the status, and the one sentence a caller sees. REST
+puts the code in `error.code`, MCP prefixes the tool error with it, and the CLI
+prints `code: message`. The sentence is written in that table, so a driver
+message, an address, a path or a physical name cannot reach an answer.
+
+| Condition | Code | Status |
+|---|---|---|
+| the deployment offers no source with that name | `source_not_found` | 404 |
+| the source has no connection configured yet (the answer names `/admin/connections`) | `source_not_configured` | 409 |
+| no such catalog version is published for that source | `semantic_catalog_not_found` | 404 |
+| the stored connection settings cannot describe a reachable backend | `invalid_connection_settings` | 422 |
+| the plan changed since the dry run: dry-run again | `plan_hash_mismatch` | 409 |
+| the catalog version or object shapes moved: dry-run again | `preparation_stale` | 409 |
+| no run with that id is visible to this caller | `run_not_found` | 404 |
+| this deployment offers no task templates or overrides | `template_unavailable` | 503 |
+| the statement was cancelled before it answered | `query_cancelled` | 409 |
+
+A cancellation is a refusal, not a failure: a driver that reports a cancelled
+statement (`QueryCanceledError` / `QueryCanceled`, or SQLSTATE `57014`) answers
+`query_cancelled`, while any other target failure stays a service error.
+
 
 `POST /v1/query` takes `{"question": ..., "connection" | "query": ..., "model": ...,
 "idempotency_key": ...}` or a semantic `"draft"` in place of the question (exactly
@@ -630,14 +673,17 @@ in-process; they never call the REST surface over HTTP.
 
 The opt-in end-to-end test registers a PostgreSQL connection from the
 `NLQ_TEST_POSTGRES_*` variables, introspects it, runs one natural-language
-count plan through the services and reads the recorded execution back. It is
+count plan through the services and reads the recorded execution back. The
+schema is `NLQ_TEST_POSTGRES_SCHEMA` (default `public`); a schema holding none
+of the tracker's tables skips the test instead of failing it, because a database
+that moved them into their own schema is a different deployment. It is
 read-only: the session runs with `default_transaction_read_only=on`, the plan
 can only build SELECTs and the test issues no DDL or DML.
 
 ```powershell
 $env:NLQ_TEST_POSTGRES_HOST='...'; $env:NLQ_TEST_POSTGRES_NAME='...'
 $env:NLQ_TEST_POSTGRES_USER='...'; $env:NLQ_TEST_POSTGRES_PASSWORD='...'
-$env:NLQ_TEST_POSTGRES_SSLROOTCERT='...'
+$env:NLQ_TEST_POSTGRES_SCHEMA='...'; $env:NLQ_TEST_POSTGRES_SSLROOTCERT='...'
 .\.venv3.14\Scripts\python.exe -m pytest tests/test_postgres_service_walkthrough.py -q
 ```
 
@@ -646,7 +692,7 @@ $env:NLQ_TEST_POSTGRES_SSLROOTCERT='...'
 An opt-in integration test introspects a live schema and executes a few plans
 (read-only: the connection runs with `default_transaction_read_only=on` and the
 executor can only build SELECTs). It is skipped unless the environment names a
-server:
+server, and it skips itself when the schema holds none of the tracker's tables.
 
 | Variable | Meaning |
 |---|---|
@@ -654,13 +700,14 @@ server:
 | `NLQ_TEST_POSTGRES_NAME` | database name (required to enable the test) |
 | `NLQ_TEST_POSTGRES_USER` | user name |
 | `NLQ_TEST_POSTGRES_PASSWORD` | password |
+| `NLQ_TEST_POSTGRES_SCHEMA` | schema to walk, default `public` (the tracker's tables normally live in their own schema) |
 | `NLQ_TEST_POSTGRES_SSLROOTCERT` | root certificate; enables `sslmode=verify-full` |
 | `NLQ_TEST_POSTGRES_PORT` | port, default `5432` |
 
 ```powershell
 $env:NLQ_TEST_POSTGRES_HOST='...'; $env:NLQ_TEST_POSTGRES_NAME='...'
 $env:NLQ_TEST_POSTGRES_USER='...'; $env:NLQ_TEST_POSTGRES_PASSWORD='...'
-$env:NLQ_TEST_POSTGRES_SSLROOTCERT='...'
+$env:NLQ_TEST_POSTGRES_SCHEMA='...'; $env:NLQ_TEST_POSTGRES_SSLROOTCERT='...'
 .\.venv3.14\Scripts\python.exe -m pytest tests/test_postgres_walkthrough.py -q
 ```
 
