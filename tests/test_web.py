@@ -32,10 +32,10 @@ from rhosocial.nlq.contracts.connection import (
 from rhosocial.nlq.contracts.execution import ExecutionList, ExecutionView
 from rhosocial.nlq.contracts.principal import PrincipalKey
 from rhosocial.nlq.contracts.query import QueryAnswer
+from rhosocial.nlq.models.module import AsyncNlqStorageModule
 from rhosocial.nlq.services.connections_async import AsyncConnectionService
 from rhosocial.nlq.services.queries_async import AsyncQueryService
 from rhosocial.nlq.storage.cipher import CredentialCipher
-from rhosocial.nlq.storage.module import AsyncNlqStorageModule
 from rhosocial.nlq.web.csrf import CsrfProtector
 from rhosocial.nlq.web.i18n import WebI18n
 from rhosocial.nlq.web.identity import (

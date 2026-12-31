@@ -13,15 +13,15 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from ..contracts.result import QueryResult, ResultRetentionPolicy, RetainedResult
-from ..storage.cipher import CredentialCipher
-from ..storage.module import AsyncNlqStorageModule
-from ..storage.results import (
+from ..models.module import AsyncNlqStorageModule
+from ..models.results import (
     AsyncResultRepository,
     ResultEnvelope,
     ResultPayload,
     ResultReader,
     ResultTimes,
 )
+from ..storage.cipher import CredentialCipher
 
 
 class AsyncResultRetention:

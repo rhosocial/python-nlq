@@ -31,7 +31,7 @@ The P0 slice:
   `services/query_loop*.py`: semantic drafts, linked requests, at most three
   plan-act-observe-repair rounds);
 - connection, named-query and execution storage over activerecord, with the
-  credential sealed by AES-256-GCM (`storage/`);
+  credential sealed by AES-256-GCM (`models/`, `storage/`);
 - connection and query services, sync and async (`services/`);
 - the ten-backend connection registry (lazy backend imports, typed
   `backend_driver_unavailable` errors naming the extra to install);
@@ -39,16 +39,16 @@ The P0 slice:
   `EXPLAIN QUERY PLAN`, PostgreSQL `EXPLAIN (FORMAT JSON)`, a documented
   unsupported answer everywhere else -- never `EXPLAIN ANALYZE`;
 - asynchronous query jobs with per-principal concurrency (and optional daily)
-  quotas, leases and a bounded worker loop (`storage/jobs.py`,
+  quotas, leases and a bounded worker loop (`models/jobs.py`,
   `services/jobs*.py`, `services/job_runner.py`);
 - the semantic layer: suggested entities and fields with a server-side 1:1
   mapping, the human review workflow (`draft -> reviewed -> active`) with
   audit, and the `describe` / `resolve` discovery surfaces
   (`contracts/semantics.py`, `services/suggestions.py`, `services/semantics*.py`,
-  `storage/semantics.py`);
+  `models/semantics.py`);
 - governed result retention (off by default: AES-256-GCM with the execution id
   as AAD, TTL and size bounds) as internal sealed storage
-  (`contracts/result.py`, `services/results*.py`, `storage/results.py`); the
+  (`contracts/result.py`, `services/results*.py`, `models/results.py`); the
   retired delegated/capability-link delivery path is not present;
 - the agentplane REST/MCP surfaces and the manifest (`app/`);
 - the optional Web surface: OIDC login, signed session cookie, CSRF-checked
@@ -69,7 +69,9 @@ src/rhosocial/nlq/
 ├── contracts/          typed plans, schemas, results, connections, executions
 ├── engine/             validation, introspection, expression building, execution
 ├── generation/         question + schema -> validated plan (llm-center)
-├── storage/            activerecord records, schema, migrations, credential cipher
+├── models/             activerecord records, repositories and the storage seam
+│   └── impl/postgres/  DDL named queries, migration history (dialect-bound)
+├── storage/            the AES-256-GCM credential cipher (no database object)
 ├── services/           connection and query services (sync and async twins)
 ├── benchmark/          model comparison: datasets, reference answers, runner, report
 ├── app/                agentplane ActionSpecs, REST/MCP mounting, manifest
@@ -239,6 +241,13 @@ named query -- a function that takes the dialect and returns
 like -- rendered with `to_sql()` and sent through the backend as DDL. A
 statement is a value, so rendering it previews exactly what a run would issue,
 and no DDL is hand-written SQL.
+
+The statements are named queries in `models/impl/postgres/schema.py`; the
+ordered migration list and the history record are in
+`models/impl/postgres/migration.py`. Every named query resolves by dotted path,
+so the backend CLI renders a provisioning step without a connection of its own:
+`python -m rhosocial.activerecord.backend.impl.postgres named-expression
+rhosocial.nlq.models.impl.postgres.schema.create_nlq_connections`.
 
 | Table | Contents |
 |---|---|

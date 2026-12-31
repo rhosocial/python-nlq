@@ -1,4 +1,4 @@
-# src/rhosocial/nlq/storage/semantics.py
+# src/rhosocial/nlq/models/semantics.py
 
 """Persistence of the semantic catalog and its human review workflow.
 

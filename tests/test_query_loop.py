@@ -31,6 +31,8 @@ from rhosocial.nlq.contracts.semantics import (
     SemanticCatalog,
     SuggestionInput,
 )
+from rhosocial.nlq.models.module import AsyncNlqStorageModule, NlqStorageModule
+from rhosocial.nlq.models.records import AsyncNlqExecutionRecord, NlqExecutionRecord
 from rhosocial.nlq.services.connections import ConnectionService
 from rhosocial.nlq.services.connections_async import AsyncConnectionService
 from rhosocial.nlq.services.queries import QueryService
@@ -40,8 +42,6 @@ from rhosocial.nlq.services.query_loop_async import AsyncQueryLoop
 from rhosocial.nlq.services.semantics import SemanticService
 from rhosocial.nlq.services.semantics_async import AsyncSemanticService
 from rhosocial.nlq.storage.cipher import CredentialCipher
-from rhosocial.nlq.storage.module import AsyncNlqStorageModule, NlqStorageModule
-from rhosocial.nlq.storage.records import AsyncNlqExecutionRecord, NlqExecutionRecord
 from support import (
     FakeAsyncProvider,
     FakeClock,

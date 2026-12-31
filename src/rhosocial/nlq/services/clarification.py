@@ -23,7 +23,7 @@ from ..contracts.schema import SchemaSnapshot
 from ..contracts.semantics import ResolveInput, ResolveResult, SemanticCatalog
 from ..generation.draft import DraftPromptBuilder, DraftResponseError, DraftResponseParser
 from ..generation.generator import PlanGenerator
-from ..storage.module import NlqStorageModule
+from ..models.module import NlqStorageModule
 from .clarification_support import DraftAssessor, ValueRequest
 from .connections import ConnectionService
 from .semantic_support import SemanticMapping

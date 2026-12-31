@@ -1,4 +1,4 @@
-﻿# src/rhosocial/nlq/services/queries_async.py
+# src/rhosocial/nlq/services/queries_async.py
 
 """Answering natural-language queries, asynchronously.
 
@@ -49,8 +49,8 @@ from ..engine.results import JsonSafeConverter
 from ..engine.validator import PlanValidator
 from ..generation.generator_async import AsyncPlanGenerator
 from ..generation.parsing import GeneratedPlan, GenerationFacts, PlanGenerationError
-from ..storage.module import AsyncNlqStorageModule
-from ..storage.records import AsyncNlqExecutionRecord, AsyncNlqQueryRecord
+from ..models.module import AsyncNlqStorageModule
+from ..models.records import AsyncNlqExecutionRecord, AsyncNlqQueryRecord
 from .backends import ResolvedConnection
 from .clarification_async import AsyncClarificationService
 from .connections_async import AsyncConnectionService

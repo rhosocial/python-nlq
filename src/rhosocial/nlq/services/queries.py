@@ -1,4 +1,4 @@
-﻿# src/rhosocial/nlq/services/queries.py
+# src/rhosocial/nlq/services/queries.py
 
 """Answering natural-language queries, synchronously.
 
@@ -57,8 +57,8 @@ from ..engine.results import JsonSafeConverter
 from ..engine.validator import PlanValidator
 from ..generation.generator import PlanGenerator
 from ..generation.parsing import GeneratedPlan, GenerationFacts, PlanGenerationError
-from ..storage.module import NlqStorageModule
-from ..storage.records import NlqExecutionRecord, NlqQueryRecord
+from ..models.module import NlqStorageModule
+from ..models.records import NlqExecutionRecord, NlqQueryRecord
 from .backends import ResolvedConnection
 from .clarification import ClarificationService
 from .connections import ConnectionService

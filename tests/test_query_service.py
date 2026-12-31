@@ -1,4 +1,4 @@
-﻿# tests/test_query_service.py
+# tests/test_query_service.py
 
 """Query execution: generation, read-only execution, recording and replay."""
 
@@ -17,13 +17,13 @@ from rhosocial.nlq.contracts.query import (
     QueryDefinition,
     QueryRequest,
 )
+from rhosocial.nlq.models.module import AsyncNlqStorageModule, NlqStorageModule
+from rhosocial.nlq.models.records import AsyncNlqExecutionRecord, NlqExecutionRecord
 from rhosocial.nlq.services.connections import ConnectionService
 from rhosocial.nlq.services.connections_async import AsyncConnectionService
 from rhosocial.nlq.services.queries import QueryService
 from rhosocial.nlq.services.queries_async import AsyncQueryService
 from rhosocial.nlq.storage.cipher import CredentialCipher
-from rhosocial.nlq.storage.module import AsyncNlqStorageModule, NlqStorageModule
-from rhosocial.nlq.storage.records import AsyncNlqExecutionRecord, NlqExecutionRecord
 from support import (
     PRINCIPAL,
     FakeAsyncProvider,

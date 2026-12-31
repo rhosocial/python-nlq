@@ -562,6 +562,7 @@ class WebRoutes:
             params["max_age"] = "0"
         separator = "&" if "?" in base else "?"
         return f"{base}{separator}{urlencode(params)}"
+
     # ---- developer pages ---------------------------------------------------
 
     async def index(self, request: Request) -> Response:

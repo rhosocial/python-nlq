@@ -37,9 +37,9 @@ from ..contracts.errors import (
 )
 from ..contracts.schema import SchemaSnapshot
 from ..engine.introspection import SchemaIntrospector
+from ..models.module import NlqStorageModule
+from ..models.records import NlqConnectionRecord, NlqIntrospectionRecord
 from ..storage.cipher import CredentialCipher
-from ..storage.module import NlqStorageModule
-from ..storage.records import NlqConnectionRecord, NlqIntrospectionRecord
 from .backends import ConnectionBackendFactory, ResolvedConnection
 from .support import ConnectionMapping, SchemaFingerprint
 

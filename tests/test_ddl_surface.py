@@ -19,7 +19,7 @@ import pytest
 import rhosocial.activerecord.base as activerecord_base
 from rhosocial.activerecord.backend.named_expression import resolve_named_expression
 
-from rhosocial.nlq.storage.schema import SCHEMA, NlqDDL
+from rhosocial.nlq.models.impl.postgres.schema import SCHEMA, NlqDDL
 from support import sqlite_dialect
 
 #: This guard, which names the removed symbols on purpose.
@@ -67,7 +67,7 @@ def test_every_named_query_resolves_by_dotted_path() -> None:
         resolved = resolve_named_expression(qualified, dialect)
         assert resolved.to_sql() == NlqDDL.create_statement(dialect, table).to_sql()
     resolved_schema = resolve_named_expression(
-        "rhosocial.nlq.storage.schema.create_nlq_schema", dialect
+        "rhosocial.nlq.models.impl.postgres.schema.create_nlq_schema", dialect
     )
     assert resolved_schema is not None
     assert resolved_schema.schema.name == SCHEMA

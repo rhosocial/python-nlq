@@ -5,7 +5,7 @@
 One catalog version per connection is the unit of publication. The service
 orchestrates three collaborators:
 
-* :class:`~rhosocial.nlq.storage.semantics.SemanticStore` persists rows and
+* :class:`~rhosocial.nlq.models.semantics.SemanticStore` persists rows and
   owns the review state machine (never overwriting non-draft rows);
 * :class:`~rhosocial.nlq.services.suggestions.SuggestionEngine` drafts
   entities and fields from an introspected schema;
@@ -50,8 +50,8 @@ from ..contracts.semantics import (
     SemanticField,
     SuggestionInput,
 )
-from ..storage.module import NlqStorageModule
-from ..storage.semantics import SemanticStore
+from ..models.module import NlqStorageModule
+from ..models.semantics import SemanticStore
 from .connections import ConnectionService
 from .semantic_support import (
     AllowAllSemantics,

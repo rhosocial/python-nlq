@@ -20,8 +20,8 @@ from pydantic import SecretStr
 from rhosocial.activerecord.backend.impl.sqlite.backend import AsyncSQLiteBackend, SQLiteBackend
 from rhosocial.activerecord.backend.impl.sqlite.config import SQLiteConnectionConfig
 
+from rhosocial.nlq.models.module import AsyncNlqStorageModule, NlqStorageModule
 from rhosocial.nlq.storage.cipher import CredentialCipher
-from rhosocial.nlq.storage.module import AsyncNlqStorageModule, NlqStorageModule
 
 #: A valid master key (>= 32 characters) for every test.
 MASTER_KEY_TEXT = "nlq-test-master-key-0123456789abcdef"

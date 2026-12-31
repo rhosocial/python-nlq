@@ -30,11 +30,11 @@ from rhosocial.nlq.contracts.semantics import (
     ReviewInput,
     SuggestionInput,
 )
+from rhosocial.nlq.models.module import AsyncNlqStorageModule
 from rhosocial.nlq.services.connections_async import AsyncConnectionService
 from rhosocial.nlq.services.queries_async import AsyncQueryService
 from rhosocial.nlq.services.semantics_async import AsyncSemanticService
 from rhosocial.nlq.storage.cipher import CredentialCipher
-from rhosocial.nlq.storage.module import AsyncNlqStorageModule
 from support import FakeAsyncProvider, async_chat_service
 
 PRINCIPAL = PrincipalKey(issuer="https://id.example", subject="walkthrough")

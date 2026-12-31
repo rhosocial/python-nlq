@@ -18,7 +18,7 @@ from ..contracts.schema import SchemaSnapshot
 from ..contracts.semantics import ResolveInput, ResolveResult, SemanticCatalog
 from ..generation.draft import DraftPromptBuilder, DraftResponseError, DraftResponseParser
 from ..generation.generator_async import AsyncPlanGenerator
-from ..storage.module import AsyncNlqStorageModule
+from ..models.module import AsyncNlqStorageModule
 from .clarification_support import DraftAssessor, ValueRequest
 from .connections_async import AsyncConnectionService
 from .semantic_support import SemanticMapping

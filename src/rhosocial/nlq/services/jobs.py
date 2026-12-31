@@ -20,9 +20,9 @@ from typing import Any
 
 from ..contracts.job import JobLimits, JobSubmission, JobView
 from ..contracts.principal import PrincipalKey
+from ..models.jobs import DEFAULT_JOB_LEASE_SECONDS, JobRepository
+from ..models.module import NlqStorageModule
 from ..storage.cipher import CredentialCipher
-from ..storage.jobs import DEFAULT_JOB_LEASE_SECONDS, JobRepository
-from ..storage.module import NlqStorageModule
 from .connections import ConnectionService
 from .support import JobContentPolicy, JobContentSealer, JobMapping
 

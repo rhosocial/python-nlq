@@ -1,4 +1,4 @@
-# src/rhosocial/nlq/storage/module.py
+# src/rhosocial/nlq/models/module.py
 
 """The storage seam: one connection pool per process, one connection per scope.
 
@@ -18,8 +18,8 @@ from typing import Any
 
 from rhosocial.activerecord.connection.pool import AsyncBackendPool, BackendPool, PoolConfig
 
-from .migrations import AsyncNlqMigrator, NlqMigrator
-from .schema import SCHEMA, AsyncNlqSchema, NlqSchema
+from .impl.postgres.migration import AsyncNlqMigrator, NlqMigrator
+from .impl.postgres.schema import SCHEMA, AsyncNlqSchema, NlqSchema
 
 #: How long a caller waits for a pooled connection before failing.
 DEFAULT_ACQUIRE_TIMEOUT_SECONDS = 30.0

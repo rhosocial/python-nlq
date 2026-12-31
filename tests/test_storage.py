@@ -1,4 +1,4 @@
-﻿# tests/test_storage.py
+# tests/test_storage.py
 
 """Storage: credential sealing, provisioning, migrations and immutability."""
 
@@ -9,15 +9,15 @@ from pydantic import SecretStr
 from rhosocial.activerecord.backend.errors import DatabaseError
 
 from rhosocial.nlq.contracts.errors import CredentialCipherUnavailableError, NlqError
-from rhosocial.nlq.storage.cipher import CredentialCipher
-from rhosocial.nlq.storage.module import AsyncNlqStorageModule, NlqStorageModule
-from rhosocial.nlq.storage.records import (
+from rhosocial.nlq.models.impl.postgres.schema import NlqDDL, NlqSchema, NlqTables
+from rhosocial.nlq.models.module import AsyncNlqStorageModule, NlqStorageModule
+from rhosocial.nlq.models.records import (
     AsyncNlqConnectionRecord,
     AsyncNlqExecutionRecord,
     NlqConnectionRecord,
     NlqExecutionRecord,
 )
-from rhosocial.nlq.storage.schema import NlqDDL, NlqSchema, NlqTables
+from rhosocial.nlq.storage.cipher import CredentialCipher
 from support import sqlite_dialect
 
 

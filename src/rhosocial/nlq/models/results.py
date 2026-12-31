@@ -1,4 +1,4 @@
-# src/rhosocial/nlq/storage/results.py
+# src/rhosocial/nlq/models/results.py
 
 """Persistence of governed result retention.
 
@@ -20,7 +20,7 @@ from typing import Any
 
 from ..contracts.errors import StorageUnavailableError
 from ..contracts.result import QueryResult, RetainedResult
-from .cipher import CredentialCipher
+from ..storage.cipher import CredentialCipher
 from .module import AsyncNlqStorageModule, NlqStorageModule
 from .records import AsyncNlqResultRecord, NlqResultRecord
 
