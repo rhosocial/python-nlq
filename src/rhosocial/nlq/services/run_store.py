@@ -569,6 +569,14 @@ class RunRows:
     driver the JSON *text* those columns hold, on every commit. It is the same
     text the column stores on either backend, and the field still declares the
     JSON adapter for the insert and read paths.
+
+    This is a **workaround for a framework defect, reported to
+    ``rhosocial-activerecord``**: ``update_all`` is the one write path that does
+    not run the model's field adapters, so the same column is written in two
+    different shapes depending on how the row was saved. Delete
+    ``JSON_ARRAY_COLUMNS`` and :meth:`json_text` once ``update_all`` applies
+    field adapters like ``save()`` does; until then every commit must pass the
+    text.
     """
 
     #: The JSON columns that hold a list; committed as JSON text, never as a list.
@@ -632,7 +640,12 @@ class RunRows:
 
     @classmethod
     def json_text(cls, value: Any) -> str:
-        """One JSON-array column's value as the text a bulk update binds."""
+        """One JSON-array column's value as the text a bulk update binds.
+
+        Needed only because ``update_all`` does not run the field adapters
+        (framework defect, reported to ``rhosocial-activerecord``); remove it
+        together with ``JSON_ARRAY_COLUMNS`` when that changes.
+        """
         return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
 
     @classmethod

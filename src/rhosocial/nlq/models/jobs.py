@@ -34,6 +34,7 @@ from ..contracts.errors import (
 )
 from ..contracts.job import JobLimits
 from ..contracts.principal import PrincipalKey
+from .impl.postgres.schema import NlqObjects
 from .module import AsyncNlqStorageModule, NlqStorageModule
 from .records import (
     AsyncNlqJobLimitRecord,
@@ -82,10 +83,18 @@ class JobStatements:
 
     Table and column names are constants of this class; only values are bound,
     through the dialect's own placeholder so the statement runs unchanged on
-    every backend.
+    every backend. The table is spelled by the typed object (:meth:`jobs_table`),
+    so these statements address ``nlq.<table>`` like every other statement of
+    this application and never a bare name resolved by a session ``search_path``.
     """
 
     JOBS = "nlq_jobs"
+
+    @classmethod
+    def jobs_table(cls, dialect: Any) -> str:
+        """The job table as *dialect* spells it: schema-qualified, never bare."""
+        rendered: tuple[str, tuple[Any, ...]] = NlqObjects.table(dialect, cls.JOBS).to_sql()
+        return rendered[0]
 
     @classmethod
     def claim(
@@ -97,7 +106,7 @@ class JobStatements:
         now: datetime,
     ) -> tuple[str, tuple[Any, ...]]:
         sql = (
-            f'UPDATE "{cls.JOBS}" SET "state" = {dialect.p(0)}, '
+            f'UPDATE {cls.jobs_table(dialect)} SET "state" = {dialect.p(0)}, '
             f'"lease_until" = {dialect.p(1)}, "started_at" = {dialect.p(2)} '
             f'WHERE "id" = {dialect.p(3)} AND "state" = {dialect.p(4)}'
         )
@@ -117,7 +126,7 @@ class JobStatements:
         now: datetime,
     ) -> tuple[str, tuple[Any, ...]]:
         sql = (
-            f'UPDATE "{cls.JOBS}" SET "state" = {dialect.p(0)}, '
+            f'UPDATE {cls.jobs_table(dialect)} SET "state" = {dialect.p(0)}, '
             f'"execution_id" = {dialect.p(1)}, "error_code" = {dialect.p(2)}, '
             f'"finished_at" = {dialect.p(3)}, '
             f'"estimated_rows" = COALESCE({dialect.p(4)}, "estimated_rows"), '
@@ -145,8 +154,8 @@ class JobStatements:
         now: datetime,
     ) -> tuple[str, tuple[Any, ...]]:
         sql = (
-            f'UPDATE "{cls.JOBS}" SET "state" = {dialect.p(0)}, "lease_until" = NULL, '
-            f'"finished_at" = {dialect.p(1)} '
+            f'UPDATE {cls.jobs_table(dialect)} SET "state" = {dialect.p(0)}, '
+            f'"lease_until" = NULL, "finished_at" = {dialect.p(1)} '
             f'WHERE "id" = {dialect.p(2)} AND "state" IN ({dialect.p(3)}, {dialect.p(4)})'
         )
         return sql, ("cancelled", now, job_id, "queued", "running")
@@ -159,7 +168,8 @@ class JobStatements:
         now: datetime,
     ) -> tuple[str, tuple[Any, ...]]:
         sql = (
-            f'UPDATE "{cls.JOBS}" SET "state" = {dialect.p(0)}, "lease_until" = {dialect.p(1)}, '
+            f'UPDATE {cls.jobs_table(dialect)} SET "state" = {dialect.p(0)}, '
+            f'"lease_until" = {dialect.p(1)}, '
             f'"finished_at" = {dialect.p(2)}, "error_code" = {dialect.p(3)} '
             f'WHERE "state" = {dialect.p(4)} AND "lease_until" IS NOT NULL '
             f'AND "lease_until" < {dialect.p(5)}'

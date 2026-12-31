@@ -2,10 +2,17 @@
 
 """Schema provisioning for the ``nlq`` operational state.
 
-The models declare no schema of their own: a PostgreSQL deployment pins
-``search_path=nlq,public`` on the connection, so unqualified DDL lands in the
-application schema. SQLite ignores the schema entirely, which is what makes the
-same models testable locally.
+Every statement here is **schema-qualified**: a table is ``nlq.<table>``, an
+index is ``nlq.<index>`` and a drop or alter names the same schema as the create
+that made it. Placement is one rule, stated in
+:mod:`rhosocial.nlq.models.placement` and read by the record twins, by these
+named queries and by the migrator alike -- so a fresh create and a migration can
+never disagree about where a table is. Nothing relies on a session
+``search_path``: a statement resolves its objects itself.
+
+SQLite declares no schema namespace, so on that dialect names stay unqualified
+(the capability question lives in :class:`NlqObjects`); that is what makes the
+same models and the same statements testable locally.
 
 :class:`NlqTables` is pure data shared by both tracks -- the table groups, the
 index declarations and the migration-added columns.
@@ -69,6 +76,7 @@ from rhosocial.activerecord.backend.options import ExecutionOptions
 from rhosocial.activerecord.backend.schema import StatementType
 from rhosocial.activerecord.backend.suggestion import column_parts
 
+from ...placement import NlqSchemaPlacement
 from ...records import (
     AsyncNlqConnectionRecord,
     AsyncNlqExecutionRecord,
@@ -103,7 +111,11 @@ from ...runs import (
 )
 
 #: PostgreSQL schema holding every operational table.
-SCHEMA = "nlq"
+#:
+#: Stated once, in :class:`NlqSchemaPlacement`; this name is the module's
+#: re-export of it for the provisioning and migration entry points, never a
+#: second literal.
+SCHEMA = NlqSchemaPlacement.SCHEMA
 
 #: Money columns: exact decimal, never float -- 18 digits, 6 fractional.
 MONEY_PRECISION = 18
@@ -376,6 +388,27 @@ class NlqColumns:
         )
 
 
+class NlqObjects:
+    """The named objects the statements are built on, placed by one rule.
+
+    Every table, index and drop in this module names its object through here,
+    so the schema is decided once per statement and an index always carries the
+    schema of the table it serves. Qualification is the typed slot
+    (``schema_name=``) of :class:`Table` / :class:`Index`, never text glued onto
+    a name.
+    """
+
+    @staticmethod
+    def table(dialect: Any, name: str) -> Table:
+        """One of this application's tables, in the application schema."""
+        return Table(dialect, name, schema_name=NlqSchemaPlacement.qualified_for(dialect))
+
+    @staticmethod
+    def index(dialect: Any, name: str) -> IndexObject:
+        """One of this application's indexes, in the application schema."""
+        return IndexObject(dialect, name, schema_name=NlqSchemaPlacement.qualified_for(dialect))
+
+
 # ---- named queries -----------------------------------------------------------
 #
 # One function per statement, dialect first, one typed expression out. These are
@@ -400,7 +433,7 @@ def create_nlq_connections(dialect: Any, *, if_not_exists: bool = True) -> Creat
     """The ``CREATE TABLE`` for ``nlq_connections``."""
     return CreateTableStatement(
         dialect,
-        Table(dialect, "nlq_connections"),
+        NlqObjects.table(dialect, "nlq_connections"),
         [
             NlqColumns.stamp(dialect, "created_at"),
             NlqColumns.stamp(dialect, "updated_at"),
@@ -424,7 +457,7 @@ def create_nlq_queries(dialect: Any, *, if_not_exists: bool = True) -> CreateTab
     """The ``CREATE TABLE`` for ``nlq_queries``."""
     return CreateTableStatement(
         dialect,
-        Table(dialect, "nlq_queries"),
+        NlqObjects.table(dialect, "nlq_queries"),
         [
             NlqColumns.stamp(dialect, "created_at"),
             NlqColumns.stamp(dialect, "updated_at"),
@@ -445,7 +478,7 @@ def create_nlq_introspection(dialect: Any, *, if_not_exists: bool = True) -> Cre
     """The ``CREATE TABLE`` for ``nlq_introspection``."""
     return CreateTableStatement(
         dialect,
-        Table(dialect, "nlq_introspection"),
+        NlqObjects.table(dialect, "nlq_introspection"),
         [
             NlqColumns.key(dialect, "connection_id"),
             NlqColumns.string(dialect, "fingerprint", 64),
@@ -460,7 +493,7 @@ def create_nlq_executions(dialect: Any, *, if_not_exists: bool = True) -> Create
     """The ``CREATE TABLE`` for ``nlq_executions``."""
     return CreateTableStatement(
         dialect,
-        Table(dialect, "nlq_executions"),
+        NlqObjects.table(dialect, "nlq_executions"),
         [
             NlqColumns.integer(dialect, "connection_id"),
             NlqColumns.integer(dialect, "query_id", nullable=True),
@@ -498,7 +531,7 @@ def create_nlq_jobs(dialect: Any, *, if_not_exists: bool = True) -> CreateTableS
     """The ``CREATE TABLE`` for ``nlq_jobs``."""
     return CreateTableStatement(
         dialect,
-        Table(dialect, "nlq_jobs"),
+        NlqObjects.table(dialect, "nlq_jobs"),
         [
             NlqColumns.integer(dialect, "execution_id", nullable=True),
             NlqColumns.string(dialect, "principal_issuer", 200),
@@ -526,7 +559,7 @@ def create_nlq_job_limits(dialect: Any, *, if_not_exists: bool = True) -> Create
     """The ``CREATE TABLE`` for ``nlq_job_limits``."""
     return CreateTableStatement(
         dialect,
-        Table(dialect, "nlq_job_limits"),
+        NlqObjects.table(dialect, "nlq_job_limits"),
         [
             NlqColumns.string(dialect, "principal_issuer", 200),
             NlqColumns.string(dialect, "principal_subject", 200),
@@ -546,7 +579,7 @@ def create_nlq_schema_migrations(
     """The ``CREATE TABLE`` for the migration history ``nlq_schema_migrations``."""
     return CreateTableStatement(
         dialect,
-        Table(dialect, "nlq_schema_migrations"),
+        NlqObjects.table(dialect, "nlq_schema_migrations"),
         [
             NlqColumns.key(dialect, "version"),
             NlqColumns.string(dialect, "name", 200),
@@ -562,7 +595,7 @@ def create_nlq_semantic_entities(
     """The ``CREATE TABLE`` for ``nlq_semantic_entities``."""
     return CreateTableStatement(
         dialect,
-        Table(dialect, "nlq_semantic_entities"),
+        NlqObjects.table(dialect, "nlq_semantic_entities"),
         [
             NlqColumns.stamp(dialect, "created_at"),
             NlqColumns.stamp(dialect, "updated_at"),
@@ -585,7 +618,7 @@ def create_nlq_semantic_fields(dialect: Any, *, if_not_exists: bool = True) -> C
     """The ``CREATE TABLE`` for ``nlq_semantic_fields``."""
     return CreateTableStatement(
         dialect,
-        Table(dialect, "nlq_semantic_fields"),
+        NlqObjects.table(dialect, "nlq_semantic_fields"),
         [
             NlqColumns.stamp(dialect, "created_at"),
             NlqColumns.stamp(dialect, "updated_at"),
@@ -619,7 +652,7 @@ def create_nlq_semantic_relations(
     """The ``CREATE TABLE`` for ``nlq_semantic_relations``."""
     return CreateTableStatement(
         dialect,
-        Table(dialect, "nlq_semantic_relations"),
+        NlqObjects.table(dialect, "nlq_semantic_relations"),
         [
             NlqColumns.stamp(dialect, "created_at"),
             NlqColumns.stamp(dialect, "updated_at"),
@@ -645,7 +678,7 @@ def create_nlq_semantic_reviews(
     """The ``CREATE TABLE`` for ``nlq_semantic_reviews``."""
     return CreateTableStatement(
         dialect,
-        Table(dialect, "nlq_semantic_reviews"),
+        NlqObjects.table(dialect, "nlq_semantic_reviews"),
         [
             NlqColumns.stamp(dialect, "created_at"),
             NlqColumns.stamp(dialect, "updated_at"),
@@ -672,7 +705,7 @@ def create_nlq_results(dialect: Any, *, if_not_exists: bool = True) -> CreateTab
     """The ``CREATE TABLE`` for ``nlq_results``."""
     return CreateTableStatement(
         dialect,
-        Table(dialect, "nlq_results"),
+        NlqObjects.table(dialect, "nlq_results"),
         [
             NlqColumns.integer(dialect, "execution_id"),
             NlqColumns.text(dialect, "envelope"),
@@ -695,7 +728,7 @@ def create_nlq_task_runs(dialect: Any, *, if_not_exists: bool = True) -> CreateT
     """
     return CreateTableStatement(
         dialect,
-        Table(dialect, "nlq_task_runs"),
+        NlqObjects.table(dialect, "nlq_task_runs"),
         [
             NlqColumns.text_key(dialect, "run_id", 36),
             NlqColumns.string(dialect, "agent_id", 200),
@@ -739,7 +772,7 @@ def create_nlq_task_run_events(dialect: Any, *, if_not_exists: bool = True) -> C
     """
     return CreateTableStatement(
         dialect,
-        Table(dialect, "nlq_task_run_events"),
+        NlqObjects.table(dialect, "nlq_task_run_events"),
         [
             NlqColumns.string(dialect, "run_id", 36),
             NlqColumns.integer(dialect, "seq"),
@@ -754,14 +787,14 @@ def create_nlq_task_run_events(dialect: Any, *, if_not_exists: bool = True) -> C
 
 def drop_nlq_table(dialect: Any, *, table: str, if_exists: bool = True) -> DropTableStatement:
     """The ``DROP TABLE`` for one of the tables this application owns."""
-    return DropTableStatement(dialect, Table(dialect, table), if_exists=if_exists)
+    return DropTableStatement(dialect, NlqObjects.table(dialect, table), if_exists=if_exists)
 
 
 def add_nlq_executions_rounds(dialect: Any) -> AlterTableStatement:
     """``ALTER TABLE nlq_executions ADD COLUMN rounds`` (migration 4)."""
     return AlterTableStatement(
         dialect,
-        Table(dialect, "nlq_executions"),
+        NlqObjects.table(dialect, "nlq_executions"),
         AddColumnAction(dialect, column=NlqColumns.integer(dialect, "rounds", default=0)),
     )
 
@@ -770,8 +803,22 @@ def add_nlq_executions_trace(dialect: Any) -> AlterTableStatement:
     """``ALTER TABLE nlq_executions ADD COLUMN trace`` (migration 4)."""
     return AlterTableStatement(
         dialect,
-        Table(dialect, "nlq_executions"),
+        NlqObjects.table(dialect, "nlq_executions"),
         AddColumnAction(dialect, column=NlqColumns.json(dialect, "trace", default="{}")),
+    )
+
+
+def add_nlq_task_runs_annotations(dialect: Any) -> AlterTableStatement:
+    """``ALTER TABLE nlq_task_runs ADD COLUMN annotations`` (migration 7).
+
+    Nullable: the framework's annotation container is optional on a run, and a
+    row written before the column existed has no value to invent. Adding a
+    nullable column to a populated table needs no backfill.
+    """
+    return AlterTableStatement(
+        dialect,
+        NlqObjects.table(dialect, "nlq_task_runs"),
+        AddColumnAction(dialect, column=NlqColumns.json(dialect, "annotations", nullable=True)),
     )
 
 
@@ -786,13 +833,15 @@ def create_nlq_index(
 ) -> CreateIndexStatement:
     """One ``CREATE INDEX``; ``columns`` is the comma-separated column list.
 
-    Indexes stay idempotent (``IF NOT EXISTS``) because provisioning and every
-    migration step ask for them again; a repeated run adds nothing.
+    The index and the table it serves both carry the application schema, so the
+    index lives in the same namespace as the table that owns it. Indexes stay
+    idempotent (``IF NOT EXISTS``) because provisioning and every migration step
+    ask for them again; a repeated run adds nothing.
     """
     return CreateIndexStatement(
         dialect,
-        index=IndexObject(dialect, name),
-        table=Table(dialect, table),
+        index=NlqObjects.index(dialect, name),
+        table=NlqObjects.table(dialect, table),
         columns=[column.strip() for column in columns.split(",") if column.strip()],
         unique=unique,
         if_not_exists=if_not_exists,
@@ -834,6 +883,7 @@ class NlqDDL:
             {
                 ("nlq_executions", "rounds"): add_nlq_executions_rounds,
                 ("nlq_executions", "trace"): add_nlq_executions_trace,
+                ("nlq_task_runs", "annotations"): add_nlq_task_runs_annotations,
             }
         )
     )

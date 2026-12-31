@@ -16,6 +16,7 @@ from .migration import (
     NlqMigration,
     NlqMigrations,
     NlqMigrator,
+    SchemaPlacementError,
 )
 from .schema import (
     SCHEMA,
@@ -24,6 +25,7 @@ from .schema import (
     Index,
     NlqColumns,
     NlqDDL,
+    NlqObjects,
     NlqSchema,
     NlqStatementRunner,
     NlqTables,
@@ -41,7 +43,9 @@ __all__ = [
     "NlqMigration",
     "NlqMigrations",
     "NlqMigrator",
+    "NlqObjects",
     "NlqSchema",
     "NlqStatementRunner",
     "NlqTables",
+    "SchemaPlacementError",
 ]

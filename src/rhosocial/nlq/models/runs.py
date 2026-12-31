@@ -41,6 +41,8 @@ from rhosocial.activerecord.base import (
 )
 from rhosocial.activerecord.model import ActiveRecord, AsyncActiveRecord
 
+from .placement import NlqSchemaBoundRecord
+
 #: ``run_id`` is the framework's UUID, kept in text form (``str(uuid)``).
 RUN_ID_LENGTH = 36
 #: Agent and task-type identifiers, subject addresses and the project name.
@@ -111,9 +113,13 @@ class _RunFields:
     annotations: Annotated[dict[str, Any] | None, UseSqlType(JsonType())] = None
     wait: Annotated[dict[str, Any] | None, UseSqlType(JsonType())] = None
     #: The run's artifact references. A JSON *array*, so the field declares the
-    #: JSON adapter: a bare ``list`` annotation would be routed to a driver's
-    #: array adapter by the framework's suggestion table, and an array literal
-    #: is not JSON.
+    #: JSON adapter -- and that declaration is a workaround, reported to
+    #: ``rhosocial-activerecord``, not the shape this field should need: a bare
+    #: ``list`` annotation is routed to a driver's array adapter by the
+    #: framework's suggestion table, and an array literal is not JSON. Remove the
+    #: ``UseAdapter`` once the framework selects the JSON adapter for a JSON-typed
+    #: list field. The *write* half of the same defect is worked around in
+    #: ``RunRows.json_text`` (``update_all`` binds values without field adapters).
     artifacts: Annotated[
         list[dict[str, Any]],
         UseSqlType(JsonType()),
@@ -148,7 +154,7 @@ class _RunEventFields:
 # ---- synchronous twins -------------------------------------------------------
 
 
-class NlqTaskRunRecord(_RunFields, ActiveRecord):
+class NlqTaskRunRecord(NlqSchemaBoundRecord, _RunFields, ActiveRecord):
     """One task-space run, synchronous twin."""
 
     __table_name__ = "nlq_task_runs"
@@ -161,7 +167,7 @@ class NlqTaskRunRecord(_RunFields, ActiveRecord):
         return cls.__table_name__
 
 
-class NlqTaskRunEventRecord(_RunEventFields, ActiveRecord):
+class NlqTaskRunEventRecord(NlqSchemaBoundRecord, _RunEventFields, ActiveRecord):
     """One task-space run event, synchronous twin."""
 
     __table_name__ = "nlq_task_run_events"
@@ -181,7 +187,7 @@ class NlqTaskRunEventRecord(_RunEventFields, ActiveRecord):
 # ---- asynchronous twins ------------------------------------------------------
 
 
-class AsyncNlqTaskRunRecord(_RunFields, AsyncActiveRecord):
+class AsyncNlqTaskRunRecord(NlqSchemaBoundRecord, _RunFields, AsyncActiveRecord):
     """One task-space run, asynchronous twin."""
 
     __table_name__ = "nlq_task_runs"
@@ -194,7 +200,7 @@ class AsyncNlqTaskRunRecord(_RunFields, AsyncActiveRecord):
         return cls.__table_name__
 
 
-class AsyncNlqTaskRunEventRecord(_RunEventFields, AsyncActiveRecord):
+class AsyncNlqTaskRunEventRecord(NlqSchemaBoundRecord, _RunEventFields, AsyncActiveRecord):
     """One task-space run event, asynchronous twin."""
 
     __table_name__ = "nlq_task_run_events"

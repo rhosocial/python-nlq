@@ -14,6 +14,45 @@ statements the backend renders. A fresh database gets
 the columns from the table's ``CREATE``; on an existing one the step adds them
 after an introspection check, so a repeated run adds nothing.
 
+**Placement.** Every table this application owns lives in the ``nlq`` schema
+(:mod:`rhosocial.nlq.models.placement` is the one declaration of it), and
+migration 8 states that rule. A database migrated before it existed may still
+hold its tables in ``public`` -- the placement used to depend on a session
+``search_path`` and produced ``public.nlq_*``. Such a database is **not**
+patched by this runner: :meth:`NlqMigrator.check_placement` reads where the
+tables actually are and refuses before any DDL, rather than creating a second,
+empty set beside the populated one and leaving the old rows unread. The
+deployment path is one metadata-only statement per table, run by an operator
+(PostgreSQL moves the table's indexes and constraints with it; no row is read,
+rewritten or deleted)::
+
+    ALTER TABLE public.nlq_connections         SET SCHEMA nlq;
+    ALTER TABLE public.nlq_queries             SET SCHEMA nlq;
+    ALTER TABLE public.nlq_introspection       SET SCHEMA nlq;
+    ALTER TABLE public.nlq_executions          SET SCHEMA nlq;
+    ALTER TABLE public.nlq_jobs                SET SCHEMA nlq;
+    ALTER TABLE public.nlq_job_limits          SET SCHEMA nlq;
+    ALTER TABLE public.nlq_schema_migrations   SET SCHEMA nlq;
+    ALTER TABLE public.nlq_semantic_entities   SET SCHEMA nlq;
+    ALTER TABLE public.nlq_semantic_fields     SET SCHEMA nlq;
+    ALTER TABLE public.nlq_semantic_relations  SET SCHEMA nlq;
+    ALTER TABLE public.nlq_semantic_reviews    SET SCHEMA nlq;
+    ALTER TABLE public.nlq_results             SET SCHEMA nlq;
+    ALTER TABLE public.nlq_task_runs           SET SCHEMA nlq;
+    ALTER TABLE public.nlq_task_run_events     SET SCHEMA nlq;
+
+It is stated here, as the operator's command, and deliberately **not** as a
+step the runner applies: the expression layer has no ``ALTER TABLE ... SET
+SCHEMA`` action, and a step would have to glue SQL text together to reach it --
+the one thing this project's DDL path does not do. Run the statements for the
+tables the refusal names, then run the migrations again; the placement step then
+finds nothing left in ``public`` and is a no-op.
+
+The migrator also creates the namespace itself (``CREATE SCHEMA IF NOT
+EXISTS``), placed before the history table: every statement is qualified with
+``nlq``, so a migration run on a database that was never provisioned must make
+the namespace exist rather than assume a session setting did.
+
 The synchronous and asynchronous migrators are twins with identical method
 names; the migration list itself is pure data shared by both.
 """
@@ -24,6 +63,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any
 
+from ...placement import NlqSchemaPlacement
 from ...records import AsyncNlqSchemaMigrationRecord, NlqSchemaMigrationRecord
 from .schema import (
     SCHEMA,
@@ -39,6 +79,29 @@ from .schema import (
 AddedColumn = tuple[str, str]
 
 
+class SchemaPlacementError(RuntimeError):
+    """A database still holds this application's tables outside the ``nlq`` schema.
+
+    A deployment refusal, raised by the migrator and never on a request path: it
+    names the misplaced tables and spells the operator command that moves them,
+    so a person can act on it without reading this module. Nothing is created,
+    moved or dropped on the way to this refusal.
+    """
+
+    def __init__(self, tables: tuple[str, ...], *, schema: str, misplaced: str) -> None:
+        self.tables = tables
+        self.schema = schema
+        self.misplaced = misplaced
+        commands = "\n".join(
+            f"ALTER TABLE {misplaced}.{table} SET SCHEMA {schema};" for table in tables
+        )
+        super().__init__(
+            f"these tables are in the {misplaced!r} schema instead of {schema!r}: "
+            f"{', '.join(tables)}. A table is moved, never recreated -- run this once "
+            f"per table, then migrate again:\n{commands}"
+        )
+
+
 @dataclass(frozen=True)
 class NlqMigration:
     """One append-only schema step.
@@ -47,15 +110,23 @@ class NlqMigration:
     exists; the migrator answers them from the table's named query, so the
     column topologies cannot drift. A fresh database gets them from the table's
     ``CREATE`` and the step finds them already present.
+
+    ``check_placement`` marks the step that states where the tables live; its
+    check runs before any DDL, so a database whose tables sit elsewhere is
+    refused instead of being given a second, empty set.
     """
 
     version: int
     name: str
     add_columns: tuple[AddedColumn, ...] = ()
+    check_placement: bool = False
 
 
 class NlqMigrations:
     """The ordered migration list, shared by both tracks."""
+
+    #: The schema the tables used to land in, and the one they must leave.
+    MISPLACED_SCHEMA = "public"
 
     MIGRATIONS: tuple[NlqMigration, ...] = (
         NlqMigration(
@@ -88,6 +159,11 @@ class NlqMigrations:
             name="application run annotations on task-space runs",
             add_columns=(("nlq_task_runs", "annotations"),),
         ),
+        NlqMigration(
+            version=8,
+            name="placement: every table lives in the nlq schema, never in public",
+            check_placement=True,
+        ),
     )
 
     @classmethod
@@ -97,6 +173,18 @@ class NlqMigrations:
     @classmethod
     def pending(cls, applied: set[int]) -> tuple[NlqMigration, ...]:
         return tuple(migration for migration in cls.MIGRATIONS if migration.version not in applied)
+
+    @classmethod
+    def placement(cls) -> NlqMigration:
+        """The step that states where the tables live.
+
+        Exactly one step carries the rule, so the migrator asks for it by
+        meaning rather than by version number.
+        """
+        for migration in cls.MIGRATIONS:
+            if migration.check_placement:
+                return migration
+        raise RuntimeError("no migration states the placement rule")
 
 
 class NlqMigrator:
@@ -116,6 +204,43 @@ class NlqMigrator:
 
     def latest_version(self) -> int:
         return NlqMigrations.latest_version()
+
+    def ensure_schema(self) -> None:
+        """Create the application schema when this engine has namespaces.
+
+        The tables are qualified with ``nlq``, so the namespace has to exist
+        before the first ``CREATE TABLE``. ``CREATE SCHEMA IF NOT EXISTS`` is
+        idempotent, and an engine without namespaces (SQLite) or a module bound
+        to no schema has nothing to create.
+        """
+        if self._schema is None or NlqSchemaPlacement.qualified_for(self._backend.dialect) is None:
+            return
+        NlqSchema.create_schema(self._backend, self._schema)
+
+    def check_placement(self, migration: NlqMigration) -> None:
+        """Refuse a database whose tables sit outside the application schema.
+
+        The step that states placement is checked, never applied with DDL: it
+        only names the rule. A fresh database has nothing in ``public`` and this
+        is a no-op; a database migrated before the rule was stated has its tables
+        there, and the refusal names them and the operator's ``ALTER TABLE ...
+        SET SCHEMA`` command instead of creating a second, empty set beside them
+        (see the module docstring). An engine with no schema namespace (SQLite)
+        has nothing to check.
+        """
+        if not migration.check_placement:
+            return
+        if self._schema is None or NlqSchemaPlacement.qualified_for(self._backend.dialect) is None:
+            return
+        misplaced = tuple(
+            table
+            for table in NlqTables.table_names()
+            if self._backend.introspector.table_exists(table, schema=NlqMigrations.MISPLACED_SCHEMA)
+        )
+        if misplaced:
+            raise SchemaPlacementError(
+                misplaced, schema=self._schema, misplaced=NlqMigrations.MISPLACED_SCHEMA
+            )
 
     def ensure_history(self) -> None:
         """Create the history table when this database has never migrated."""
@@ -137,6 +262,10 @@ class NlqMigrator:
 
     def migrate(self) -> tuple[int, ...]:
         """Apply every pending migration in order; return the versions applied."""
+        # Placement is checked before anything is created or added: a database
+        # whose tables sit elsewhere must not gain a second, empty set.
+        self.check_placement(NlqMigrations.placement())
+        self.ensure_schema()
         applied = self.applied_versions()
         applied_now: list[int] = []
         for migration in self.pending(applied):
@@ -151,6 +280,7 @@ class NlqMigrator:
 
     def apply(self, migration: NlqMigration) -> None:
         """Provision the step's tables (if absent), columns and indexes."""
+        self.check_placement(migration)
         runner = NlqStatementRunner(self._backend)
         for model in NlqTables.MODELS:
             if not self._backend.introspector.table_exists(model.table_name(), schema=self._schema):
@@ -187,6 +317,34 @@ class AsyncNlqMigrator:
     def latest_version(self) -> int:
         return NlqMigrations.latest_version()
 
+    async def ensure_schema(self) -> None:
+        """Create the application schema when this engine has namespaces."""
+        if self._schema is None or NlqSchemaPlacement.qualified_for(self._backend.dialect) is None:
+            return
+        await AsyncNlqSchema.create_schema(self._backend, self._schema)
+
+    async def check_placement(self, migration: NlqMigration) -> None:
+        """Refuse a database whose tables sit outside the application schema.
+
+        The asynchronous twin of :meth:`NlqMigrator.check_placement`: the rule,
+        the introspection and the refusal are the same, so a deployment cannot
+        disagree with itself depending on which track migrated it.
+        """
+        if not migration.check_placement:
+            return
+        if self._schema is None or NlqSchemaPlacement.qualified_for(self._backend.dialect) is None:
+            return
+        misplaced: list[str] = []
+        for table in NlqTables.table_names():
+            if await self._backend.introspector.table_exists(
+                table, schema=NlqMigrations.MISPLACED_SCHEMA
+            ):
+                misplaced.append(table)
+        if misplaced:
+            raise SchemaPlacementError(
+                tuple(misplaced), schema=self._schema, misplaced=NlqMigrations.MISPLACED_SCHEMA
+            )
+
     async def ensure_history(self) -> None:
         """Create the history table when this database has never migrated."""
         record = AsyncNlqSchemaMigrationRecord
@@ -210,6 +368,10 @@ class AsyncNlqMigrator:
 
     async def migrate(self) -> tuple[int, ...]:
         """Apply every pending migration in order; return the versions applied."""
+        # Placement is checked before anything is created or added, exactly as
+        # on the synchronous track.
+        await self.check_placement(NlqMigrations.placement())
+        await self.ensure_schema()
         applied = await self.applied_versions()
         applied_now: list[int] = []
         for migration in self.pending(applied):
@@ -224,6 +386,7 @@ class AsyncNlqMigrator:
 
     async def apply(self, migration: NlqMigration) -> None:
         """Provision the step's tables (if absent), columns and indexes."""
+        await self.check_placement(migration)
         runner = AsyncNlqStatementRunner(self._backend)
         for model in NlqTables.ASYNC_MODELS:
             exists = await self._backend.introspector.table_exists(

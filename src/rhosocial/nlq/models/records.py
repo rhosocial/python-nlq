@@ -43,6 +43,7 @@ from rhosocial.activerecord.field import DefaultTimestampMixin, UtcTimestampMixi
 from rhosocial.activerecord.model import ActiveRecord, AsyncActiveRecord
 
 from ..contracts.errors import NlqError
+from .placement import NlqSchemaBoundRecord
 
 #: Money columns: exact decimal, never float.
 MONEY = DecimalType(precision=18, scale=6)
@@ -195,12 +196,22 @@ class _SemanticFieldFields:
     description: Annotated[str, UseSqlType(TextType())] = ""
     kind: Annotated[str, UseSqlType(VarCharType(length=16))] = "dimension"
     value_type: Annotated[str, UseSqlType(VarCharType(length=16))] = "text"
+    #: Framework defect workaround, reported to ``rhosocial-activerecord`` and to
+    #: be removed once it is fixed there: a field annotated ``list`` is routed to
+    #: the backend's **array** adapter by its Python type alone, and the declared
+    #: ``UseSqlType(JsonType())`` never enters that choice -- so a JSON column
+    #: holding a list would be written as an array literal and could not be read
+    #: back (on PostgreSQL it lands as ``{}``, which is not a JSON array). The
+    #: explicit JSON adapter is what makes the column hold JSON text instead. It
+    #: is a mitigation, not the intended declaration: delete it when the
+    #: framework picks the JSON adapter for a JSON-typed list field.
     allowed_operators: Annotated[
         list[str],
         UseSqlType(JsonType()),
         UseAdapter(JSONAdapter(), str),
     ] = []
     unit: Annotated[str, UseSqlType(VarCharType(length=50))] = ""
+    #: Same framework defect and same removal condition as ``allowed_operators``.
     enum_labels: Annotated[
         list[dict[str, Any]],
         UseSqlType(JsonType()),
@@ -267,7 +278,7 @@ class _ResultFields:
 
 
 class NlqConnectionRecord(
-    _ConnectionFields, UtcTimestampMixin, DefaultTimestampMixin, ActiveRecord
+    NlqSchemaBoundRecord, _ConnectionFields, UtcTimestampMixin, DefaultTimestampMixin, ActiveRecord
 ):
     """One named target connection, synchronous twin."""
 
@@ -285,7 +296,9 @@ class NlqConnectionRecord(
         return cls.__table_name__
 
 
-class NlqQueryRecord(_QueryFields, UtcTimestampMixin, DefaultTimestampMixin, ActiveRecord):
+class NlqQueryRecord(
+    NlqSchemaBoundRecord, _QueryFields, UtcTimestampMixin, DefaultTimestampMixin, ActiveRecord
+):
     """One named query, synchronous twin."""
 
     __table_name__ = "nlq_queries"
@@ -302,7 +315,9 @@ class NlqQueryRecord(_QueryFields, UtcTimestampMixin, DefaultTimestampMixin, Act
         return cls.__table_name__
 
 
-class NlqIntrospectionRecord(_IntrospectionFields, UtcTimestampMixin, ActiveRecord):
+class NlqIntrospectionRecord(
+    NlqSchemaBoundRecord, _IntrospectionFields, UtcTimestampMixin, ActiveRecord
+):
     """The cached schema of one connection, synchronous twin."""
 
     __table_name__ = "nlq_introspection"
@@ -315,7 +330,9 @@ class NlqIntrospectionRecord(_IntrospectionFields, UtcTimestampMixin, ActiveReco
         return cls.__table_name__
 
 
-class NlqExecutionRecord(_PrincipalFields, _ExecutionFields, UtcTimestampMixin, ActiveRecord):
+class NlqExecutionRecord(
+    NlqSchemaBoundRecord, _PrincipalFields, _ExecutionFields, UtcTimestampMixin, ActiveRecord
+):
     """One immutable execution record, synchronous twin."""
 
     __table_name__ = "nlq_executions"
@@ -342,7 +359,7 @@ class NlqExecutionRecord(_PrincipalFields, _ExecutionFields, UtcTimestampMixin, 
         return saved
 
 
-class NlqJobRecord(_JobFields, UtcTimestampMixin, ActiveRecord):
+class NlqJobRecord(NlqSchemaBoundRecord, _JobFields, UtcTimestampMixin, ActiveRecord):
     """One asynchronous query job, synchronous twin."""
 
     __table_name__ = "nlq_jobs"
@@ -359,7 +376,7 @@ class NlqJobRecord(_JobFields, UtcTimestampMixin, ActiveRecord):
         return cls.__table_name__
 
 
-class NlqJobLimitRecord(_JobLimitFields, UtcTimestampMixin, ActiveRecord):
+class NlqJobLimitRecord(NlqSchemaBoundRecord, _JobLimitFields, UtcTimestampMixin, ActiveRecord):
     """Per-principal job allowances, synchronous twin."""
 
     __table_name__ = "nlq_job_limits"
@@ -376,7 +393,7 @@ class NlqJobLimitRecord(_JobLimitFields, UtcTimestampMixin, ActiveRecord):
         return cls.__table_name__
 
 
-class NlqSchemaMigrationRecord(UtcTimestampMixin, ActiveRecord):
+class NlqSchemaMigrationRecord(NlqSchemaBoundRecord, UtcTimestampMixin, ActiveRecord):
     """One applied migration, synchronous twin."""
 
     __table_name__ = "nlq_schema_migrations"
@@ -394,7 +411,11 @@ class NlqSchemaMigrationRecord(UtcTimestampMixin, ActiveRecord):
 
 
 class NlqSemanticEntityRecord(
-    _SemanticEntityFields, UtcTimestampMixin, DefaultTimestampMixin, ActiveRecord
+    NlqSchemaBoundRecord,
+    _SemanticEntityFields,
+    UtcTimestampMixin,
+    DefaultTimestampMixin,
+    ActiveRecord,
 ):
     """One semantic entity of one catalog version, synchronous twin."""
 
@@ -413,7 +434,11 @@ class NlqSemanticEntityRecord(
 
 
 class NlqSemanticFieldRecord(
-    _SemanticFieldFields, UtcTimestampMixin, DefaultTimestampMixin, ActiveRecord
+    NlqSchemaBoundRecord,
+    _SemanticFieldFields,
+    UtcTimestampMixin,
+    DefaultTimestampMixin,
+    ActiveRecord,
 ):
     """One semantic field with its server-side mapping, synchronous twin."""
 
@@ -432,7 +457,11 @@ class NlqSemanticFieldRecord(
 
 
 class NlqSemanticRelationRecord(
-    _SemanticRelationFields, UtcTimestampMixin, DefaultTimestampMixin, ActiveRecord
+    NlqSchemaBoundRecord,
+    _SemanticRelationFields,
+    UtcTimestampMixin,
+    DefaultTimestampMixin,
+    ActiveRecord,
 ):
     """One relation between two entities, synchronous twin."""
 
@@ -451,7 +480,11 @@ class NlqSemanticRelationRecord(
 
 
 class NlqSemanticReviewRecord(
-    _SemanticReviewFields, UtcTimestampMixin, DefaultTimestampMixin, ActiveRecord
+    NlqSchemaBoundRecord,
+    _SemanticReviewFields,
+    UtcTimestampMixin,
+    DefaultTimestampMixin,
+    ActiveRecord,
 ):
     """One audited review decision, synchronous twin."""
 
@@ -469,7 +502,7 @@ class NlqSemanticReviewRecord(
         return cls.__table_name__
 
 
-class NlqResultRecord(_ResultFields, UtcTimestampMixin, ActiveRecord):
+class NlqResultRecord(NlqSchemaBoundRecord, _ResultFields, UtcTimestampMixin, ActiveRecord):
     """One retained result (sealed), synchronous twin."""
 
     __table_name__ = "nlq_results"
@@ -490,7 +523,11 @@ class NlqResultRecord(_ResultFields, UtcTimestampMixin, ActiveRecord):
 
 
 class AsyncNlqConnectionRecord(
-    _ConnectionFields, UtcTimestampMixin, DefaultTimestampMixin, AsyncActiveRecord
+    NlqSchemaBoundRecord,
+    _ConnectionFields,
+    UtcTimestampMixin,
+    DefaultTimestampMixin,
+    AsyncActiveRecord,
 ):
     """One named target connection, asynchronous twin."""
 
@@ -509,7 +546,7 @@ class AsyncNlqConnectionRecord(
 
 
 class AsyncNlqQueryRecord(
-    _QueryFields, UtcTimestampMixin, DefaultTimestampMixin, AsyncActiveRecord
+    NlqSchemaBoundRecord, _QueryFields, UtcTimestampMixin, DefaultTimestampMixin, AsyncActiveRecord
 ):
     """One named query, asynchronous twin."""
 
@@ -527,7 +564,9 @@ class AsyncNlqQueryRecord(
         return cls.__table_name__
 
 
-class AsyncNlqIntrospectionRecord(_IntrospectionFields, UtcTimestampMixin, AsyncActiveRecord):
+class AsyncNlqIntrospectionRecord(
+    NlqSchemaBoundRecord, _IntrospectionFields, UtcTimestampMixin, AsyncActiveRecord
+):
     """The cached schema of one connection, asynchronous twin."""
 
     __table_name__ = "nlq_introspection"
@@ -541,7 +580,7 @@ class AsyncNlqIntrospectionRecord(_IntrospectionFields, UtcTimestampMixin, Async
 
 
 class AsyncNlqExecutionRecord(
-    _PrincipalFields, _ExecutionFields, UtcTimestampMixin, AsyncActiveRecord
+    NlqSchemaBoundRecord, _PrincipalFields, _ExecutionFields, UtcTimestampMixin, AsyncActiveRecord
 ):
     """One immutable execution record, asynchronous twin."""
 
@@ -569,7 +608,7 @@ class AsyncNlqExecutionRecord(
         return saved
 
 
-class AsyncNlqJobRecord(_JobFields, UtcTimestampMixin, AsyncActiveRecord):
+class AsyncNlqJobRecord(NlqSchemaBoundRecord, _JobFields, UtcTimestampMixin, AsyncActiveRecord):
     """One asynchronous query job, asynchronous twin."""
 
     __table_name__ = "nlq_jobs"
@@ -586,7 +625,9 @@ class AsyncNlqJobRecord(_JobFields, UtcTimestampMixin, AsyncActiveRecord):
         return cls.__table_name__
 
 
-class AsyncNlqJobLimitRecord(_JobLimitFields, UtcTimestampMixin, AsyncActiveRecord):
+class AsyncNlqJobLimitRecord(
+    NlqSchemaBoundRecord, _JobLimitFields, UtcTimestampMixin, AsyncActiveRecord
+):
     """Per-principal job allowances, asynchronous twin."""
 
     __table_name__ = "nlq_job_limits"
@@ -603,7 +644,7 @@ class AsyncNlqJobLimitRecord(_JobLimitFields, UtcTimestampMixin, AsyncActiveReco
         return cls.__table_name__
 
 
-class AsyncNlqSchemaMigrationRecord(UtcTimestampMixin, AsyncActiveRecord):
+class AsyncNlqSchemaMigrationRecord(NlqSchemaBoundRecord, UtcTimestampMixin, AsyncActiveRecord):
     """One applied migration, asynchronous twin."""
 
     __table_name__ = "nlq_schema_migrations"
@@ -621,7 +662,11 @@ class AsyncNlqSchemaMigrationRecord(UtcTimestampMixin, AsyncActiveRecord):
 
 
 class AsyncNlqSemanticEntityRecord(
-    _SemanticEntityFields, UtcTimestampMixin, DefaultTimestampMixin, AsyncActiveRecord
+    NlqSchemaBoundRecord,
+    _SemanticEntityFields,
+    UtcTimestampMixin,
+    DefaultTimestampMixin,
+    AsyncActiveRecord,
 ):
     """One semantic entity of one catalog version, asynchronous twin."""
 
@@ -640,7 +685,11 @@ class AsyncNlqSemanticEntityRecord(
 
 
 class AsyncNlqSemanticFieldRecord(
-    _SemanticFieldFields, UtcTimestampMixin, DefaultTimestampMixin, AsyncActiveRecord
+    NlqSchemaBoundRecord,
+    _SemanticFieldFields,
+    UtcTimestampMixin,
+    DefaultTimestampMixin,
+    AsyncActiveRecord,
 ):
     """One semantic field with its server-side mapping, asynchronous twin."""
 
@@ -659,7 +708,11 @@ class AsyncNlqSemanticFieldRecord(
 
 
 class AsyncNlqSemanticRelationRecord(
-    _SemanticRelationFields, UtcTimestampMixin, DefaultTimestampMixin, AsyncActiveRecord
+    NlqSchemaBoundRecord,
+    _SemanticRelationFields,
+    UtcTimestampMixin,
+    DefaultTimestampMixin,
+    AsyncActiveRecord,
 ):
     """One relation between two entities, asynchronous twin."""
 
@@ -678,7 +731,11 @@ class AsyncNlqSemanticRelationRecord(
 
 
 class AsyncNlqSemanticReviewRecord(
-    _SemanticReviewFields, UtcTimestampMixin, DefaultTimestampMixin, AsyncActiveRecord
+    NlqSchemaBoundRecord,
+    _SemanticReviewFields,
+    UtcTimestampMixin,
+    DefaultTimestampMixin,
+    AsyncActiveRecord,
 ):
     """One audited review decision, asynchronous twin."""
 
@@ -696,7 +753,9 @@ class AsyncNlqSemanticReviewRecord(
         return cls.__table_name__
 
 
-class AsyncNlqResultRecord(_ResultFields, UtcTimestampMixin, AsyncActiveRecord):
+class AsyncNlqResultRecord(
+    NlqSchemaBoundRecord, _ResultFields, UtcTimestampMixin, AsyncActiveRecord
+):
     """One retained result (sealed), asynchronous twin."""
 
     __table_name__ = "nlq_results"
