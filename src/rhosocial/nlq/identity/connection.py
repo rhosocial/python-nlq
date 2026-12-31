@@ -82,7 +82,7 @@ class LocalIdentityConnection:
         """
         from rhosocial.user.app.local.auth import AsyncUserAccessToken, AsyncUserSession
         from rhosocial.user.app.local.profile import AsyncUserInfo
-        from rhosocial.user.identity.models import AsyncUser
+        from rhosocial.user.models.identity.models import AsyncUser
 
         return (AsyncUser, AsyncUserInfo, AsyncUserSession, AsyncUserAccessToken)
 
