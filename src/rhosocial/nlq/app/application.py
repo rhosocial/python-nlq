@@ -63,11 +63,11 @@ from ..identity.local import (
     LocalBrowserIdentity,
     RhosocialUserIdentityProvider,
 )
+from ..models.module import AsyncNlqStorageModule
 from ..services.connections_async import AsyncConnectionService
 from ..services.jobs_async import AsyncJobService
 from ..services.queries_async import AsyncQueryService
 from ..services.semantics_async import AsyncSemanticService
-from ..storage.module import AsyncNlqStorageModule
 from .actions import (
     ClarifyAction,
     ConnectionsListAction,

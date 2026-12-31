@@ -40,6 +40,7 @@ from rhosocial.nlq.contracts.semantics import (
     SemanticField,
     SuggestionInput,
 )
+from rhosocial.nlq.models.module import AsyncNlqStorageModule, NlqStorageModule
 from rhosocial.nlq.services.clarification import ClarificationService, SemanticValueLookup
 from rhosocial.nlq.services.clarification_async import AsyncClarificationService
 from rhosocial.nlq.services.clarification_support import DraftAssessor, ValueRequest
@@ -48,7 +49,6 @@ from rhosocial.nlq.services.connections_async import AsyncConnectionService
 from rhosocial.nlq.services.semantics import SemanticService
 from rhosocial.nlq.services.semantics_async import AsyncSemanticService
 from rhosocial.nlq.storage.cipher import CredentialCipher
-from rhosocial.nlq.storage.module import AsyncNlqStorageModule, NlqStorageModule
 from support import FakeAsyncProvider, FakeProvider, async_chat_service, sync_chat_service
 
 PRINCIPAL = PrincipalKey(issuer="https://id.example", subject="user-1")

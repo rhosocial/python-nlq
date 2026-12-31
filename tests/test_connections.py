@@ -1,4 +1,4 @@
-﻿# tests/test_connections.py
+# tests/test_connections.py
 
 """Connection management: sealed credentials, testing, caching and refusals."""
 
@@ -23,6 +23,8 @@ from rhosocial.nlq.contracts.errors import (
     DuplicateConnectionError,
     InvalidConnectionSettingsError,
 )
+from rhosocial.nlq.models.module import AsyncNlqStorageModule, NlqStorageModule
+from rhosocial.nlq.models.records import AsyncNlqConnectionRecord, NlqConnectionRecord
 from rhosocial.nlq.services.backends import (
     AsyncConnectionBackendFactory,
     ConnectionBackendFactory,
@@ -31,8 +33,6 @@ from rhosocial.nlq.services.backends import (
 from rhosocial.nlq.services.connections import ConnectionService
 from rhosocial.nlq.services.connections_async import AsyncConnectionService
 from rhosocial.nlq.storage.cipher import CredentialCipher
-from rhosocial.nlq.storage.module import AsyncNlqStorageModule, NlqStorageModule
-from rhosocial.nlq.storage.records import AsyncNlqConnectionRecord, NlqConnectionRecord
 
 SECRET = "not-a-real-password"
 

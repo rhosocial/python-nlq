@@ -17,6 +17,9 @@ from rhosocial.nlq.contracts.errors import (
 )
 from rhosocial.nlq.contracts.job import JobLimits, JobSubmission, JobView
 from rhosocial.nlq.contracts.principal import PrincipalKey
+from rhosocial.nlq.models.jobs import AsyncJobRepository, JobTimes
+from rhosocial.nlq.models.module import AsyncNlqStorageModule, NlqStorageModule
+from rhosocial.nlq.models.records import AsyncNlqJobRecord, NlqJobRecord
 from rhosocial.nlq.services.connections import ConnectionService
 from rhosocial.nlq.services.connections_async import AsyncConnectionService
 from rhosocial.nlq.services.job_runner import AsyncJobRunner
@@ -24,9 +27,6 @@ from rhosocial.nlq.services.jobs import JobService
 from rhosocial.nlq.services.jobs_async import AsyncJobService
 from rhosocial.nlq.services.queries_async import AsyncQueryService
 from rhosocial.nlq.storage.cipher import CredentialCipher
-from rhosocial.nlq.storage.jobs import AsyncJobRepository, JobTimes
-from rhosocial.nlq.storage.module import AsyncNlqStorageModule, NlqStorageModule
-from rhosocial.nlq.storage.records import AsyncNlqJobRecord, NlqJobRecord
 from support import (
     PRINCIPAL,
     FakeAsyncProvider,

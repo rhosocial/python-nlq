@@ -45,7 +45,7 @@ from ..contracts.semantics import (
     SemanticRelation,
     SemanticValueType,
 )
-from ..storage.semantics import SemanticRows, SemanticStates
+from ..models.semantics import SemanticRows, SemanticStates
 
 
 class SemanticAuthorizer(Protocol):

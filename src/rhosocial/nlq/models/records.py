@@ -1,4 +1,4 @@
-# src/rhosocial/nlq/storage/records.py
+# src/rhosocial/nlq/models/records.py
 
 """Persistent state of the NLQ service: connections, queries, cache, executions.
 

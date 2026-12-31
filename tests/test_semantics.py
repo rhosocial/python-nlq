@@ -49,6 +49,12 @@ from rhosocial.nlq.contracts.semantics import (
     SemanticField,
     SuggestionInput,
 )
+from rhosocial.nlq.models.module import NlqStorageModule
+from rhosocial.nlq.models.records import (
+    NlqSemanticEntityRecord,
+    NlqSemanticFieldRecord,
+    NlqSemanticReviewRecord,
+)
 from rhosocial.nlq.services.backends import ConnectionBackendFactory, ResolvedConnection
 from rhosocial.nlq.services.connections import ConnectionService
 from rhosocial.nlq.services.connections_async import AsyncConnectionService
@@ -61,12 +67,6 @@ from rhosocial.nlq.services.suggestions import (
     SuggestionEngine,
 )
 from rhosocial.nlq.storage.cipher import CredentialCipher
-from rhosocial.nlq.storage.module import NlqStorageModule
-from rhosocial.nlq.storage.records import (
-    NlqSemanticEntityRecord,
-    NlqSemanticFieldRecord,
-    NlqSemanticReviewRecord,
-)
 
 PRINCIPAL = PrincipalKey(issuer="https://id.example", subject="reviewer-1")
 SECRET = "semantic-target-password"

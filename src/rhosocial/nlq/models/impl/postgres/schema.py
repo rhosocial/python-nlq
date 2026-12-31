@@ -1,4 +1,4 @@
-# src/rhosocial/nlq/storage/schema.py
+# src/rhosocial/nlq/models/impl/postgres/schema.py
 
 """Schema provisioning for the ``nlq`` operational state.
 
@@ -13,11 +13,12 @@ index declarations and the migration-added columns.
 Every statement is a **named query**: a module-level function that takes the
 dialect first and returns one typed DDL expression. ``python -m
 rhosocial.activerecord.backend.impl.postgres named-expression
-nlq.storage.schema.create_nlq_connections`` therefore renders exactly what a
-run issues, with no dialect or connection of its own. The columns are spelled
-out bottom-up -- one :class:`ColumnDefinition` per column, one
-:class:`ColumnConstraint` per constraint -- rather than derived from whatever
-a model currently declares: the operational schema is a reviewed artifact.
+rhosocial.nlq.models.impl.postgres.schema.create_nlq_connections`` therefore
+renders exactly what a run issues, with no dialect or connection of its own.
+The columns are spelled out bottom-up -- one :class:`ColumnDefinition` per
+column, one :class:`ColumnConstraint` per constraint -- rather than derived
+from whatever a model currently declares: the operational schema is a
+reviewed artifact.
 :meth:`NlqDDL.guard_model_fields` pins it to the record declarations, so a
 field a model gains without a matching column fails in a test instead of at
 the first insert.
@@ -68,7 +69,7 @@ from rhosocial.activerecord.backend.options import ExecutionOptions
 from rhosocial.activerecord.backend.schema import StatementType
 from rhosocial.activerecord.backend.suggestion import column_parts
 
-from .records import (
+from ...records import (
     AsyncNlqConnectionRecord,
     AsyncNlqExecutionRecord,
     AsyncNlqIntrospectionRecord,

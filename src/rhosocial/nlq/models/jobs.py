@@ -1,4 +1,4 @@
-# src/rhosocial/nlq/storage/jobs.py
+# src/rhosocial/nlq/models/jobs.py
 
 """Persistence of asynchronous query jobs and their per-principal limits.
 

@@ -19,15 +19,15 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from ..contracts.result import QueryResult, ResultRetentionPolicy, RetainedResult
-from ..storage.cipher import CredentialCipher
-from ..storage.module import NlqStorageModule
-from ..storage.results import (
+from ..models.module import NlqStorageModule
+from ..models.results import (
     ResultEnvelope,
     ResultPayload,
     ResultReader,
     ResultRepository,
     ResultTimes,
 )
+from ..storage.cipher import CredentialCipher
 
 
 class ResultRetention:

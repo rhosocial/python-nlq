@@ -19,12 +19,12 @@ from rhosocial.nlq.app.scopes import NlqScopes
 from rhosocial.nlq.contracts.job import JobLimits
 from rhosocial.nlq.contracts.principal import PrincipalKey
 from rhosocial.nlq.contracts.query import QueryRequest
+from rhosocial.nlq.models.module import AsyncNlqStorageModule
 from rhosocial.nlq.services.connections_async import AsyncConnectionService
 from rhosocial.nlq.services.jobs_async import AsyncJobService
 from rhosocial.nlq.services.queries_async import AsyncQueryService
 from rhosocial.nlq.services.semantics_async import AsyncSemanticService
 from rhosocial.nlq.storage.cipher import CredentialCipher
-from rhosocial.nlq.storage.module import AsyncNlqStorageModule
 from support import FakeAsyncProvider, async_chat_service, valid_plan_answer
 
 SECRET = "top-secret-password"

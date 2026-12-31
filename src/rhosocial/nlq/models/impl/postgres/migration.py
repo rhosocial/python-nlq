@@ -1,4 +1,4 @@
-# src/rhosocial/nlq/storage/migrations.py
+# src/rhosocial/nlq/models/impl/postgres/migration.py
 
 """Versioned schema migrations for the ``nlq`` operational state.
 
@@ -8,8 +8,9 @@ migration stays append-only once deployed -- a change is a new migration, never
 an edit of an applied one.
 
 A step never spells DDL of its own: it names the tables it provisions and the
-columns it adds, and the named queries in :mod:`rhosocial.nlq.storage.schema`
-answer with the typed statements the backend renders. A fresh database gets
+columns it adds, and the named queries in
+:mod:`rhosocial.nlq.models.impl.postgres.schema` answer with the typed
+statements the backend renders. A fresh database gets
 the columns from the table's ``CREATE``; on an existing one the step adds them
 after an introspection check, so a repeated run adds nothing.
 
@@ -23,7 +24,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any
 
-from .records import AsyncNlqSchemaMigrationRecord, NlqSchemaMigrationRecord
+from ...records import AsyncNlqSchemaMigrationRecord, NlqSchemaMigrationRecord
 from .schema import (
     SCHEMA,
     AsyncNlqSchema,

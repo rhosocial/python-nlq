@@ -13,9 +13,9 @@ from typing import Any
 
 from ..contracts.job import JobLimits, JobSubmission, JobView
 from ..contracts.principal import PrincipalKey
+from ..models.jobs import DEFAULT_JOB_LEASE_SECONDS, AsyncJobRepository
+from ..models.module import AsyncNlqStorageModule
 from ..storage.cipher import CredentialCipher
-from ..storage.jobs import DEFAULT_JOB_LEASE_SECONDS, AsyncJobRepository
-from ..storage.module import AsyncNlqStorageModule
 from .connections_async import AsyncConnectionService
 from .support import JobContentPolicy, JobContentSealer, JobMapping
 

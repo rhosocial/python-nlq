@@ -32,9 +32,9 @@ from ..contracts.errors import (
 )
 from ..contracts.schema import SchemaSnapshot
 from ..engine.introspection import AsyncSchemaIntrospector
+from ..models.module import AsyncNlqStorageModule
+from ..models.records import AsyncNlqConnectionRecord, AsyncNlqIntrospectionRecord
 from ..storage.cipher import CredentialCipher
-from ..storage.module import AsyncNlqStorageModule
-from ..storage.records import AsyncNlqConnectionRecord, AsyncNlqIntrospectionRecord
 from .backends import AsyncConnectionBackendFactory, ResolvedConnection
 from .support import ConnectionMapping, SchemaFingerprint
 

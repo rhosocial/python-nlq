@@ -36,8 +36,8 @@ from ..contracts.semantics import (
     SemanticField,
     SuggestionInput,
 )
-from ..storage.module import AsyncNlqStorageModule
-from ..storage.semantics import AsyncSemanticStore
+from ..models.module import AsyncNlqStorageModule
+from ..models.semantics import AsyncSemanticStore
 from .connections_async import AsyncConnectionService
 from .semantic_support import (
     AllowAllSemantics,
