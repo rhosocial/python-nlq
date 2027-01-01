@@ -12,7 +12,10 @@ Two checks happen before a plan may run, and they are deliberately different:
   projection must map to distinct output names. The plan records those objects
   as :class:`~rhosocial.nlq.contracts.plan.PlanReference` values, each with the
   semantic slot it came from, so an issue names the slot a caller can fix and
-  never a physical table or column.
+  never a physical table or column. It checks existence only, never nullability:
+  an outer join leaves its nullable side NULL even where the schema declares a
+  column NOT NULL, so a filter or projection on that side is legal and no
+  schema-nullability assumption is made here.
 
 Validation is data in, data out: :meth:`PlanValidator.validate` returns every
 issue it finds and :meth:`PlanValidator.require_valid` raises one typed

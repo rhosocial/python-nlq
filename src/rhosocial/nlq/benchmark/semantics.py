@@ -9,10 +9,11 @@ names of the dataset it owns -- and links a parsed draft to a
 :class:`~rhosocial.nlq.contracts.clarification.LinkedQuery` itself.
 
 A dataset states its relations as typed values; the harness attaches them to
-the derived catalog and links the draft's joins against them. A query shape the
-draft vocabulary cannot express (an outer join, for instance) still has no
-draft and scores as a wrong answer; the harness never invents an expression the
-production compiler would refuse.
+the derived catalog and links the draft's joins against them, carrying each
+join's kind (inner by default, or an outer kind) and any alias through the same
+rules the production clarify stage applies. The harness never invents an
+expression the production compiler would refuse; a case whose draft the
+compiler refuses still scores as unsupported.
 
 The default aggregation of a measure is ``sum``: the draft is asked for the
 aggregation it wants, and this default only fills a slot the model left empty.
@@ -137,6 +138,11 @@ class FeatureLinker:
                 )
             if target is None:
                 raise ValueError(f"the catalog has no entity {relation.to_entity!r}")
+            if relation.from_entity == relation.to_entity and join.alias is None:
+                raise ValueError(
+                    f"the relation {join.relation!r} joins {relation.to_entity!r} to itself; "
+                    "give it an explicit alias"
+                )
             alias = join.alias or relation.to_entity
             if scope.member(alias) is not None:
                 raise ValueError(f"the join alias {alias!r} is already in scope")
@@ -151,6 +157,7 @@ class FeatureLinker:
             joins.append(
                 LinkedJoin(
                     relation=relation.name,
+                    kind=join.kind,
                     alias=alias,
                     from_alias=from_member.alias,
                     from_entity=relation.from_entity,

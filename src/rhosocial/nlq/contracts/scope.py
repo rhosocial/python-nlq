@@ -3,13 +3,16 @@
 """The semantic field scope of one request: the base entity plus its joins.
 
 A request names one base entity and zero or more joined entities, each under a
-distinct alias (the relation target's entity name when the draft names none).
+distinct alias (the relation target's entity name when the draft names none; a
+self-join always needs its own alias because the base owns the entity name).
 A field reference in a filter, grouping, ordering or HAVING slot is either an
 unqualified semantic field name -- resolved when exactly one entity in scope
 has it -- or an alias-qualified name (``alias.field``). An unqualified name
-that several entities carry is ambiguous with the qualified candidates; a name
-no entity carries is unknown. Nothing here speaks about physical tables or
-columns.
+that several distinct entities carry is ambiguous with the qualified
+candidates; a name no entity carries is unknown. When a self-join repeats the
+base entity under another alias, an unqualified name stays with the base and the
+joined copy is reachable only as ``alias.field``. Nothing here speaks about
+physical tables or columns.
 """
 
 from __future__ import annotations
@@ -121,6 +124,15 @@ class EntityScope:
             member, field = matches[0]
             return FieldResolution(status="found", alias=member.alias, field=field)
         if len(matches) > 1:
+            base_match = next(
+                (pair for pair in matches if pair[0].base),
+                None,
+            )
+            if base_match is not None and all(
+                member.entity.name == self.base.entity.name for member, _ in matches
+            ):
+                member, field = base_match
+                return FieldResolution(status="found", alias=member.alias, field=field)
             return FieldResolution(
                 status="ambiguous",
                 candidates=tuple(f"{member.alias}.{reference}" for member, _ in matches),

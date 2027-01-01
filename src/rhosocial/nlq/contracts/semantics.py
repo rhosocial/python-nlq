@@ -229,7 +229,11 @@ class SemanticRelation(BaseModel):
 
     ``name`` is the semantic name a draft uses to traverse the relation; when
     it is omitted it defaults to the target entity's own name, which is the
-    usual ``orders -> customer`` spelling.
+    usual ``orders -> customer`` spelling. A self-relation names the same entity
+    on both sides (``from_entity == to_entity``); its key pairs read one field of
+    that entity into another (for example ``manager_id -> id``), and a draft
+    traversing it must give the joined side an explicit alias because the base
+    entity already owns the entity's name.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -255,8 +259,6 @@ class SemanticRelation(BaseModel):
 
     @model_validator(mode="after")
     def validate_sides(self) -> SemanticRelation:
-        if self.from_entity == self.to_entity:
-            raise ValueError("a relation joins two different entities")
         if len(self.from_fields) != len(self.to_fields):
             raise ValueError("from_fields and to_fields must pair up one to one")
         if len(set(self.from_fields)) != len(self.from_fields):
@@ -337,6 +339,9 @@ class SemanticCatalog(BaseModel):
                 relation_names.append(relation.name)
                 if relation.from_entity not in known or relation.to_entity not in known:
                     raise ValueError(f"relation of {entity.name!r} names an unknown entity")
+                # A self-relation names the same entity on both sides; its two
+                # key lists are still checked against that entity independently,
+                # so either side naming a dangling field is refused here.
                 source = known[relation.from_entity]
                 destination = known[relation.to_entity]
                 missing = [name for name in relation.from_fields if source.field(name) is None] + [

@@ -133,6 +133,22 @@ class PlanCompiler:
     #: Aggregates that need a numeric field.
     NUMERIC_ONLY: frozenset[str] = frozenset({"sum", "avg"})
 
+    #: The draft join kinds and the typed expression node each one builds.
+    JOIN_TYPES: dict[str, JoinType] = {
+        "inner": JoinType.INNER,
+        "left": JoinType.LEFT,
+        "right": JoinType.RIGHT,
+        "full": JoinType.FULL,
+    }
+
+    #: The dialect capability each join kind asks for before it is built.
+    JOIN_SUPPORT: dict[str, str] = {
+        "inner": "supports_inner_join",
+        "left": "supports_left_join",
+        "right": "supports_right_join",
+        "full": "supports_full_join",
+    }
+
     #: The only value types a time range may name.
     TEMPORAL_TYPES: frozenset[str] = frozenset({"timestamp", "date"})
 
@@ -288,6 +304,21 @@ class PlanCompiler:
             scope = scope.add(join.alias, target)
         return scope
 
+    def join_kind_supported(self, kind: str) -> bool:
+        """Whether the connection's dialect declares *kind* renderable.
+
+        The capability comes from the dialect's own ``supports_*_join`` method,
+        not from a table kept here; a kind the dialect refuses is never rendered
+        as SQL the server would reject. Outer joins leave their nullable side
+        NULL regardless of a column's declared NOT NULL, so nothing downstream
+        treats a matched column as non-null.
+        """
+        check = self.JOIN_SUPPORT.get(kind)
+        if check is None:
+            return False
+        capability = getattr(self._dialect, check, None)
+        return bool(capability()) if callable(capability) else False
+
     def join_references(
         self,
         linked: LinkedQuery,
@@ -295,8 +326,18 @@ class PlanCompiler:
         references: list[PlanReference],
         issues: list[PlanIssue],
     ) -> None:
-        """Check every join's key pairs against the catalog and the snapshot."""
+        """Check every join's kind, key pairs against the catalog and snapshot."""
         for index, join in enumerate(linked.joins):
+            if not self.join_kind_supported(join.kind):
+                issues.append(
+                    PlanIssue(
+                        path=f"joins[{index}].kind",
+                        message=(
+                            f"the {self._dialect.name} dialect does not support "
+                            f"a {join.kind} join"
+                        ),
+                    )
+                )
             from_member = scope.member(join.from_alias)
             to_member = scope.member(join.alias)
             if from_member is None or to_member is None:
@@ -990,7 +1031,7 @@ class PlanCompiler:
                 self.dialect,
                 left_table=source,
                 right_table=right,
-                join_type=JoinType.INNER,
+                join_type=self.JOIN_TYPES[join.kind],
                 condition=condition,
             )
         return source

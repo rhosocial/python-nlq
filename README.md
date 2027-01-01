@@ -221,10 +221,11 @@ SQLite database through the activerecord backend and introspects the schema back
 so gold SQL and the compiled plans must agree with the same schema the service
 sees. The harness derives the dataset's catalog from that snapshot and the
 dataset's declared relations (`benchmark/semantics.py`), links the draft
-(including its inner joins) and lets the production compiler build the plan.
-The bundled dataset declares its relations, so its three inner-join cases are
-answerable; the one outer-join case (`customers-without-orders`) has no draft
-shape yet because the vocabulary has no outer join.
+(including its joins, their kind and aliases) and lets the production compiler
+build the plan. The bundled dataset declares its relations, so its join cases
+are answerable, including the left-join anti-match case
+(`customers-without-orders`: a left join of `orders` filtered with
+`orders.id IS NULL`).
 
 ## Service layer
 
@@ -446,6 +447,17 @@ joined = QueryDraft(
     limit=20,
 )
 
+# Customers with no orders: a left join filtered on the missing side.
+unmatched = QueryDraft(
+    entity="customers",
+    fields=(DraftField(name="name"),),
+    joins=(
+        DraftJoin(relation="orders", kind="left", alias="orders"),
+    ),
+    filters=(DraftFilter(field="orders.id", operator="is_null"),),
+    limit=20,
+)
+
 answer = queries.query(
     QueryRequest(
         source="billing",
@@ -475,14 +487,23 @@ default filled in. It is deterministic -- the assessment never calls a model
 
 Drafts stay scalar and semantic: the extended vocabulary adds `not_in`,
 `is_not_null` and `count_distinct`, `distinct`, `having` over a closed operator
-subset, and `joins` naming a catalog relation (with an optional alias and the
-fields selected from the joined entity). Cross-field rules live in the models:
-`having` needs `group_by` or an aggregated field, `distinct` with aggregates
-needs `group_by`, and a relation is traversed only from an entity in scope. The
-compiler emits one typed inner join per declared relation, qualifies every
-column with its alias, and renders `SELECT DISTINCT`, `NOT (... IN ...)`,
+subset, and `joins` naming a catalog relation with a closed `kind`
+(`inner` default, `left`, `right`, `full`), an optional alias and the fields
+selected from the joined entity. Cross-field rules live in the models: `having`
+needs `group_by` or an aggregated field, `distinct` with aggregates needs
+`group_by`, join aliases are unique and never shadow the base entity, and a
+relation is traversed only from an entity in scope. The compiler emits one typed
+join per declared relation using the dialect's own `supports_*_join` capability
+(SQLite renders `INNER` and `LEFT`; PostgreSQL renders all four), qualifies
+every column with its alias, and renders `SELECT DISTINCT`, `NOT (... IN ...)`,
 `IS NOT NULL`, `COUNT(DISTINCT ...)` and `HAVING` through the framework's
-expression nodes; no SQL text is written by hand.
+expression nodes; no SQL text is written by hand. A self-relation
+(`from_entity == to_entity`) is traversed like any other relation but needs an
+explicit alias distinct from the base entity name: bare field names stay with
+the base, while `alias.field` reads the joined side. Outer joins leave their
+missing side NULL regardless of the schema's NOT NULL declarations, so the
+validator checks object existence only and never assumes matched columns are
+non-null.
 
 `ready` is exactly the absence of `missing`, `ambiguous`, `conflicts` and
 `unsupported`. An issue is a typed record -- slot path, reason code, candidate
@@ -572,6 +593,17 @@ runs status / runs events / runs result / runs cancel
   already terminal when claimed is settled without executing. Cancelling settles
   the run terminal first, cancels its queue entry and (when this process holds
   it) the in-flight task; a cancelled-while-queued run answers no rows.
+  A worker needs nothing from the process that prepared the run: the run's
+  persisted parameters carry the **semantic request** (the `QueryDraft` and, when
+  a template supplied it, the template id), never SQL text, a statement or a
+  physical name. The worker fetches the immutable catalog snapshot and template
+  for that version, verifies the template's content hash, compiles and validates
+  through the same deterministic path, and executes only when the resulting
+  `plan_hash` equals the stored one; otherwise the run fails with
+  `plan_hash_mismatch`. A run stored before the semantic request was persisted
+  (no draft) fails with `preparation_missing`, never from a leftover process
+  cache and never as a traceback. `PreparedStore` remains only a convenience
+  cache for `execute`.
 - `nlq.sources.register` is Web only. An unconfigured source answers a
   configuration task page, never a connection: configuring it is a person's act
   in their own session, outside the model-facing surface.
@@ -908,8 +940,10 @@ plan, so no stored row is rewritten and no `search_path` is needed.
 a `content_sha256` recomputed and compared on load: a file that moved without
 its digest moving is refused before any service sees it. An entity may declare
 relations in the document (`name`, `from_entity`, `to_entity`, `cardinality`,
-`from_fields`, `to_fields`); the catalog snapshot validates that both ends and
-every key field exist, and the compiler builds the typed join from those keys.
+`from_fields`, `to_fields`); a self-relation names the same entity on both
+sides, the catalog snapshot validates that both ends and every key field exist
+and that relation names are unique per entity, and the compiler builds the
+typed join from those keys.
 
 ## Terminology
 
@@ -920,7 +954,7 @@ field. Documentation spells them as "industry term (our name)".
 |---|---|---|
 | semantic layer | semantic catalog | Entities, dimensions, measures and their mapping to physical columns |
 | entity / dimension / measure | entity / attribute / measure | The semantic objects a request can name |
-| logical plan (IR) | `QueryDraft` / `LinkedQuery` | The semantic request: entity, joins (relations/keys/aliases), fields, filters, grouping, having, distinct, ordering, limit |
+| logical plan (IR) | `QueryDraft` / `LinkedQuery` | The semantic request: entity, joins (relations/kinds/keys/aliases), fields, filters, grouping, having, distinct, ordering, limit |
 | physical plan | `ExpressionPlan` | The compiled read-only activerecord expression, its projection names, the objects it reads and its content hash |
 | connection (named connection) | `connection` | A registered database connection; inherited from rhosocial-activerecord's named connections. Analogy: "data source" |
 | named query | `named query` | A stored, authorizable query definition; inherited from rhosocial-activerecord. Analogy: "saved query" |

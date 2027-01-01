@@ -67,6 +67,7 @@ class DraftPromptBuilder:
   ],
   "joins": [
     {"relation": "<semantic relation>",
+     "kind": "inner" | "left" | "right" | "full",
      "alias": null | "<alias>",
      "fields": [
        {"name": "<semantic field of the joined entity>",
@@ -108,8 +109,13 @@ Rules:
   not state. Do not guess a value the question does not give.
 - Leave "entity" out only when the question names no entity at all.
 - Join through the relations the catalog lists for an entity; a joined field is
-  selected in that join's "fields". Refer to a field that several entities share
-  with "alias.field"; an unqualified shared name is ambiguous.
+  selected in that join's "fields". "kind" defaults to "inner"; a "left",
+  "right" or "full" join keeps rows with no match and leaves that side's fields
+  null, which is how a question about rows without a match is asked (filter the
+  missing side with "is_null"). Refer to a field that several entities share
+  with "alias.field"; an unqualified shared name is ambiguous. A relation whose
+  source and target are the same entity needs an explicit alias distinct from
+  the base entity name; unqualified fields stay with the base.
 - An aggregation is only meaningful on a measure; leave it null for a dimension,
   except "count_distinct", which any field may take.
 - A filter operator must be one the field allows; "in", "not_in" and "between"
@@ -150,10 +156,11 @@ Rules:
                     f"operators: {operators}{labels}{unit})"
                 )
             for relation in entity.relations:
+                self_note = "self, " if relation.from_entity == relation.to_entity else ""
                 lines.append(
                     f"  -> relation {relation.name} to {relation.to_entity} "
-                    f"({relation.cardinality}; on {', '.join(relation.from_fields)} = "
-                    f"{', '.join(relation.to_fields)})"
+                    f"({self_note}{relation.cardinality}; on "
+                    f"{', '.join(relation.from_fields)} = {', '.join(relation.to_fields)})"
                 )
         return "\n".join(lines)
 

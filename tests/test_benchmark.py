@@ -65,11 +65,11 @@ def one_case_dataset(case_id: str = "customer-names") -> BenchmarkDataset:
     return dataset.model_copy(update={"cases": (case,)})
 
 
-#: The draft that answers each case the feature vocabulary can express.
+#: The draft that answers each case in the bundled dataset.
 #:
-#: The dataset declares its relations, so the inner-join cases are answerable.
-#: ``customers-without-orders`` needs an outer join, which the draft vocabulary
-#: does not express yet: its fallback draft answers without the filter.
+#: The dataset declares its relations, so the join cases are answerable:
+#: ``customers-without-orders`` is a left join of ``orders`` filtered to the
+#: unmatched side (``orders.id IS NULL``).
 FEATURE_ANSWERS: dict[str, dict[str, Any]] = {
     "customer-names": {
         "entity": "customers",
@@ -151,16 +151,19 @@ FEATURE_ANSWERS: dict[str, dict[str, Any]] = {
         "group_by": ["status"],
         "order_by": [{"field": "status", "direction": "asc"}],
     },
+    "customers-without-orders": {
+        "entity": "customers",
+        "fields": [{"name": "name"}],
+        "joins": [{"relation": "orders", "kind": "left", "fields": []}],
+        "filters": [{"field": "orders.id", "operator": "is_null"}],
+        "order_by": [{"field": "name", "direction": "asc"}],
+    },
 }
-
-#: A draft for a case the feature vocabulary cannot express: it names one
-#: entity and one field, which is the shape the compiler accepts.
-UNEXPRESSIBLE_ANSWER = {"entity": "customers", "fields": [{"name": "name"}]}
 
 
 def answer_for(case: BenchmarkCase) -> str:
     """The draft a model would answer this case with."""
-    return json.dumps(FEATURE_ANSWERS.get(case.id, UNEXPRESSIBLE_ANSWER))
+    return json.dumps(FEATURE_ANSWERS[case.id])
 
 
 def invalid_answer() -> str:
@@ -440,6 +443,16 @@ def test_runner_records_a_provider_error() -> None:
     assert "provider down" in result.detail
 
 
+def test_runner_scores_the_unmatched_customer_case() -> None:
+    dataset = one_case_dataset("customers-without-orders")
+    chat = sync_chat_service(FakeProvider([answer_for(dataset.cases[0])]))
+    record = BenchmarkRunner(chat, repeats=1).run(dataset, ["fake-model"])
+    result = record.outcomes[0]
+    assert result.plan_valid is True
+    assert result.error_category == "none"
+    assert result.execution_accuracy is True
+
+
 def test_runner_marks_a_wrong_result() -> None:
     answer = json.dumps(
         {
@@ -638,9 +651,9 @@ def test_cli_run_writes_both_renderings(tmp_path: Path, monkeypatch: pytest.Monk
     assert code == 0
     record = JsonRecord.load((out / "experiment.json").read_text(encoding="utf-8"))
     assert len(record.outcomes) == 12
-    # The outer-join case has no draft in this vocabulary; the three inner-join
-    # cases are answered by the join-capable drafts above.
-    assert sum(1 for result in record.outcomes if result.execution_accuracy) == len(FEATURE_ANSWERS)
+    # Every bundled case, including the left-join anti-match case, is answered.
+    assert len(FEATURE_ANSWERS) == 12
+    assert sum(1 for result in record.outcomes if result.execution_accuracy) == 12
     assert (out / "report.md").read_text(encoding="utf-8").startswith("# NLQ benchmark report")
 
 

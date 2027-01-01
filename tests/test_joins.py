@@ -15,9 +15,10 @@ from rhosocial.nlq.contracts.clarification import (
     DraftField,
     DraftFilter,
     DraftJoin,
+    FieldOrder,
     QueryDraft,
 )
-from rhosocial.nlq.contracts.schema import SchemaSnapshot, TableSchema
+from rhosocial.nlq.contracts.schema import ColumnSchema, SchemaSnapshot, TableSchema
 from rhosocial.nlq.contracts.semantics import (
     PhysicalMapping,
     SemanticCatalog,
@@ -84,6 +85,88 @@ def showcase_draft() -> QueryDraft:
         group_by=("status",),
         having=(DraftFilter(field="customer.id", operator="gt", value=0),),
         distinct=True,
+    )
+
+
+def self_join_schema() -> SchemaSnapshot:
+    """One employees table whose manager_id points back at its own id."""
+    return SchemaSnapshot(
+        dialect="SQLite",
+        tables=(
+            TableSchema(
+                name="employees",
+                columns=(
+                    ColumnSchema(name="id", kind="integer", nullable=False, primary_key=True),
+                    ColumnSchema(name="name", kind="text"),
+                    ColumnSchema(name="manager_id", kind="integer"),
+                ),
+            ),
+        ),
+    )
+
+
+def self_catalog() -> SemanticCatalog:
+    """A catalog whose employee entity relates to itself through ``manager``."""
+    return SemanticCatalog(
+        connection_id=1,
+        version=1,
+        state="active",
+        entities=(
+            SemanticEntity(
+                name="employee",
+                label="Employee",
+                fields=(
+                    SemanticField(
+                        name="id",
+                        label="Id",
+                        value_type="integer",
+                        physical=PhysicalMapping(table="employees", column="id"),
+                    ),
+                    SemanticField(
+                        name="name",
+                        label="Name",
+                        physical=PhysicalMapping(table="employees", column="name"),
+                    ),
+                    SemanticField(
+                        name="manager_id",
+                        label="Manager id",
+                        value_type="integer",
+                        physical=PhysicalMapping(table="employees", column="manager_id"),
+                    ),
+                ),
+                relations=(
+                    SemanticRelation(
+                        name="manager",
+                        from_entity="employee",
+                        to_entity="employee",
+                        cardinality="many_to_one",
+                        from_fields=("manager_id",),
+                        to_fields=("id",),
+                    ),
+                ),
+            ),
+        ),
+    )
+
+
+def self_draft(*, alias: str | None = "boss", kind: str = "inner") -> QueryDraft:
+    """A self-join draft resolving one field from the base and one from the join."""
+    return QueryDraft(
+        entity="employee",
+        fields=(DraftField(name="name"),),
+        joins=(
+            DraftJoin(
+                relation="manager",
+                kind=kind,
+                alias=alias,
+                fields=(DraftField(name="name"),),
+            ),
+        ),
+        filters=(
+            DraftFilter(field="name", operator="eq", value="alice"),
+            DraftFilter(field="boss.name", operator="eq", value="carol"),
+        ),
+        order_by=(FieldOrder(field="name", direction="asc"),),
     )
 
 
@@ -510,5 +593,437 @@ def test_sqlite_executes_a_two_table_join_aggregate(tmp_path) -> None:
         assert result.columns == ("status", "customer.name", "total")
         rows = {(row["status"], row["customer.name"]): float(row["total"]) for row in result.rows}
         assert rows == {("paid", "alice"): 30.0, ("paid", "bob"): 7.0, ("paid", "carol"): 9.0}
+    finally:
+        backend.disconnect()
+
+
+# ---- join kinds ---------------------------------------------------------------
+
+
+def test_draft_join_kind_defaults_inner_and_is_closed() -> None:
+    join = DraftJoin(relation="customer")
+    assert join.kind == "inner"
+    for kind in ("inner", "left", "right", "full"):
+        assert DraftJoin(relation="customer", kind=kind).kind == kind
+    with pytest.raises(ValueError):
+        DraftJoin(relation="customer", kind="cross")
+
+
+def test_the_parser_accepts_an_outer_join_kind() -> None:
+    draft = DraftResponseParser().parse(
+        json.dumps(
+            {
+                "entity": "order",
+                "fields": [{"name": "status"}],
+                "joins": [{"relation": "customer", "kind": "left", "alias": "buyer"}],
+            }
+        )
+    )
+    assert draft.joins[0].kind == "left"
+    assert "left" in DraftPromptBuilder().system_prompt()
+    assert '"kind": "inner" | "left" | "right" | "full"' in DraftPromptBuilder().DRAFT_SHAPE
+
+
+def test_a_left_join_links_its_kind_into_the_linked_request() -> None:
+    draft = QueryDraft(
+        entity="order",
+        fields=(DraftField(name="status"),),
+        joins=(
+            DraftJoin(
+                relation="customer",
+                kind="left",
+                alias="buyer",
+                fields=(DraftField(name="name"),),
+            ),
+        ),
+    )
+    assessment = assess(draft)
+    assert assessment.ready is True
+    assert assessment.resolved is not None
+    assert assessment.resolved.joins[0].kind == "left"
+
+
+@pytest.mark.parametrize(
+    ("kind", "phrase"),
+    [
+        ("inner", "INNER JOIN"),
+        ("left", "LEFT JOIN"),
+        ("right", "RIGHT JOIN"),
+        ("full", "FULL JOIN"),
+    ],
+)
+def test_postgres_renders_every_join_kind(kind: str, phrase: str) -> None:
+    draft = QueryDraft(
+        entity="order",
+        fields=(DraftField(name="status"),),
+        joins=(DraftJoin(relation="customer", kind=kind, alias="buyer"),),
+    )
+    assessment = assess(draft)
+    assert assessment.ready is True
+    assert assessment.resolved is not None
+    plan = PlanCompiler(
+        PostgresDialect(version=(16, 0, 0)),
+        related_catalog(),
+        sample_schema(),
+        source="warehouse",
+        catalog_version="1",
+    ).compile(assessment.resolved)
+    sql = plan.render()[0].sql
+    assert (
+        f'"orders" AS "order" {phrase} "customers" AS "buyer" '
+        'ON "order"."customer_id" = "buyer"."id"'
+    ) in sql
+
+
+def test_postgres_left_join_compiles_to_parameterised_sql() -> None:
+    draft = QueryDraft(
+        entity="order",
+        fields=(DraftField(name="status"),),
+        joins=(
+            DraftJoin(
+                relation="customer",
+                kind="left",
+                alias="buyer",
+                fields=(DraftField(name="name"),),
+            ),
+        ),
+        filters=(DraftFilter(field="buyer.name", operator="eq", value="alice"),),
+    )
+    assessment = assess(draft)
+    assert assessment.ready is True
+    assert assessment.resolved is not None
+    plan = PlanCompiler(
+        PostgresDialect(version=(16, 0, 0)),
+        related_catalog(),
+        sample_schema(),
+        source="warehouse",
+        catalog_version="1",
+    ).compile(assessment.resolved)
+    rendered = plan.render()[0]
+    assert (
+        'FROM "orders" AS "order" LEFT JOIN "customers" AS "buyer" '
+        'ON "order"."customer_id" = "buyer"."id"'
+    ) in rendered.sql
+    assert 'WHERE "buyer"."name" = %s' in rendered.sql
+    assert rendered.parameters == ("alice", 100)
+    assert "alice" not in rendered.sql
+
+
+@pytest.mark.parametrize("kind", ["right", "full"])
+def test_sqlite_refuses_a_join_kind_its_dialect_does_not_support(kind: str) -> None:
+    draft = QueryDraft(
+        entity="order",
+        fields=(DraftField(name="status"),),
+        joins=(DraftJoin(relation="customer", kind=kind, alias="buyer"),),
+    )
+    assessment = assess(draft)
+    assert assessment.ready is True
+    assert assessment.resolved is not None
+    with pytest.raises(PlanInvalidError) as caught:
+        PlanCompiler(
+            sqlite_dialect(),
+            related_catalog(),
+            sample_schema(),
+            source="warehouse",
+            catalog_version="1",
+        ).compile(assessment.resolved)
+    assert [issue.path for issue in caught.value.issues] == ["joins[0].kind"]
+    assert "does not support" in caught.value.issues[0].message
+
+
+# ---- self-joins ---------------------------------------------------------------
+
+
+def test_catalog_permits_a_self_relation_and_checks_both_key_sides() -> None:
+    catalog = self_catalog()
+    assert catalog.entity("employee") is not None
+    relation = catalog.relations_of("employee")[0]
+    assert relation.from_entity == relation.to_entity == "employee"
+    assert catalog.relations_named("manager") == (relation,)
+    with pytest.raises(ValueError, match="unknown fields"):
+        SemanticCatalog(
+            entities=(
+                catalog.entities[0].model_copy(
+                    update={
+                        "relations": (
+                            SemanticRelation(
+                                name="manager",
+                                from_entity="employee",
+                                to_entity="employee",
+                                from_fields=("ghost",),
+                                to_fields=("id",),
+                            ),
+                        )
+                    }
+                ),
+            )
+        )
+    with pytest.raises(ValueError, match="unknown fields"):
+        SemanticCatalog(
+            entities=(
+                catalog.entities[0].model_copy(
+                    update={
+                        "relations": (
+                            SemanticRelation(
+                                name="manager",
+                                from_entity="employee",
+                                to_entity="employee",
+                                from_fields=("manager_id",),
+                                to_fields=("ghost",),
+                            ),
+                        )
+                    }
+                ),
+            )
+        )
+    with pytest.raises(ValueError, match="unknown entity"):
+        SemanticCatalog(
+            entities=(
+                catalog.entities[0].model_copy(
+                    update={
+                        "relations": (
+                            SemanticRelation(
+                                name="manager",
+                                from_entity="employee",
+                                to_entity="ghost",
+                                from_fields=("manager_id",),
+                                to_fields=("id",),
+                            ),
+                        )
+                    }
+                ),
+            )
+        )
+
+
+def test_catalog_refuses_duplicate_or_misowned_self_relations() -> None:
+    catalog = self_catalog()
+    relation = catalog.entities[0].relations[0]
+    with pytest.raises(ValueError, match="twice"):
+        SemanticCatalog(
+            entities=(catalog.entities[0].model_copy(update={"relations": (relation, relation)}),)
+        )
+    base = sample_catalog()
+    customer = base.entity("customer")
+    assert customer is not None
+    misplaced = SemanticRelation(
+        name="self",
+        from_entity="order",
+        to_entity="order",
+        from_fields=("id",),
+        to_fields=("id",),
+    )
+    with pytest.raises(ValueError, match="declared on"):
+        SemanticCatalog(
+            entities=(
+                base.entity("order"),
+                customer.model_copy(update={"relations": (misplaced,)}),
+            )
+        )
+
+
+def test_a_self_join_without_an_alias_is_refused() -> None:
+    draft = QueryDraft(
+        entity="employee",
+        fields=(DraftField(name="name"),),
+        joins=(DraftJoin(relation="manager"),),
+    )
+    assessment = DraftAssessor().assess(draft, self_catalog(), self_join_schema())
+    assert assessment.ready is False
+    assert [issue.code for issue in assessment.conflicts] == ["duplicate_join_alias"]
+    assert assessment.conflicts[0].slot == "joins[0].alias"
+    assert "self" in assessment.conflicts[0].message
+
+
+def test_a_self_join_alias_must_not_shadow_the_base_entity() -> None:
+    with pytest.raises(ValueError, match="shadow"):
+        QueryDraft(
+            entity="employee",
+            fields=(DraftField(name="name"),),
+            joins=(DraftJoin(relation="manager", alias="employee"),),
+        )
+
+
+def test_a_self_join_resolves_bare_names_to_the_base_and_qualified_to_the_join() -> None:
+    assessment = DraftAssessor().assess(self_draft(), self_catalog(), self_join_schema())
+    assert assessment.ready is True, assessment
+    assert assessment.resolved is not None
+    linked = assessment.resolved
+    assert linked.joins[0].kind == "inner"
+    assert linked.joins[0].alias == "boss"
+    assert linked.joins[0].from_alias == "employee"
+    assert linked.joins[0].from_entity == linked.joins[0].to_entity == "employee"
+    assert linked.joins[0].dimensions == ("name",)
+    assert linked.filters[0].field == "name"
+    assert linked.filters[1].field == "boss.name"
+
+
+def test_postgres_self_join_compiles_to_parameterised_sql() -> None:
+    assessment = DraftAssessor().assess(self_draft(), self_catalog(), self_join_schema())
+    assert assessment.resolved is not None
+    plan = PlanCompiler(
+        PostgresDialect(version=(16, 0, 0)),
+        self_catalog(),
+        self_join_schema(),
+        source="warehouse",
+        catalog_version="1",
+    ).compile(assessment.resolved)
+    rendered = plan.render()[0]
+    assert (
+        'FROM "employees" AS "employee" INNER JOIN "employees" AS "boss" '
+        'ON "employee"."manager_id" = "boss"."id"'
+    ) in rendered.sql
+    assert '"employee"."name" AS "name"' in rendered.sql
+    assert '"boss"."name" AS "boss.name"' in rendered.sql
+    assert '"employee"."name" = %s' in rendered.sql
+    assert '"boss"."name" = %s' in rendered.sql
+    assert rendered.parameters == ("alice", "carol", 100)
+    assert "alice" not in rendered.sql
+    assert "carol" not in rendered.sql
+    slots = [(entry.slot, entry.qualified()) for entry in plan.references]
+    assert ("joins[0].key", "employees.manager_id") in slots
+    assert ("joins[0].key", "employees.id") in slots
+
+
+def test_a_second_join_with_the_same_default_alias_is_a_duplicate() -> None:
+    draft = QueryDraft(
+        entity="order",
+        fields=(DraftField(name="status"),),
+        joins=(DraftJoin(relation="customer"), DraftJoin(relation="customer")),
+    )
+    assessment = assess(draft)
+    assert assessment.ready is False
+    assert [issue.code for issue in assessment.conflicts] == ["duplicate_join_alias"]
+    assert assessment.conflicts[0].slot == "joins[1].alias"
+
+
+def test_a_missing_relation_stays_unknown_even_with_an_outer_kind() -> None:
+    draft = QueryDraft(
+        entity="order",
+        fields=(DraftField(name="status"),),
+        joins=(DraftJoin(relation="ghost", kind="left"),),
+    )
+    assessment = assess(draft)
+    assert assessment.ready is False
+    assert assessment.unsupported[0].code == "unknown_relation"
+    assert assessment.unsupported[0].slot == "joins[0].relation"
+
+
+# ---- SQLite left-join anti-match ---------------------------------------------
+
+
+def test_sqlite_executes_a_left_join_anti_match_case(tmp_path) -> None:
+    path = tmp_path / "left_join.db"
+    import sqlite3
+
+    connection = sqlite3.connect(path)
+    try:
+        connection.executescript("""
+            CREATE TABLE customers (
+                id INTEGER PRIMARY KEY,
+                name TEXT NOT NULL
+            );
+            CREATE TABLE orders (
+                id INTEGER PRIMARY KEY,
+                customer_id INTEGER NOT NULL,
+                status TEXT NOT NULL
+            );
+            INSERT INTO customers (id, name) VALUES (1, 'alice'), (2, 'bob'), (3, 'carol');
+            INSERT INTO orders (id, customer_id, status) VALUES
+                (1, 1, 'paid'),
+                (2, 2, 'open');
+            """)
+        connection.commit()
+    finally:
+        connection.close()
+    backend = SQLiteBackend(connection_config=SQLiteConnectionConfig(database=str(path)))
+    backend.connect()
+    try:
+        snapshot = SchemaIntrospector(backend).snapshot(relations=("customers", "orders"))
+        catalog = SemanticCatalog(
+            connection_id=1,
+            version=1,
+            state="active",
+            entities=(
+                SemanticEntity(
+                    name="customer",
+                    label="Customer",
+                    fields=(
+                        SemanticField(
+                            name="id",
+                            label="Id",
+                            value_type="integer",
+                            physical=PhysicalMapping(table="customers", column="id"),
+                        ),
+                        SemanticField(
+                            name="name",
+                            label="Name",
+                            physical=PhysicalMapping(table="customers", column="name"),
+                        ),
+                    ),
+                    relations=(
+                        SemanticRelation(
+                            name="orders",
+                            from_entity="customer",
+                            to_entity="order",
+                            cardinality="one_to_many",
+                            from_fields=("id",),
+                            to_fields=("customer_id",),
+                        ),
+                    ),
+                ),
+                SemanticEntity(
+                    name="order",
+                    label="Order",
+                    fields=(
+                        SemanticField(
+                            name="id",
+                            label="Id",
+                            value_type="integer",
+                            physical=PhysicalMapping(table="orders", column="id"),
+                        ),
+                        SemanticField(
+                            name="customer_id",
+                            label="Customer id",
+                            value_type="integer",
+                            physical=PhysicalMapping(table="orders", column="customer_id"),
+                        ),
+                        SemanticField(
+                            name="status",
+                            label="Status",
+                            physical=PhysicalMapping(table="orders", column="status"),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        draft = QueryDraft(
+            entity="customer",
+            fields=(DraftField(name="name"),),
+            joins=(
+                DraftJoin(
+                    relation="orders",
+                    kind="left",
+                    alias="orders",
+                    fields=(),
+                ),
+            ),
+            filters=(DraftFilter(field="orders.id", operator="is_null"),),
+            order_by=(FieldOrder(field="name", direction="asc"),),
+        )
+        assessment = DraftAssessor().assess(draft, catalog, snapshot)
+        assert assessment.ready is True, assessment
+        assert assessment.resolved is not None
+        plan = PlanCompiler(
+            backend.dialect,
+            catalog,
+            snapshot,
+            source="warehouse",
+            catalog_version="1",
+        ).compile(assessment.resolved)
+        PlanValidator(snapshot).require_valid(plan)
+        result = PlanExecutor(backend, snapshot).execute(plan)
+        assert result.columns == ("name",)
+        assert [row["name"] for row in result.rows] == ["carol"]
     finally:
         backend.disconnect()

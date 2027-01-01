@@ -75,6 +75,14 @@ ClarificationCode = Literal[
 #: How one bounded run ended.
 QueryRunOutcome = Literal["succeeded", "answered_empty", "cannot_answer"]
 
+#: The closed join-kind vocabulary a draft may ask for.
+#:
+#: ``inner`` is the default; ``left`` keeps every left row and puts NULL on the
+#: right side when nothing matches. ``right`` and ``full`` are part of the
+#: vocabulary only where the dialect supports them (PostgreSQL does; SQLite
+#: declares right and full joins unsupported, so the compiler refuses them).
+JoinKind = Literal["inner", "left", "right", "full"]
+
 #: The closed operator subset a ``having`` predicate may use.
 HAVING_OPERATORS: tuple[OperatorName, ...] = ("eq", "ne", "lt", "le", "gt", "ge", "between")
 
@@ -121,15 +129,19 @@ class DraftField(BaseModel):
 class DraftJoin(BaseModel):
     """One relation to traverse from the base (or an already joined) entity.
 
-    ``relation`` is a **semantic relation name** from the catalog; ``alias``
-    optionally renames the joined entity in field references and output names
-    (it defaults to the relation's target entity name). ``fields`` selects
+    ``relation`` is a **semantic relation name** from the catalog; ``kind`` is
+    the join kind (``inner`` by default; ``left``/``right``/``full`` keep the
+    unmatched side with NULLs). ``alias`` optionally renames the joined entity in
+    field references and output names (it defaults to the relation's target
+    entity name; a self-join -- a relation whose target is its source -- needs an
+    explicit alias distinct from the base entity name). ``fields`` selects
     semantic fields of the joined entity, projected after the base fields.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     relation: str = Field(min_length=1, max_length=200, pattern=NAME_PATTERN)
+    kind: JoinKind = "inner"
     alias: str | None = Field(default=None, min_length=1, max_length=200, pattern=NAME_PATTERN)
     fields: tuple[DraftField, ...] = Field(default=(), max_length=64)
 
@@ -230,6 +242,7 @@ class LinkedJoin(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     relation: str = Field(min_length=1, max_length=200, pattern=NAME_PATTERN)
+    kind: JoinKind = "inner"
     alias: str = Field(min_length=1, max_length=200, pattern=NAME_PATTERN)
     from_alias: str = Field(min_length=1, max_length=200, pattern=NAME_PATTERN)
     from_entity: str = Field(min_length=1, max_length=200, pattern=NAME_PATTERN)
@@ -433,6 +446,7 @@ __all__ = [
     "DraftJoin",
     "FieldOrder",
     "HAVING_OPERATORS",
+    "JoinKind",
     "LinkedFilter",
     "LinkedJoin",
     "LinkedMeasure",

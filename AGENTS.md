@@ -223,11 +223,21 @@ and content hashing only, never an execution path.
   inverted time range / conflicting equalities / disallowed operator / aggregate
   on a dimension / HAVING on a non-aggregated field `conflicts`, defaults
   `assumptions`; ready is exactly the absence of the first four. A draft may name
-  catalog relations in `joins` (relation name, optional alias, selected fields);
-  the compiler emits one typed inner join per relation with its declared keys and
-  qualifies every column by alias, plus `SELECT DISTINCT`, `NOT IN`,
-  `IS NOT NULL`, `COUNT(DISTINCT ...)` and `HAVING` through the framework's
-  expressions. An assessment issue never names a physical table or column. A
+  catalog relations in `joins` (relation name, closed kind `inner` default /
+  `left` / `right` / `full`, optional alias, selected fields); a self-relation
+  (`from_entity == to_entity`) needs an explicit alias distinct from the base and
+  bare field names stay with the base while `alias.field` reads the joined side.
+  The compiler emits one typed join per relation with its declared keys, using
+  the dialect's own `supports_*_join` capability (SQLite: inner/left; PostgreSQL:
+  all four; an unsupported kind is a plan issue at `joins[i].kind`) and qualifies
+  every column by alias, plus `SELECT DISTINCT`, `NOT IN`, `IS NOT NULL`,
+  `COUNT(DISTINCT ...)` and `HAVING` through the framework's expressions. Outer
+  joins leave their missing side NULL even for NOT NULL columns, so the
+  validator checks existence only and never assumes matched columns are non-null;
+  an empty answer is still `answered_empty`, whose meaning depends on the join
+  (no matching row for an inner join, no unmatched base row at all for a left
+  join, and none needed for an anti-match `IS NULL` filter). An assessment issue
+  never names a physical table or column. A
   ready draft runs through `QueryRun`: compile, validate the expression's
   references, execute read-only -- one deterministic pass, with no model in it, so
   a run is replayable; an empty answer is `answered_empty` and a request the
@@ -276,7 +286,19 @@ and content hashing only, never an execution path.
   settles the run as terminal first, cancels the queue entry and the awaiting task
   if this process holds it (the driver call is aborted), and a late outcome is
   recorded as a typed observation instead of overwriting a terminal phase; a
-  cancelled-while-queued run answers no rows. Schema snapshots are cached per
+  cancelled-while-queued run answers no rows. A run persists its semantic request
+  in `NlqRunParameters` (`contracts/run.py`): the `QueryDraft` the dry run
+  compiled from plus the template id when one supplied it -- never SQL text, a
+  statement, a plan object or a physical name. A worker in another process (fresh
+  `PreparedStore`, same durable storage) reconstructs from those parameters: it
+  fetches the immutable catalog snapshot for `(source, catalog_version)`, fetches
+  the template and verifies its content hash when an id names one, compiles and
+  validates through the same path, and executes only when the resulting
+  `plan_hash` equals the stored one; otherwise the run fails with
+  `plan_hash_mismatch` and nothing is executed. A run persisted before the
+  request was stored (no draft) fails with the typed `preparation_missing` code.
+  `PreparedStore` stays a convenience cache for `execute` and is never required
+  for execution. Schema snapshots are cached per
   `(source, catalog_version, relations, content_hash)` (`services/snapshots.py`)
   with an explicit invalidation entry point, so a dry run and its execution
   introspect once.
@@ -324,6 +346,9 @@ and content hashing only, never an execution path.
   `PlanExecutor`, and never give the reference connection a write path.
 - Datasets are typed data (`BenchmarkDataset` with schema, seed, declared
   relations and cases); a new one is a value plus one `DatasetRegistry` entry.
+  The bundled dataset declares its relations, so every case -- including the
+  left-join anti-match `customers-without-orders` -- is answerable by the draft
+  vocabulary and judged by execution accuracy.
   The experiment record is stable JSON and must stay reproducible (dataset hash,
   code version, model bindings, repeats, seed, temperature, timestamp).
 - No model is hardcoded: `--models` names catalog ids, and the chat service is

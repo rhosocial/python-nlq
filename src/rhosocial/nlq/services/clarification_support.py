@@ -11,6 +11,9 @@ The rules, in one place:
 
 * an unknown entity or field is ``unsupported`` (with the semantic candidates
   the caller may choose from);
+* a join carries its closed kind (``inner`` default, ``left``/``right``/``full``)
+  into the linked request; a self-relation needs an explicit alias that is
+  neither the base entity name nor an alias already in scope;
 * a draft with no field is ``missing``;
 * an enum value matching several labels is ``ambiguous`` -- the lookup is the
   existing bounded resolve path, never a second statement;
@@ -249,6 +252,19 @@ class DraftAssessor:
                     )
                 )
                 continue
+            if relation.from_entity == relation.to_entity and join.alias is None:
+                conflicts.append(
+                    self.issue(
+                        f"{slot}.alias",
+                        "duplicate_join_alias",
+                        (
+                            f"the relation {join.relation!r} joins {relation.to_entity!r} "
+                            "to itself; give it an explicit alias distinct from "
+                            f"{from_member.alias!r}"
+                        ),
+                    )
+                )
+                continue
             alias = join.alias or relation.to_entity
             if scope.member(alias) is not None:
                 conflicts.append(
@@ -271,6 +287,7 @@ class DraftAssessor:
             )
             binding = LinkedJoin(
                 relation=relation.name,
+                kind=join.kind,
                 alias=alias,
                 from_alias=from_member.alias,
                 from_entity=relation.from_entity,
@@ -602,8 +619,9 @@ class DraftAssessor:
             if relation is None:
                 continue
             target = catalog.entity(relation.to_entity)
-            if target is not None:
-                scope = scope.add(join.alias or relation.to_entity, target)
+            alias = join.alias or relation.to_entity
+            if target is not None and scope.member(alias) is None:
+                scope = scope.add(alias, target)
         requests: list[ValueRequest] = []
         seen: set[ValueRequest] = set()
         for entry in draft.filters:
