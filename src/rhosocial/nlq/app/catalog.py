@@ -97,37 +97,6 @@ _DECLARATIONS: dict[str, ScopeDeclaration] = {
             "/executions/{id} (web, other principal's record)",
         ),
     ),
-    NlqScopes.JOBS_SUBMIT: ScopeDeclaration(
-        scope=NlqScopes.JOBS_SUBMIT,
-        allows="Submit an asynchronous query job for background execution.",
-        holder="user",
-        risk="medium",
-        actions=("nlq.jobs.submit",),
-    ),
-    NlqScopes.JOBS_READ: ScopeDeclaration(
-        scope=NlqScopes.JOBS_READ,
-        allows="Read the state and outcome of one's own jobs.",
-        holder="user",
-        risk="low",
-        actions=("nlq.jobs.status",),
-    ),
-    NlqScopes.JOBS_CANCEL: ScopeDeclaration(
-        scope=NlqScopes.JOBS_CANCEL,
-        allows="Cancel one's own queued or running jobs.",
-        holder="user",
-        risk="low",
-        actions=("nlq.jobs.cancel",),
-    ),
-    NlqScopes.JOBS_ADMIN: ScopeDeclaration(
-        scope=NlqScopes.JOBS_ADMIN,
-        allows=(
-            "Read and cancel any principal's jobs (cross-principal visibility). Never "
-            "implied by jobs:read or jobs:cancel."
-        ),
-        holder="operator",
-        risk="medium",
-        surfaces=("nlq.jobs.status / nlq.jobs.cancel (cross-principal gate in action)",),
-    ),
     NlqScopes.SEMANTICS_READ: ScopeDeclaration(
         scope=NlqScopes.SEMANTICS_READ,
         allows=(

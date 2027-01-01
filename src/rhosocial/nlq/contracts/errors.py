@@ -26,7 +26,6 @@ from rhosocial.agentplane.errors import (
     DuplicateObject,
     ErrorFamily,
     NotFound,
-    RateLimited,
     ServiceUnavailable,
     StateConflict,
     ValidationError,
@@ -249,26 +248,6 @@ class BackendDriverUnavailableError(NlqError, ServiceUnavailable):
     code = "backend_driver_unavailable"
 
 
-class QuotaExceededError(NlqError, RateLimited):
-    """A principal already holds its concurrency or daily job allowance.
-
-    ``retry_after_seconds`` is how long the caller should wait (the protocol
-    surfaces render it as ``Retry-After`` with a 429).
-    """
-
-    code = "quota_exceeded"
-
-    def __init__(
-        self,
-        message: str,
-        *,
-        details: Mapping[str, Any] | None = None,
-        retry_after_seconds: float = 0.0,
-    ) -> None:
-        super().__init__(message, details=details, retry_after=max(0.0, retry_after_seconds))
-        self.retry_after_seconds = max(0.0, retry_after_seconds)
-
-
 class SemanticCatalogNotFoundError(NlqError, NotFound):
     """No published catalog version exists for that source."""
 
@@ -292,12 +271,6 @@ class InvalidSemanticMappingError(NlqError, ValidationError):
     """A semantic field maps to something the schema does not have."""
 
     code = "invalid_semantic_mapping"
-
-
-class JobNotFoundError(NlqError, NotFound):
-    """No job with that id is visible to this principal."""
-
-    code = "job_not_found"
 
 
 class SourceNotFoundError(NlqError, NotFound):
@@ -412,9 +385,3 @@ class TemplateOverrideInvalidError(NlqError, ValidationError):
 
     code = "template_override_invalid"
     declared_details: frozenset[str] | None = frozenset({"template_id", "problems"})
-
-
-class JobContentUnavailableError(NlqError, StateConflict):
-    """The job's question was not retained (or cannot be decrypted)."""
-
-    code = "job_content_unavailable"

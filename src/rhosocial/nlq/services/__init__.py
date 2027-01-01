@@ -13,9 +13,6 @@ from .backends import (
 from .catalogs import AsyncCatalogService, CatalogProvider, SnapshotReader
 from .connections import ConnectionService
 from .connections_async import AsyncConnectionService
-from .job_runner import AsyncJobRunner, JobRunner
-from .jobs import JobService
-from .jobs_async import AsyncJobService
 from .queries import QueryService
 from .queries_async import AsyncQueryService
 from .query_run import QueryRun
@@ -34,6 +31,7 @@ from .run_store import (
     RunStorageVendor,
     RunStorageVendorError,
 )
+from .run_worker import AsyncRunWorker, WorkerOutcome, WorkerResult
 from .runs import (
     NlqRunService,
     PassthroughValueResolver,
@@ -61,9 +59,6 @@ from .suggestions import (
 from .support import (
     ConnectionMapping,
     ExecutionMapping,
-    JobContentPolicy,
-    JobContentSealer,
-    JobMapping,
     PayloadDigest,
     QueryAnswerFactory,
     QueryMapping,
@@ -75,13 +70,12 @@ __all__ = [
     "AsyncCatalogService",
     "AsyncConnectionBackendFactory",
     "AsyncConnectionService",
-    "AsyncJobRunner",
-    "AsyncJobService",
     "AsyncNlqRunStore",
     "AsyncQueryRun",
     "AsyncQueryService",
     "AsyncResultRetention",
     "AsyncRunStore",
+    "AsyncRunWorker",
     "AsyncSourceProvider",
     "AsyncSourceSession",
     "BackendConfigBuilder",
@@ -90,11 +84,6 @@ __all__ = [
     "ConnectionMapping",
     "ConnectionService",
     "ExecutionMapping",
-    "JobContentPolicy",
-    "JobContentSealer",
-    "JobMapping",
-    "JobRunner",
-    "JobService",
     "LiveRun",
     "LiveRuns",
     "NlqRunCommit",
@@ -131,4 +120,6 @@ __all__ = [
     "ValueAnswer",
     "ValueLookup",
     "ValueResolver",
+    "WorkerOutcome",
+    "WorkerResult",
 ]

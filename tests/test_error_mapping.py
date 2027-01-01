@@ -54,7 +54,6 @@ from rhosocial.nlq.contracts.errors import (
     InvalidConnectionSettingsError,
     NlqError,
     QueryCanceledError,
-    QuotaExceededError,
     SourceNotConfiguredError,
     TargetUnavailableError,
 )
@@ -71,9 +70,6 @@ STATUS_BY_FAMILY: dict[ErrorFamily, int] = {
 
 QUERY = Principal("user-1", frozenset({NlqScopes.QUERY_INVOKE}))
 
-#: The number ``rate_limited`` has always had: an exact-code override wins over
-#: the family's, so a deployed script never sees its number move.
-RATE_LIMITED_EXIT = 6
 
 #: One dry-run request: the shape every refusal below is raised out of.
 DRY_RUN = {"source": "warehouse", "catalog_version": "2027-01-01", "question": "top orders"}
@@ -389,20 +385,6 @@ def test_another_nlq_refusal_travels_as_itself() -> None:
     assert status_for(translated) == 409
     assert exit_code(translated) == FAMILY_EXITS[ErrorFamily.CONFLICT]
     assert "nlq_code" not in wire(translated)["details"], "the retired second vocabulary is gone"
-
-
-def test_a_quota_refusal_keeps_its_retry_hint_on_every_surface() -> None:
-    """429 on REST, exit 6 for the CLI: the family places it, the class says retry."""
-    error = QuotaExceededError("over the daily allowance", retry_after_seconds=30.0)
-    translated = NlqErrorMapper.translate(error)
-    assert translated is error
-    assert translated.family is ErrorFamily.UNAVAILABLE
-    assert Refusal.of(translated).retry_after == 30.0
-    assert status_for(translated) == 429
-    # ``quota_exceeded`` is this service's own code. The framework's class rule
-    # answers "is this a rate limit" from the class, so the exit code stays 6
-    # whatever the code is called; the payload still says why.
-    assert exit_code(translated) == RATE_LIMITED_EXIT
 
 
 # ---- the shells ------------------------------------------------------------

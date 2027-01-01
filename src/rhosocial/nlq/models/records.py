@@ -131,48 +131,6 @@ class _ExecutionFields:
     created_at: Annotated[datetime | None, UseSqlType(DateTimeType())] = None
 
 
-class _JobFields:
-    """One asynchronous query job: its owner, target, content and lifecycle.
-
-    ``question`` holds the sealed question (AES-GCM envelope) when the content
-    policy retains it, and is empty when it is omitted; ``question_fingerprint``
-    is always the digest, so an omitted question can still be correlated.
-    ``source`` and ``catalog_version`` are the published catalog the submitter
-    named: the worker links against exactly that version, never against what a
-    deployment publishes later.
-    """
-
-    execution_id: int | None = None
-    principal_issuer: Annotated[str, UseSqlType(VarCharType(length=200))] = ""
-    principal_subject: Annotated[str, UseSqlType(VarCharType(length=200))] = ""
-    principal_type: Annotated[str, UseSqlType(VarCharType(length=16))] = "user"
-    connection_id: int = 0
-    question: Annotated[str, UseSqlType(TextType())] = ""
-    question_fingerprint: Annotated[str, UseSqlType(VarCharType(length=64))] = ""
-    source: Annotated[str, UseSqlType(VarCharType(length=200))] = ""
-    catalog_version: Annotated[str, UseSqlType(VarCharType(length=200))] = ""
-    model_hint: Annotated[str, UseSqlType(VarCharType(length=200))] = ""
-    state: Annotated[str, UseSqlType(VarCharType(length=16))] = "queued"
-    lease_until: Annotated[datetime | None, UseSqlType(DateTimeType())] = None
-    estimated_rows: int | None = None
-    estimated_cost: Annotated[Decimal | None, UseSqlType(MONEY)] = None
-    error_code: Annotated[str, UseSqlType(VarCharType(length=64))] = ""
-    created_at: Annotated[datetime | None, UseSqlType(DateTimeType())] = None
-    started_at: Annotated[datetime | None, UseSqlType(DateTimeType())] = None
-    finished_at: Annotated[datetime | None, UseSqlType(DateTimeType())] = None
-
-
-class _JobLimitFields:
-    """Per-principal job allowances; one row per principal key."""
-
-    principal_issuer: Annotated[str, UseSqlType(VarCharType(length=200))] = ""
-    principal_subject: Annotated[str, UseSqlType(VarCharType(length=200))] = ""
-    principal_type: Annotated[str, UseSqlType(VarCharType(length=16))] = "user"
-    max_concurrent: int = 2
-    daily_max: int | None = None
-    priority: int = 0
-
-
 class _ResultFields:
     """One retained result: the sealed envelope of one execution's rows.
 
@@ -272,40 +230,6 @@ class NlqExecutionRecord(
             )
         saved: int = super().save()
         return saved
-
-
-class NlqJobRecord(NlqSchemaBoundRecord, _JobFields, UtcTimestampMixin, ActiveRecord):
-    """One asynchronous query job, synchronous twin."""
-
-    __table_name__ = "nlq_jobs"
-    __primary_key__ = "id"
-
-    c: ClassVar[FieldProxy] = FieldProxy()
-
-    id: Annotated[int | None, UseColumnAttributes(IdentityAttribute(generation="BY DEFAULT"))] = (
-        None
-    )
-
-    @classmethod
-    def table_name(cls) -> str:
-        return cls.__table_name__
-
-
-class NlqJobLimitRecord(NlqSchemaBoundRecord, _JobLimitFields, UtcTimestampMixin, ActiveRecord):
-    """Per-principal job allowances, synchronous twin."""
-
-    __table_name__ = "nlq_job_limits"
-    __primary_key__ = "id"
-
-    c: ClassVar[FieldProxy] = FieldProxy()
-
-    id: Annotated[int | None, UseColumnAttributes(IdentityAttribute(generation="BY DEFAULT"))] = (
-        None
-    )
-
-    @classmethod
-    def table_name(cls) -> str:
-        return cls.__table_name__
 
 
 class NlqSchemaMigrationRecord(NlqSchemaBoundRecord, UtcTimestampMixin, ActiveRecord):
@@ -429,42 +353,6 @@ class AsyncNlqExecutionRecord(
             )
         saved: int = await super().save()
         return saved
-
-
-class AsyncNlqJobRecord(NlqSchemaBoundRecord, _JobFields, UtcTimestampMixin, AsyncActiveRecord):
-    """One asynchronous query job, asynchronous twin."""
-
-    __table_name__ = "nlq_jobs"
-    __primary_key__ = "id"
-
-    c: ClassVar[FieldProxy] = FieldProxy()
-
-    id: Annotated[int | None, UseColumnAttributes(IdentityAttribute(generation="BY DEFAULT"))] = (
-        None
-    )
-
-    @classmethod
-    def table_name(cls) -> str:
-        return cls.__table_name__
-
-
-class AsyncNlqJobLimitRecord(
-    NlqSchemaBoundRecord, _JobLimitFields, UtcTimestampMixin, AsyncActiveRecord
-):
-    """Per-principal job allowances, asynchronous twin."""
-
-    __table_name__ = "nlq_job_limits"
-    __primary_key__ = "id"
-
-    c: ClassVar[FieldProxy] = FieldProxy()
-
-    id: Annotated[int | None, UseColumnAttributes(IdentityAttribute(generation="BY DEFAULT"))] = (
-        None
-    )
-
-    @classmethod
-    def table_name(cls) -> str:
-        return cls.__table_name__
 
 
 class AsyncNlqSchemaMigrationRecord(NlqSchemaBoundRecord, UtcTimestampMixin, AsyncActiveRecord):

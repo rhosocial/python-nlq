@@ -30,8 +30,6 @@ rewritten or deleted)::
     ALTER TABLE public.nlq_queries             SET SCHEMA nlq;
     ALTER TABLE public.nlq_introspection       SET SCHEMA nlq;
     ALTER TABLE public.nlq_executions          SET SCHEMA nlq;
-    ALTER TABLE public.nlq_jobs                SET SCHEMA nlq;
-    ALTER TABLE public.nlq_job_limits          SET SCHEMA nlq;
     ALTER TABLE public.nlq_schema_migrations   SET SCHEMA nlq;
     ALTER TABLE public.nlq_results             SET SCHEMA nlq;
     ALTER TABLE public.nlq_task_runs           SET SCHEMA nlq;
@@ -182,14 +180,7 @@ class NlqMigrations:
         ),
         NlqMigration(
             version=10,
-            name=(
-                "jobs name the published catalog version; the catalog now lives outside "
-                "this application"
-            ),
-            add_columns=(
-                ("nlq_jobs", "source"),
-                ("nlq_jobs", "catalog_version"),
-            ),
+            name="the catalog now lives outside this application",
             drop_tables=(
                 "nlq_semantic_entities",
                 "nlq_semantic_fields",
@@ -213,6 +204,11 @@ class NlqMigrations:
                 ("nlq_task_runs", "error_code"),
                 ("nlq_task_runs", "observed_outcome_after_cancel"),
             ),
+        ),
+        NlqMigration(
+            version=12,
+            name="retire the legacy job queue: drops nlq_jobs and nlq_job_limits",
+            drop_tables=("nlq_jobs", "nlq_job_limits"),
         ),
     )
 

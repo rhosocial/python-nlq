@@ -1,4 +1,4 @@
-# tests/test_identity.py
+﻿# tests/test_identity.py
 
 """Identity seam: one identity system per deployment, local credentials and Web session.
 
@@ -271,7 +271,7 @@ async def test_browser_session_and_bearer_token_extraction() -> None:
         token=LocalTokenIdentity(
             user_id=7,
             token_id=3,
-            scopes=frozenset({"nlq.query:invoke", "nlq.jobs:read"}),
+            scopes=frozenset({"nlq.query:invoke", "nlq.semantics:read"}),
             expires_at=MOMENT + timedelta(hours=1),
         ),
         scopes=frozenset({"nlq.query:invoke"}),
@@ -287,12 +287,12 @@ async def test_browser_session_and_bearer_token_extraction() -> None:
     assert principal is not None
     assert principal.subject == "7"
     assert principal.issuer == LOCAL_IDENTITY_ISSUER
-    assert principal.scopes == frozenset({"nlq.query:invoke", "nlq.jobs:read"})
+    assert principal.scopes == frozenset({"nlq.query:invoke", "nlq.semantics:read"})
     assert principal.token_id == "3"
     sdk = await resolver.verify_token("opaque-token")
     assert sdk is not None
     assert sdk.subject == "7"
-    assert sdk.scopes == ["nlq.jobs:read", "nlq.query:invoke"]
+    assert sdk.scopes == ["nlq.query:invoke", "nlq.semantics:read"]
     assert await resolver.resolve("") is None
     assert resolver.metadata() is None
 
@@ -583,13 +583,13 @@ async def test_real_session_and_token_revocation_and_disabled_user(
     assert identity.csrf_matches(issued.csrf_token)
 
     token = await create_access_token_async(
-        user, "cli", scopes=["nlq.query:invoke", "nlq.jobs:read"]
+        user, "cli", scopes=["nlq.query:invoke", "nlq.semantics:read"]
     )
     token_identity = await provider.authenticate_access_token(token.raw_token)
     assert token_identity is not None
-    assert token_identity.scopes == frozenset({"nlq.query:invoke", "nlq.jobs:read"})
+    assert token_identity.scopes == frozenset({"nlq.query:invoke", "nlq.semantics:read"})
     assert await provider.scopes_for_user(user.id) == frozenset(
-        {"nlq.query:invoke", "nlq.jobs:read"}
+        {"nlq.query:invoke", "nlq.semantics:read"}
     )
 
     await revoke_session_async(issued.raw_token)

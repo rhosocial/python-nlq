@@ -60,8 +60,6 @@ from .errors import (
     InvalidConnectionSettingsError,
     InvalidQueryDefinitionError,
     InvalidSemanticMappingError,
-    JobContentUnavailableError,
-    JobNotFoundError,
     ModelRequestRejectedError,
     ModelUnavailableError,
     NamedQueryDisabledError,
@@ -71,7 +69,6 @@ from .errors import (
     PreparationStaleError,
     QueryCanceledError,
     QueryGenerationFailedError,
-    QuotaExceededError,
     RunNotFoundError,
     SemanticCatalogNotFoundError,
     SemanticEntityNotFoundError,
@@ -87,7 +84,6 @@ from .errors import (
 )
 from .execution import ExecutionQuery, ExecutionStatus, ExecutionView
 from .inputs import NlqInput
-from .job import JobLimits, JobQuery, JobState, JobSubmission, JobView
 from .plan import (
     Aggregate,
     Direction,
@@ -189,13 +185,6 @@ __all__ = [
     "InvalidConnectionSettingsError",
     "InvalidQueryDefinitionError",
     "InvalidSemanticMappingError",
-    "JobContentUnavailableError",
-    "JobLimits",
-    "JobNotFoundError",
-    "JobQuery",
-    "JobState",
-    "JobSubmission",
-    "JobView",
     "JsonSafety",
     "LinkedFilter",
     "LinkedMeasure",
@@ -228,7 +217,6 @@ __all__ = [
     "QueryRunResult",
     "QueryRunRound",
     "QueryRunTrace",
-    "QuotaExceededError",
     "RelationCardinality",
     "RelationView",
     "RenderedQuery",

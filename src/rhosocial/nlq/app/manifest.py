@@ -76,10 +76,6 @@ class NlqManifest:
             NlqScopes.SOURCES_READ: "Discover the data sources this deployment publishes",
             NlqScopes.CONNECTIONS_ADMIN: "Manage stored database connections",
             NlqScopes.EXECUTIONS_READ: "Read execution metadata",
-            NlqScopes.JOBS_SUBMIT: "Submit asynchronous query jobs",
-            NlqScopes.JOBS_READ: "Read the state of one's own jobs",
-            NlqScopes.JOBS_CANCEL: "Cancel one's own jobs",
-            NlqScopes.JOBS_ADMIN: "Read and cancel any principal's jobs",
             NlqScopes.SEMANTICS_READ: "Describe a published catalog version and resolve values",
         }
 
@@ -170,10 +166,9 @@ class NlqManifest:
                     "credential_storage": "aes-256-gcm",
                     "backends": list(BACKEND_NAMES),
                 },
-                "jobs": {
-                    "execution": "asynchronous",
-                    "quota": "per-principal concurrency, optional daily cap",
-                    "question_retention": "sealed or omitted by policy",
+                "runs": {
+                    "execution": "asynchronous, framework task queue with leased claims",
+                    "worker": "deployment-owned AsyncRunWorker",
                 },
             },
         )

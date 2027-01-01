@@ -3,9 +3,9 @@
 """The NLQ agentplane application: action specs, REST/MCP mounting, manifest.
 
 This is the only layer that knows agentplane. It assembles the async services
-behind the ActionSpecs of the NLQ surface -- query, connections, executions,
-jobs and the read-only catalog discovery -- mounts them on REST and MCP shells,
-and publishes the manifest with its doctor.
+behind the ActionSpecs of the NLQ surface -- query, connections, executions and
+the read-only catalog discovery -- mounts them on REST and MCP shells, and
+publishes the manifest with its doctor.
 
 :class:`NlqApplication` is the one place NLQ refusals become agentplane errors:
 both shells catch ``AgentplaneError``, so translation belongs to dispatch.
@@ -44,7 +44,6 @@ from ..contracts.connection import (
 )
 from ..contracts.errors import NlqError
 from ..contracts.execution import ExecutionQuery, ExecutionView
-from ..contracts.job import JobQuery, JobSubmission, JobView
 from ..contracts.query import QueryAnswer, QueryRequest
 from ..contracts.semantics import (
     CatalogView,
@@ -63,7 +62,6 @@ from ..models.module import AsyncNlqStorageModule
 from ..services.catalogs import AsyncCatalogService, CatalogProvider
 from ..services.config_tasks import AsyncConfigTaskService
 from ..services.connections_async import AsyncConnectionService
-from ..services.jobs_async import AsyncJobService
 from ..services.queries_async import AsyncQueryService
 from ..services.semantic_support import SemanticAuthorizer
 from ..services.sources import AsyncSourceProvider
@@ -71,9 +69,6 @@ from .actions import (
     ConnectionsListAction,
     ConnectionsRegisterAction,
     ExecutionsGetAction,
-    JobsCancelAction,
-    JobsStatusAction,
-    JobsSubmitAction,
     QueryInvokeAction,
     SemanticsDescribeAction,
     SemanticsResolveAction,
@@ -123,7 +118,6 @@ class NlqApp:
         resolver: Any,
         connections: AsyncConnectionService | None = None,
         queries: AsyncQueryService | None = None,
-        jobs: AsyncJobService | None = None,
         catalogs: AsyncCatalogService | None = None,
         storage: AsyncNlqStorageModule | None = None,
         web_identity: Any = None,
@@ -137,7 +131,6 @@ class NlqApp:
         self._resolver = resolver
         self._connections = connections
         self._queries = queries
-        self._jobs = jobs
         self._catalogs = catalogs
         self._storage = storage
         self._web_identity = web_identity
@@ -170,10 +163,6 @@ class NlqApp:
     @property
     def queries(self) -> AsyncQueryService | None:
         return self._queries
-
-    @property
-    def jobs(self) -> AsyncJobService | None:
-        return self._jobs
 
     @property
     def catalogs(self) -> AsyncCatalogService | None:
@@ -243,7 +232,6 @@ class NlqApp:
         config: NlqConfig | None = None,
         connections: AsyncConnectionService | None = None,
         queries: AsyncQueryService | None = None,
-        jobs: AsyncJobService | None = None,
         catalogs: CatalogProvider | None = None,
         source_provider: AsyncSourceProvider | None = None,
         authorizer: SemanticAuthorizer | None = None,
@@ -308,11 +296,8 @@ class NlqApp:
         list_action = ConnectionsListAction(connections, queries)
         register_action = ConnectionsRegisterAction(connections, queries)
         execution_action = ExecutionsGetAction(connections, queries)
-        submit_action = JobsSubmitAction(connections, queries, jobs)
-        status_action = JobsStatusAction(connections, queries, jobs)
-        cancel_action = JobsCancelAction(connections, queries, jobs)
-        describe_action = SemanticsDescribeAction(connections, queries, jobs, catalog_service)
-        resolve_action = SemanticsResolveAction(connections, queries, jobs, catalog_service)
+        describe_action = SemanticsDescribeAction(connections, queries, catalog_service)
+        resolve_action = SemanticsResolveAction(connections, queries, catalog_service)
         application = NlqApplication(
             title=settings.name,
             settings=None,
@@ -324,9 +309,6 @@ class NlqApp:
                     spec=cls.connections_register_spec(register_action), surface="api"
                 ),
                 AsyncMountedAction(spec=cls.executions_get_spec(execution_action), surface="api"),
-                AsyncMountedAction(spec=cls.jobs_submit_spec(submit_action), surface="api"),
-                AsyncMountedAction(spec=cls.jobs_status_spec(status_action), surface="api"),
-                AsyncMountedAction(spec=cls.jobs_cancel_spec(cancel_action), surface="api"),
                 AsyncMountedAction(
                     spec=cls.semantics_describe_spec(describe_action), surface="api"
                 ),
@@ -355,7 +337,6 @@ class NlqApp:
             resolver=principal_resolver,
             connections=connections,
             queries=queries,
-            jobs=jobs,
             catalogs=catalog_service,
             storage=storage,
             web_identity=web_identity,
@@ -483,80 +464,6 @@ class NlqApp:
             effect="read",
             surfaces=frozenset({"rest"}),
             rest=RestBinding(path="/v1/admin/executions/{execution_id}", method="GET"),
-        )
-
-    @classmethod
-    def jobs_submit_spec(cls, action: JobsSubmitAction) -> ActionSpec:
-        return ActionSpec(
-            id="nlq.jobs.submit",
-            action=action,
-            track="async",
-            summary="Queue one natural-language question for background execution",
-            input=JobSubmission,
-            output=JobView,
-            scopes=frozenset({NlqScopes.JOBS_SUBMIT}),
-            effect="write",
-            idempotent=False,
-            surfaces=frozenset({"rest", "mcp"}),
-            rest=RestBinding(path="/v1/jobs", method="POST"),
-            mcp=McpBinding(
-                tool="nlq_jobs_submit",
-                title="Submit a background NLQ job",
-                description=(
-                    "Queue a natural-language question against a named connection and "
-                    "return the job id and state. Poll nlq_jobs_status for the outcome; "
-                    "the job links to an execution id, never to SQL, a plan or a schema."
-                ),
-                open_world_hint=True,
-            ),
-        )
-
-    @classmethod
-    def jobs_status_spec(cls, action: JobsStatusAction) -> ActionSpec:
-        return ActionSpec(
-            id="nlq.jobs.status",
-            action=action,
-            track="async",
-            summary="Read one job's state and outcome",
-            input=JobQuery,
-            output=JobView,
-            scopes=frozenset({NlqScopes.JOBS_READ}),
-            effect="read",
-            surfaces=frozenset({"rest", "mcp"}),
-            rest=RestBinding(path="/v1/jobs/{job_id}", method="GET"),
-            mcp=McpBinding(
-                tool="nlq_jobs_status",
-                title="Read one NLQ job",
-                description=(
-                    "Return the state, linked execution id and error code of one job "
-                    "owned by the caller (administrators may read any job)."
-                ),
-            ),
-        )
-
-    @classmethod
-    def jobs_cancel_spec(cls, action: JobsCancelAction) -> ActionSpec:
-        return ActionSpec(
-            id="nlq.jobs.cancel",
-            action=action,
-            track="async",
-            summary="Cancel one queued or running job",
-            input=JobQuery,
-            output=JobView,
-            scopes=frozenset({NlqScopes.JOBS_CANCEL}),
-            effect="write",
-            idempotent=True,
-            surfaces=frozenset({"rest", "mcp"}),
-            rest=RestBinding(path="/v1/jobs/{job_id}/cancel", method="POST"),
-            mcp=McpBinding(
-                tool="nlq_jobs_cancel",
-                title="Cancel one NLQ job",
-                description=(
-                    "Cancel a job owned by the caller (administrators may cancel any "
-                    "job) and release its concurrency slot. Cancelling a finished job "
-                    "returns it unchanged."
-                ),
-            ),
         )
 
     @classmethod

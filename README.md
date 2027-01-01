@@ -52,9 +52,9 @@ The P0 slice:
 - read-only EXPLAIN estimation (`engine/estimator.py`): SQLite
   `EXPLAIN QUERY PLAN`, PostgreSQL `EXPLAIN (FORMAT JSON)`, a documented
   unsupported answer everywhere else -- never `EXPLAIN ANALYZE`;
-- asynchronous query jobs with per-principal concurrency (and optional daily)
-  quotas, leases and a bounded worker loop (`models/jobs.py`,
-  `services/jobs*.py`, `services/job_runner.py`);
+- the deployment-owned run worker over the framework task queue
+  (`services/run_worker.py`): `nlq.query.execute` enqueues a run and the worker
+  claims it with a lease, heartbeats while it executes and completes it;
 - the semantic layer: a catalog version published by its data owner -- reached
   through the injected `CatalogProvider` -- with the read-only `describe` /
   `resolve` discovery actions over it (`contracts/semantics.py`,
@@ -287,15 +287,20 @@ rhosocial.nlq.models.impl.postgres.schema.create_nlq_connections`.
 | `nlq_queries` | named query: connection, definition JSON (a validated plan or an `admin_sql` statement), creator, enabled |
 | `nlq_introspection` | cached schema snapshot per connection: fingerprint, schema JSON, captured time (TTL + explicit invalidation) |
 | `nlq_executions` | one immutable row per execution: principal, plan and hashes, model binding, price version, usage, cost, latency, rows, status, error code, idempotency key, the loop's round count and internal trace |
-| `nlq_jobs` | one asynchronous job: owner, connection, published source and catalog version, sealed (or omitted) question, model hint, state, lease, estimate, linked execution, timestamps |
-| `nlq_job_limits` | per-principal allowance: max concurrent jobs, optional daily maximum, priority |
 | `nlq_results` | one retained result per execution: AES-256-GCM envelope (AAD = execution id), plaintext size, expiry, creation time |
 | `nlq_schema_migrations` | applied migration versions |
+
+The framework task-queue tables (`task_run_queue`, `task_queue_migrations`) are
+provisioned from the framework's own declarations with the rest of the storage;
+the deployed run worker leases entries from them.
 
 The catalog is not stored here: migration 10 drops the retired
 `nlq_semantic_entities`, `nlq_semantic_fields`, `nlq_semantic_relations` and
 `nlq_semantic_reviews` tables (`DROP TABLE IF EXISTS`), because a catalog
 version is published by its data owner and read through `CatalogProvider`.
+Migration 12 likewise drops the retired legacy job queue tables `nlq_jobs` and
+`nlq_job_limits` with `DROP TABLE IF EXISTS`; the framework task queue plus the
+deployment worker is the only background execution mechanism.
 
 `NLQ_MASTER_KEY` seals credentials with AES-256-GCM; the plaintext never
 reaches the database, a log or a response. Registration forces `read_only`,
@@ -328,27 +333,6 @@ the expression layer and run the backend's read-only EXPLAIN -- never
 
 `QueryEstimate` carries `estimated_rows`, `estimated_cost` (a `Decimal`),
 `supported` and `detail`; a supported answer may still have no numbers.
-
-### Asynchronous jobs
-
-A job is one question queued for background execution; its submission carries
-`source` and `catalog_version`, stored with the row, so the worker links against
-exactly the published catalog version the submitter named. Submission checks the
-principal's `nlq_job_limits` row (default: 2 concurrent jobs, no daily cap)
-and inserts the queued row **in one transaction**; over the limit is
-`quota_exceeded` with a retry hint (REST 429 + `Retry-After`), and an
-unreadable quota is a storage failure answered with 503 (fail closed, never
-"assume there is room"). The question is stored sealed with AES-GCM (or
-omitted per the content policy, keeping only its fingerprint) and never
-appears in a view.
-
-States are `queued`, `running`, `succeeded`, `failed`, `cancelled`,
-`expired`; `queued`/`running` hold a slot, every terminal state releases it.
-A runner claims with a lease, executes through the query service and records
-the outcome with a compare-and-set update; a crashed runner's job is reclaimed
-after its lease expires. `JobRunner` / `AsyncJobRunner` provide the bounded
-worker loop (`run_once`; the async one also `start`/`stop` with no global
-state).
 
 ### Result retention
 
@@ -616,7 +600,7 @@ benchmark: this service keeps no catalog of its own.
 
 ## Protocol surfaces
 
-Eighteen agentplane actions (`app/application.py`, `app/surface_specs.py`),
+Fifteen agentplane actions (`app/application.py`, `app/surface_specs.py`),
 declared with their scopes. A spec that declares `rest` + `mcp` + `cli` is served
 by all three; `nlq.sources.register` declares `web` alone, because configuring a
 source is a person's act on the administration page and never a tool call. There
@@ -628,9 +612,6 @@ is no catalog lifecycle action: a catalog is published outside this application.
 | `nlq.connections.list` | `GET /v1/admin/connections` | -- | -- | `nlq.connections:admin` |
 | `nlq.connections.register` | `POST /v1/admin/connections` | -- | -- | `nlq.connections:admin` |
 | `nlq.executions.get` | `GET /v1/admin/executions/{execution_id}` | -- | -- | `nlq.executions:read` |
-| `nlq.jobs.submit` | `POST /v1/jobs` | `nlq_jobs_submit` | -- | `nlq.jobs:submit` |
-| `nlq.jobs.status` | `GET /v1/jobs/{job_id}` | `nlq_jobs_status` | -- | `nlq.jobs:read` |
-| `nlq.jobs.cancel` | `POST /v1/jobs/{job_id}/cancel` | `nlq_jobs_cancel` | -- | `nlq.jobs:cancel` |
 | `nlq.semantics.describe` | `GET /v1/semantics/describe` | `nlq_semantics_describe` | -- | `nlq.semantics:read` |
 | `nlq.semantics.resolve` | `GET /v1/semantics/resolve` | `nlq_semantics_resolve` | -- | `nlq.semantics:read` |
 | `nlq.sources.list` | `GET /v1/sources` | `nlq_sources` | `sources list` | `nlq.sources:read` |
@@ -652,9 +633,6 @@ token it does not know answers `unauthorized` (exit 3) before a service runs,
 while a known one reaches the service and its refusal. `--token` is a root option
 and comes before the subcommand.
 
-Job reads and cancels are principal-filtered; a caller holding
-`nlq.jobs:admin` sees and cancels any principal's jobs.
-
 ### Refusals
 
 Every refusal of the sources / preparation / runs surface is declared once in
@@ -670,7 +648,7 @@ from the family (1 internal, 2 validation, 3 authentication, 4 not found,
 5 conflict, 7 unavailable) and prints `--json` or `code: message`. The sentence is
 written in that table, so a driver message, an address, a path or a physical name
 cannot reach an answer; a refusal outside the catalogue travels as itself with its
-own class code (`connection_disabled`, `quota_exceeded`, ...).
+own class code (`connection_disabled`, ...).
 
 | Condition | Code | Status |
 |---|---|---|
@@ -708,8 +686,7 @@ target-unavailable refusal of the `unavailable` family.
 connection), and answers `{"execution_id", "columns", "rows", "row_count",
 "truncated", "replayed"}` -- never SQL, a plan or a schema. A repeated idempotency
 key returns the recorded execution (`replayed: true`) with no rows and never calls
-the model again. A submission to `POST /v1/jobs` carries the same `source` and
-`catalog_version` scalars, which the job stores for its worker.
+the model again.
 
 `NlqApp.fastapi()` is the REST factory (actions, `/livez`, `/readyz`, manifest
 at `/.well-known/agent-app.json`); `NlqApp.mcp_server()` mounts the MCP tools.

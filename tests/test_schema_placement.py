@@ -248,6 +248,20 @@ def test_migration_ten_drops_the_retired_catalog_tables() -> None:
     ]
 
 
+def test_migration_twelve_drops_the_retired_job_tables() -> None:
+    """The legacy job queue is retired in favour of the framework task queue."""
+    dialect = postgres_dialect()
+    step = next(migration for migration in NlqMigrations.MIGRATIONS if migration.version == 12)
+    assert step.drop_tables == ("nlq_jobs", "nlq_job_limits")
+    rendered = [
+        NlqDDL.drop_named_statement(dialect, table).to_sql()[0] for table in step.drop_tables
+    ]
+    assert rendered == [
+        'DROP TABLE IF EXISTS "nlq"."nlq_jobs"',
+        'DROP TABLE IF EXISTS "nlq"."nlq_job_limits"',
+    ]
+
+
 def test_exactly_one_step_states_the_placement_and_it_gates_the_run() -> None:
     placement = [m for m in NlqMigrations.MIGRATIONS if m.check_placement]
     assert len(placement) == 1, "the rule is stated by exactly one step"

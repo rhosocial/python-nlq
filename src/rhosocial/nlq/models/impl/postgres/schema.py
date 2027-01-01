@@ -83,16 +83,12 @@ from ...records import (
     AsyncNlqConnectionRecord,
     AsyncNlqExecutionRecord,
     AsyncNlqIntrospectionRecord,
-    AsyncNlqJobLimitRecord,
-    AsyncNlqJobRecord,
     AsyncNlqQueryRecord,
     AsyncNlqResultRecord,
     AsyncNlqSchemaMigrationRecord,
     NlqConnectionRecord,
     NlqExecutionRecord,
     NlqIntrospectionRecord,
-    NlqJobLimitRecord,
-    NlqJobRecord,
     NlqQueryRecord,
     NlqResultRecord,
     NlqSchemaMigrationRecord,
@@ -145,8 +141,6 @@ class NlqTables:
         NlqQueryRecord,
         NlqIntrospectionRecord,
         NlqExecutionRecord,
-        NlqJobRecord,
-        NlqJobLimitRecord,
         NlqSchemaMigrationRecord,
         NlqResultRecord,
         NlqTaskRunRecord,
@@ -161,8 +155,6 @@ class NlqTables:
         AsyncNlqQueryRecord,
         AsyncNlqIntrospectionRecord,
         AsyncNlqExecutionRecord,
-        AsyncNlqJobRecord,
-        AsyncNlqJobLimitRecord,
         AsyncNlqSchemaMigrationRecord,
         AsyncNlqResultRecord,
         AsyncNlqTaskRunRecord,
@@ -184,11 +176,6 @@ class NlqTables:
                 "principal_type",
                 "idempotency_key",
             ),
-        ),
-        (
-            "nlq_job_limits",
-            "uq_nlq_job_limits_principal",
-            ("principal_issuer", "principal_subject", "principal_type"),
         ),
         ("nlq_results", "uq_nlq_results_execution", ("execution_id",)),
         (
@@ -219,13 +206,6 @@ class NlqTables:
         ("nlq_executions", "ix_nlq_executions_connection", ("connection_id", "created_at")),
         ("nlq_executions", "ix_nlq_executions_query", ("query_id",)),
         ("nlq_executions", "ix_nlq_executions_created", ("created_at",)),
-        (
-            "nlq_jobs",
-            "ix_nlq_jobs_principal",
-            ("principal_issuer", "principal_subject", "principal_type", "state"),
-        ),
-        ("nlq_jobs", "ix_nlq_jobs_state", ("state", "created_at")),
-        ("nlq_jobs", "ix_nlq_jobs_lease", ("state", "lease_until")),
         ("nlq_results", "ix_nlq_results_expires", ("expires_at",)),
         (
             "nlq_task_runs",
@@ -522,54 +502,6 @@ def create_nlq_executions(dialect: Any, *, if_not_exists: bool = True) -> Create
     )
 
 
-def create_nlq_jobs(dialect: Any, *, if_not_exists: bool = True) -> CreateTableStatement:
-    """The ``CREATE TABLE`` for ``nlq_jobs``."""
-    return CreateTableStatement(
-        dialect,
-        NlqObjects.table(dialect, "nlq_jobs"),
-        [
-            NlqColumns.integer(dialect, "execution_id", nullable=True),
-            NlqColumns.string(dialect, "principal_issuer", 200),
-            NlqColumns.string(dialect, "principal_subject", 200),
-            NlqColumns.string(dialect, "principal_type", 16),
-            NlqColumns.integer(dialect, "connection_id"),
-            NlqColumns.text(dialect, "question"),
-            NlqColumns.string(dialect, "question_fingerprint", 64),
-            NlqColumns.string(dialect, "source", 200),
-            NlqColumns.string(dialect, "catalog_version", 200),
-            NlqColumns.string(dialect, "model_hint", 200),
-            NlqColumns.string(dialect, "state", 16),
-            NlqColumns.moment(dialect, "lease_until", nullable=True),
-            NlqColumns.integer(dialect, "estimated_rows", nullable=True),
-            NlqColumns.money(dialect, "estimated_cost", nullable=True),
-            NlqColumns.string(dialect, "error_code", 64),
-            NlqColumns.moment(dialect, "created_at", nullable=True),
-            NlqColumns.moment(dialect, "started_at", nullable=True),
-            NlqColumns.moment(dialect, "finished_at", nullable=True),
-            NlqColumns.identifier(dialect),
-        ],
-        if_not_exists=if_not_exists,
-    )
-
-
-def create_nlq_job_limits(dialect: Any, *, if_not_exists: bool = True) -> CreateTableStatement:
-    """The ``CREATE TABLE`` for ``nlq_job_limits``."""
-    return CreateTableStatement(
-        dialect,
-        NlqObjects.table(dialect, "nlq_job_limits"),
-        [
-            NlqColumns.string(dialect, "principal_issuer", 200),
-            NlqColumns.string(dialect, "principal_subject", 200),
-            NlqColumns.string(dialect, "principal_type", 16),
-            NlqColumns.integer(dialect, "max_concurrent"),
-            NlqColumns.integer(dialect, "daily_max", nullable=True),
-            NlqColumns.integer(dialect, "priority"),
-            NlqColumns.identifier(dialect),
-        ],
-        if_not_exists=if_not_exists,
-    )
-
-
 def create_nlq_schema_migrations(
     dialect: Any, *, if_not_exists: bool = True
 ) -> CreateTableStatement:
@@ -858,27 +790,14 @@ def add_nlq_task_runs_annotations(dialect: Any) -> AlterTableStatement:
     )
 
 
-def add_nlq_jobs_source(dialect: Any) -> AlterTableStatement:
-    """``ALTER TABLE nlq_jobs ADD COLUMN source`` (migration 10).
-
-    The published catalog a job links against. A job queued before the column
-    existed names no version, and the worker that claims it answers
-    ``semantic_catalog_not_found`` instead of borrowing one.
-    """
-    return AlterTableStatement(
-        dialect,
-        NlqObjects.table(dialect, "nlq_jobs"),
-        AddColumnAction(dialect, column=NlqColumns.string(dialect, "source", 200)),
-    )
+def drop_nlq_jobs(dialect: Any) -> DropTableStatement:
+    """Drop ``nlq_jobs`` (migration 12); the framework queue replaced it."""
+    return drop_nlq_table(dialect, table="nlq_jobs", if_exists=True)
 
 
-def add_nlq_jobs_catalog_version(dialect: Any) -> AlterTableStatement:
-    """``ALTER TABLE nlq_jobs ADD COLUMN catalog_version`` (migration 10)."""
-    return AlterTableStatement(
-        dialect,
-        NlqObjects.table(dialect, "nlq_jobs"),
-        AddColumnAction(dialect, column=NlqColumns.string(dialect, "catalog_version", 200)),
-    )
+def drop_nlq_job_limits(dialect: Any) -> DropTableStatement:
+    """Drop ``nlq_job_limits`` (migration 12); the framework queue replaced it."""
+    return drop_nlq_table(dialect, table="nlq_job_limits", if_exists=True)
 
 
 def create_nlq_index(
@@ -934,8 +853,6 @@ class NlqDDL:
             "nlq_queries": create_nlq_queries,
             "nlq_introspection": create_nlq_introspection,
             "nlq_executions": create_nlq_executions,
-            "nlq_jobs": create_nlq_jobs,
-            "nlq_job_limits": create_nlq_job_limits,
             "nlq_schema_migrations": create_nlq_schema_migrations,
             "nlq_results": create_nlq_results,
             "nlq_task_runs": create_nlq_task_runs,
@@ -952,8 +869,6 @@ class NlqDDL:
                 ("nlq_executions", "rounds"): add_nlq_executions_rounds,
                 ("nlq_executions", "trace"): add_nlq_executions_trace,
                 ("nlq_task_runs", "annotations"): add_nlq_task_runs_annotations,
-                ("nlq_jobs", "source"): add_nlq_jobs_source,
-                ("nlq_jobs", "catalog_version"): add_nlq_jobs_catalog_version,
             }
         )
     )
@@ -987,6 +902,8 @@ class NlqDDL:
             "nlq_semantic_fields": drop_nlq_semantic_fields,
             "nlq_semantic_relations": drop_nlq_semantic_relations,
             "nlq_semantic_reviews": drop_nlq_semantic_reviews,
+            "nlq_jobs": drop_nlq_jobs,
+            "nlq_job_limits": drop_nlq_job_limits,
         }
     )
 

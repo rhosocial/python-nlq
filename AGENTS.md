@@ -82,16 +82,17 @@ and content hashing only, never an execution path.
 
 - Storage is activerecord over the `nlq` schema (SQLite in tests, PostgreSQL in
   deployment): `nlq_connections`, `nlq_queries`, `nlq_introspection`, `nlq_executions`,
-  `nlq_jobs`, `nlq_job_limits`, `nlq_results`,
-  `nlq_task_runs`, `nlq_task_run_events`, `nlq_config_tasks`,
+  `nlq_results`, `nlq_task_runs`, `nlq_task_run_events`, `nlq_config_tasks`,
   `nlq_config_task_events` and `nlq_schema_migrations`.
   Every table has a sync and an async record twin over the same table name, sharing
   their field declarations; the tracks never import each other. Provision with
   `NlqStorageModule.provision()` or the versioned migrators, never ad-hoc DDL in a
-  request path. The catalog is not one of these tables: migration 10 drops the
-  retired `nlq_semantic_entities`, `nlq_semantic_fields`, `nlq_semantic_relations`
-  and `nlq_semantic_reviews` tables with `DROP TABLE IF EXISTS`, because a catalog
-  version is published outside this application.
+  request path. The framework task-queue tables are provisioned from the framework's
+  own declarations with the rest of the storage. The catalog is not one of these
+  tables: migration 10 drops the retired `nlq_semantic_entities`, `nlq_semantic_fields`,
+  `nlq_semantic_relations` and `nlq_semantic_reviews` tables with `DROP TABLE IF EXISTS`,
+  because a catalog version is published outside this application; migration 12 drops
+  the retired legacy jobs tables `nlq_jobs` and `nlq_job_limits` the same way.
 - `NLQ_MASTER_KEY` is a `SecretStr`; stored credentials are AES-256-GCM envelopes
   bound by AAD to the connection name. Plaintext credentials never reach the
   database, a log or a response -- `ConnectionView` carries only the fingerprint and
@@ -104,18 +105,16 @@ and content hashing only, never an execution path.
   connection's `timeout_seconds`; SQLite relies on the structural read-only plan --
   one SELECT expression, with no node for a write.
 - Services are paired (`ConnectionService`/`AsyncConnectionService`,
-  `QueryService`/`AsyncQueryService`, `JobService`/`AsyncJobService`,
+  `QueryService`/`AsyncQueryService`,
   `ResultRetention`/`AsyncResultRetention`,
   plus `ClarificationService`/`AsyncClarificationService` and `QueryRun`/`AsyncQueryRun`)
   with identical method names. The protocol surfaces are async-only: `nlq.query`
   (REST + MCP `nlq_query`, `nlq.query:invoke`),
   `nlq.connections.list` / `nlq.connections.register` (`nlq.connections:admin`),
-  `nlq.executions.get` (`nlq.executions:read`), `nlq.jobs.submit` / `nlq.jobs.status` /
-  `nlq.jobs.cancel` (`nlq.jobs:*`, with `nlq.jobs:admin` for cross-principal
-  visibility), `nlq.semantics.describe` / `nlq.semantics.resolve`
-  (`nlq.semantics:read`, REST + MCP). There is **no catalog lifecycle action and no
-  catalog scope**: a catalog version is published by its data owner and NLQ only
-  reads one, so no protocol surface may mount a write path for it.
+  `nlq.executions.get` (`nlq.executions:read`), `nlq.semantics.describe` /
+  `nlq.semantics.resolve` (`nlq.semantics:read`, REST + MCP). There is **no catalog
+  lifecycle action and no catalog scope**: a catalog version is published by its data
+  owner and NLQ only reads one, so no protocol surface may mount a write path for it.
   The sources / preparation / run surface (`app/surface_specs.py`) declares one
   action per tool, each `rest` + `mcp` + `cli` with its own typed input:
 
@@ -210,9 +209,8 @@ and content hashing only, never an execution path.
   twin because both ports are async; `SnapshotReader` is the synchronous twin of the
   provider port for the query track). `resolve` runs one bounded `SELECT DISTINCT`
   built from activerecord expressions on the source's own backend and matches caller
-  text in Python, never in SQL. `nlq.query` and `nlq.jobs.submit` take the same
-  `source` and `catalog_version` scalars (`CatalogSnapshotInput`), and a job stores
-  them so its worker links against exactly the submitted version. The suggestion
+  text in Python, never in SQL. `nlq.query` takes the `source` and
+  `catalog_version` scalars (`CatalogSnapshotInput`). The suggestion
   heuristics and mapping validator (`services/suggestions.py`) write nothing.
 - The two-stage pipeline is clarify -> run. `ClarificationService` links a
   `QueryDraft` against the published catalog version the request names (fetched from
@@ -294,11 +292,6 @@ and content hashing only, never an execution path.
   (`schema_name()` + `READ_CASTS` as the single source of truth for the physical
   side) and the immutable `JsonCatalogProvider` (one published document, its
   `content_sha256` recomputed and checked on load).
-- A job's quota is checked and its row inserted in one transaction: over the
-  concurrency (or daily) limit is `quota_exceeded` with a retry hint, and an
-  unreadable quota is a storage failure answered fail-closed -- never "assume there
-  is room". Claims carry a lease; completion, cancellation and expiry are
-  compare-and-set transitions, so one job never has two owners.
 - An execution row is immutable: its record refuses to save once it has an id. The
   query answer carries columns, rows, counts and the execution id -- never SQL, a
   plan or a schema.
