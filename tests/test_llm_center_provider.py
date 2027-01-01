@@ -34,12 +34,19 @@ from rhosocial.nlq.contracts.errors import (
 )
 
 
-def settings(max_response_chars: int = 1_024) -> LlmCenterChatSettings:
+def settings(
+    max_response_chars: int = 1_024,
+    *,
+    max_attempts: int = 1,
+    retry_initial_seconds: float = 0.0,
+) -> LlmCenterChatSettings:
     return LlmCenterChatSettings(
         base_url="http://llm.test",
         access_token=SecretStr("user-token"),
         timeout_seconds=5.0,
         max_response_chars=max_response_chars,
+        max_attempts=max_attempts,
+        retry_initial_seconds=retry_initial_seconds,
     )
 
 
@@ -77,9 +84,27 @@ class Recorder:
         return httpx.Response(self.status, json=self.payload)
 
 
+class ScriptedRecorder:
+    """A center with a scripted (status, payload) answer per request."""
+
+    def __init__(self, script: list[tuple[int, Any]]) -> None:
+        self.script = script
+        self.requests: list[httpx.Request] = []
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(request)
+        index = min(len(self.requests) - 1, len(self.script) - 1)
+        status, payload = self.script[index]
+        return httpx.Response(status, json=payload)
+
+
 @asynccontextmanager
 async def opened(
-    recorder: Recorder, *, max_response_chars: int = 1_024
+    recorder: Recorder,
+    *,
+    max_response_chars: int = 1_024,
+    max_attempts: int = 1,
+    retry_initial_seconds: float = 0.0,
 ) -> AsyncIterator[AsyncLlmCenterChatAdapter]:
     """An adapter over a mock-transport client, closed with the test."""
     async with httpx.AsyncClient(transport=httpx.MockTransport(recorder.handler)) as http:
@@ -90,7 +115,11 @@ async def opened(
             timeout=5.0,
         )
         yield AsyncLlmCenterChatAdapter(
-            settings(max_response_chars),
+            settings(
+                max_response_chars,
+                max_attempts=max_attempts,
+                retry_initial_seconds=retry_initial_seconds,
+            ),
             client=client,
         )
 
@@ -131,6 +160,60 @@ async def test_rate_limit_is_translated_with_its_hint() -> None:
             await port.complete(request())
     assert caught.value.details["reason"] == "rate_limited"
     assert caught.value.retry_after_seconds == 2.5
+
+
+async def test_a_transient_rate_limit_is_retried_within_the_budget() -> None:
+    recorder = ScriptedRecorder(
+        [
+            (
+                429,
+                {
+                    "error": {
+                        "code": "rate_limited",
+                        "message": "slow down",
+                        "retry_after": 0.0,
+                    }
+                },
+            ),
+            (200, response_body("after-retry")),
+        ]
+    )
+    async with opened(recorder, max_attempts=2) as port:
+        completion = await port.complete(request())
+    assert completion.text == "after-retry"
+    assert len(recorder.requests) == 2
+
+
+async def test_a_transient_server_failure_is_retried() -> None:
+    recorder = ScriptedRecorder(
+        [
+            (
+                503,
+                {"error": {"code": "upstream_unavailable", "message": "down"}},
+            ),
+            (200, response_body("recovered")),
+        ]
+    )
+    async with opened(recorder, max_attempts=2) as port:
+        completion = await port.complete(request())
+    assert completion.text == "recovered"
+    assert len(recorder.requests) == 2
+
+
+async def test_the_attempt_cap_and_deadline_stop_retries() -> None:
+    payload = {"error": {"code": "rate_limited", "message": "slow down", "retry_after": 0.0}}
+    recorder = ScriptedRecorder([(429, payload)])
+    async with opened(recorder, max_attempts=2) as port:
+        with pytest.raises(ModelUnavailableError) as caught:
+            await port.complete(request())
+    assert caught.value.details["reason"] == "rate_limited"
+    assert len(recorder.requests) == 2
+
+    deadline_recorder = ScriptedRecorder([(429, payload)])
+    async with opened(deadline_recorder, max_attempts=3, retry_initial_seconds=5.0) as port:
+        with pytest.raises(ModelUnavailableError):
+            await port.complete(request().model_copy(update={"deadline_ms": 100}))
+    assert len(deadline_recorder.requests) == 1
 
 
 async def test_a_rejected_request_is_translated() -> None:

@@ -19,6 +19,7 @@ refusals whatever deployment answered.
 from __future__ import annotations
 
 import asyncio
+import time
 
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError
@@ -73,6 +74,12 @@ class LlmCenterChatSettings(BaseModel):
     timeout_seconds: float = Field(default=30.0, gt=0.0, le=600.0)
     #: Upper bound on the text of one answer, in characters.
     max_response_chars: int = Field(default=262_144, ge=1_024, le=4_194_304)
+    #: Total attempts of one completion, including the first one.
+    max_attempts: int = Field(default=3, ge=1, le=10)
+    #: First retry backoff of a transient upstream failure, in seconds.
+    retry_initial_seconds: float = Field(default=1.0, ge=0.0, le=60.0)
+    #: Upper bound on one retry wait, in seconds.
+    retry_max_seconds: float = Field(default=30.0, ge=0.0, le=300.0)
 
     @classmethod
     def from_config(cls, config: NlqConfig) -> LlmCenterChatSettings:
@@ -99,11 +106,17 @@ class LlmCenterWire:
     MAX_DEADLINE_MS = 3_600_000
 
     @classmethod
-    def to_request(cls, request: ChatCompletionRequest) -> LlmCenterChatRequest:
-        """One Port request as the REST body."""
+    def deadline_ms(cls, request: ChatCompletionRequest) -> int:
+        """The bounded request budget: the caller's deadline or the default."""
         deadline = request.deadline_ms
         if deadline is None:
             deadline = cls.DEFAULT_DEADLINE_MS
+        return max(1, min(deadline, cls.MAX_DEADLINE_MS))
+
+    @classmethod
+    def to_request(cls, request: ChatCompletionRequest) -> LlmCenterChatRequest:
+        """One Port request as the REST body."""
+        deadline = cls.deadline_ms(request)
         return LlmCenterChatRequest(
             messages=tuple(
                 Message(role=message.role, content=(TextPart(text=message.text),))
@@ -221,6 +234,11 @@ class AsyncLlmCenterChatAdapter(AsyncChatPort):
     failure, never a silently truncated plan.
     """
 
+    #: Upstream failure reasons that are transient and worth another attempt.
+    RETRYABLE_REASONS: frozenset[str] = frozenset(
+        {"rate_limited", "server_error", "timeout", "transport"}
+    )
+
     def __init__(
         self,
         settings: LlmCenterChatSettings,
@@ -255,17 +273,34 @@ class AsyncLlmCenterChatAdapter(AsyncChatPort):
             await self._client.aclose()
 
     async def complete(self, request: ChatCompletionRequest) -> ChatCompletion:
-        """One non-streaming completion, translated and bounded."""
-        try:
-            wire = LlmCenterWire.to_request(request)
-            response = await self._client.chat(wire)
-        except LlmCenterClientError as exc:
-            raise LlmCenterErrorTranslator.translate(exc) from exc
-        except ValidationError as exc:
-            raise ModelRequestRejectedError(
-                "the completion request does not fit llm-center's contract",
-                details={"reason": "invalid_request", "error": type(exc).__name__},
-            ) from exc
+        """One non-streaming completion, translated, retried and bounded.
+
+        Transient upstream failures (rate limit, server error, timeout,
+        transport) are retried up to ``max_attempts`` within the request's own
+        deadline budget, honoring an upstream ``retry_after`` hint and an
+        exponential backoff, so one 429 does not turn a valid question into a
+        provider error. A permanent failure or an exhausted budget is raised
+        as the same typed refusal the first attempt produced.
+        """
+        wire = LlmCenterWire.to_request(request)
+        deadline_seconds = LlmCenterWire.deadline_ms(request) / 1_000.0
+        started = time.monotonic()
+        attempt = 0
+        while True:
+            attempt += 1
+            try:
+                response = await self._client.chat(wire)
+                break
+            except LlmCenterClientError as exc:
+                failure = LlmCenterErrorTranslator.translate(exc)
+                if not self.retryable(failure, attempt, started, deadline_seconds):
+                    raise failure from exc
+                await asyncio.sleep(self.retry_delay(failure, attempt))
+            except ValidationError as exc:
+                raise ModelRequestRejectedError(
+                    "the completion request does not fit llm-center's contract",
+                    details={"reason": "invalid_request", "error": type(exc).__name__},
+                ) from exc
         completion = LlmCenterWire.from_response(response)
         limit = self._settings.max_response_chars
         if len(completion.text) > limit:
@@ -274,6 +309,32 @@ class AsyncLlmCenterChatAdapter(AsyncChatPort):
                 details={"reason": "response_too_large", "max_chars": limit},
             )
         return completion
+
+    def retryable(
+        self,
+        failure: NlqError,
+        attempt: int,
+        started: float,
+        deadline_seconds: float,
+    ) -> bool:
+        """Whether another attempt fits the attempt count and deadline budget."""
+        if attempt >= self._settings.max_attempts:
+            return False
+        if not isinstance(failure, ModelUnavailableError):
+            return False
+        if failure.details.get("reason") not in self.RETRYABLE_REASONS:
+            return False
+        delay = self.retry_delay(failure, attempt)
+        return (time.monotonic() - started) + delay < deadline_seconds
+
+    def retry_delay(self, failure: NlqError, attempt: int) -> float:
+        """The wait before retrying: the upstream hint or backoff, bounded."""
+        hint = 0.0
+        if isinstance(failure, ModelUnavailableError):
+            hint = failure.retry_after_seconds or failure.retry_after or 0.0
+        exponential = self._settings.retry_initial_seconds * (2 ** (attempt - 1))
+        bounded = min(max(hint, exponential), self._settings.retry_max_seconds)
+        return max(0.0, bounded)
 
 
 class LlmCenterChatAdapter(ChatPort):
