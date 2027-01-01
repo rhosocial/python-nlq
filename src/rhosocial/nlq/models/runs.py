@@ -4,13 +4,13 @@
 
 These tables store the framework's task-run contract
 (:class:`rhosocial.agentplane.task_space.TaskRun` and ``TaskEvent``) with the
-columns those models declare, plus the four fields the contract does not cover
-and this application owns: the project a run belongs to, the idempotency scope
-of the request that opened it, the error code of a failed run and the late
-outcome recorded beside a stopped one. A run's own typed metadata (plan hash,
-prepared reference, template, catalog version, source, row cap, principal) rides
-in ``parameters``, the framework's own typed slot for task parameters -- there is
-no second parameter table.
+columns those models declare, and nothing else. The application's own run fields
+(the project, the idempotency scope, the failure code, the reuse flags, plan
+hash, prepared reference, template hash and catalog version) ride in the
+framework's typed ``annotations`` container; a late outcome after cancellation
+rides in a framework ``note`` event. A run's typed metadata (source, row cap,
+principal) rides in ``parameters`` -- there is no second parameter table and no
+application-owned run column.
 
 Stored timestamps follow this family's convention: naive UTC in the column,
 aware UTC at the edge. :class:`RunTimes` is the only place that converts.
@@ -50,8 +50,6 @@ DIGEST_LENGTH = 64
 #: The run's lifecycle phase and the kind of one of its events.
 STATE_LENGTH = 16
 EVENT_KIND_LENGTH = 32
-#: The short, stable code of a failure (a Python error class name, at most).
-ERROR_CODE_LENGTH = 100
 #: The failure message the framework's run record carries.
 FAILURE_LENGTH = 2_000
 #: A step identifier of the task space workflow.
@@ -82,13 +80,12 @@ class RunTimes:
 
 
 class _RunFields:
-    """One run: the framework contract's fields plus this application's four.
+    """One run: exactly the framework contract's fields.
 
-    ``parameters`` holds the run's typed metadata, ``manifest`` the immutable
-    binding, ``permissions`` the subject's snapshot, ``output`` the rows of a
-    completed run and ``failure`` the message of a failed one. ``project_id``,
-    ``idempotency_scope``, ``error_code`` and
-    ``observed_outcome_after_cancel`` are the application-owned extensions.
+    ``parameters`` holds the run's typed metadata, ``annotations`` the
+    application's own run fields, ``manifest`` the immutable binding,
+    ``permissions`` the subject's snapshot, ``output`` the rows of a completed
+    run and ``failure`` the message of a failed one.
     """
 
     run_id: Annotated[str, UseSqlType(VarCharType(length=RUN_ID_LENGTH))] = ""
@@ -127,14 +124,6 @@ class _RunFields:
     updated_at: Annotated[datetime | None, UseSqlType(DateTimeType())] = None
     expires_at: Annotated[datetime | None, UseSqlType(DateTimeType())] = None
     finished_at: Annotated[datetime | None, UseSqlType(DateTimeType())] = None
-    #: The project this run belongs to (one source, in this deployment).
-    project_id: Annotated[str, UseSqlType(VarCharType(length=NAME_LENGTH))] = ""
-    #: The digest of ``(principal, idempotency key)``; never the key itself.
-    idempotency_scope: Annotated[str | None, UseSqlType(VarCharType(length=DIGEST_LENGTH))] = None
-    #: The stable code of a failure, for the status view.
-    error_code: Annotated[str, UseSqlType(VarCharType(length=ERROR_CODE_LENGTH))] = ""
-    #: What the statement produced after the run had already stopped.
-    observed_outcome_after_cancel: Annotated[dict[str, Any] | None, UseSqlType(JsonType())] = None
 
 
 class _RunEventFields:
@@ -216,7 +205,6 @@ class AsyncNlqTaskRunEventRecord(NlqSchemaBoundRecord, _RunEventFields, AsyncAct
 __all__ = [
     "AsyncNlqTaskRunEventRecord",
     "AsyncNlqTaskRunRecord",
-    "ERROR_CODE_LENGTH",
     "FAILURE_LENGTH",
     "NAME_LENGTH",
     "NlqTaskRunEventRecord",

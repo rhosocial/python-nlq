@@ -184,6 +184,47 @@ def test_every_step_names_itself_and_its_columns() -> None:
         for table in migration.drop_tables:
             assert table in NlqDDL.DROP, f"{migration.version}: {table}"
             assert table not in known, f"{migration.version}: retired table still provisioned"
+        for table, column in migration.drop_columns:
+            assert table in known, f"{migration.version}: {table}"
+            assert (table, column) in NlqDDL.DROP_COLUMN, f"{migration.version}: {table}.{column}"
+            model = NlqTables.model_for(table)
+            declared = {model.column_name(field) for field in model.ddl_field_names()}
+            assert column not in declared, f"{migration.version}: dropped column still declared"
+        for name in migration.drop_indexes:
+            assert name in NlqDDL.DROP_INDEX, f"{migration.version}: {name}"
+            assert name not in {index for _table, index, _columns in NlqTables.INDEXES}
+
+
+def test_migration_eleven_drops_the_four_application_run_columns() -> None:
+    """The run extensions ride annotations and the note event, not columns."""
+    dialect = postgres_dialect()
+    step = next(migration for migration in NlqMigrations.MIGRATIONS if migration.version == 11)
+    assert step.drop_columns == (
+        ("nlq_task_runs", "project_id"),
+        ("nlq_task_runs", "idempotency_scope"),
+        ("nlq_task_runs", "error_code"),
+        ("nlq_task_runs", "observed_outcome_after_cancel"),
+    )
+    rendered = [
+        NlqDDL.drop_column_statement(dialect, table, column).to_sql()[0]
+        for table, column in step.drop_columns
+    ]
+    assert rendered == [
+        'ALTER TABLE "nlq"."nlq_task_runs" DROP COLUMN IF EXISTS "project_id"',
+        'ALTER TABLE "nlq"."nlq_task_runs" DROP COLUMN IF EXISTS "idempotency_scope"',
+        'ALTER TABLE "nlq"."nlq_task_runs" DROP COLUMN IF EXISTS "error_code"',
+        'ALTER TABLE "nlq"."nlq_task_runs" DROP COLUMN IF EXISTS "observed_outcome_after_cancel"',
+    ]
+    assert step.drop_indexes == (
+        "uq_nlq_task_runs_idempotency",
+        "ix_nlq_task_runs_project",
+    )
+    created = NlqDDL.create_statement(dialect, "nlq_task_runs")
+    columns = {column.name for column in created.columns}
+    assert columns.isdisjoint(
+        {"project_id", "idempotency_scope", "error_code", "observed_outcome_after_cancel"}
+    )
+    assert "annotations" in columns
 
 
 def test_migration_ten_drops_the_retired_catalog_tables() -> None:
@@ -225,6 +266,10 @@ def test_every_step_renders_cleanly() -> None:
             NlqDDL.add_column_statement(dialect, table, column).to_sql()
         for table in migration.drop_tables:
             NlqDDL.drop_named_statement(dialect, table).to_sql()
+        for table, column in migration.drop_columns:
+            NlqDDL.drop_column_statement(dialect, table, column).to_sql()
+        for name in migration.drop_indexes:
+            NlqDDL.drop_index_statement(dialect, name).to_sql()
 
 
 @pytest.mark.parametrize("migration", NlqMigrations.MIGRATIONS, ids=lambda m: f"v{m.version}")
@@ -232,6 +277,8 @@ def test_a_step_is_append_only_data(migration: NlqMigration) -> None:
     assert migration.version > 0
     assert isinstance(migration.add_columns, tuple)
     assert isinstance(migration.drop_tables, tuple)
+    assert isinstance(migration.drop_columns, tuple)
+    assert isinstance(migration.drop_indexes, tuple)
 
 
 # ---- the placement check the migrator runs ----------------------------------

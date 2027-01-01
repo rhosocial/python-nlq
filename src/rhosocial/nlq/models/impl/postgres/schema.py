@@ -59,6 +59,8 @@ from rhosocial.activerecord.backend.expression.statements import (
     CreateIndexStatement,
     CreateSchemaStatement,
     CreateTableStatement,
+    DropColumnAction,
+    DropIndexStatement,
     DropTableStatement,
 )
 from rhosocial.activerecord.backend.expression.types import (
@@ -194,7 +196,6 @@ class NlqTables:
             "uq_nlq_task_run_events_seq",
             ("run_id", "seq"),
         ),
-        ("nlq_task_runs", "uq_nlq_task_runs_idempotency", ("idempotency_scope",)),
         (
             "nlq_config_tasks",
             "uq_nlq_config_tasks_reference",
@@ -226,11 +227,6 @@ class NlqTables:
         ("nlq_jobs", "ix_nlq_jobs_state", ("state", "created_at")),
         ("nlq_jobs", "ix_nlq_jobs_lease", ("state", "lease_until")),
         ("nlq_results", "ix_nlq_results_expires", ("expires_at",)),
-        (
-            "nlq_task_runs",
-            "ix_nlq_task_runs_project",
-            ("project_id", "created_at"),
-        ),
         (
             "nlq_task_runs",
             "ix_nlq_task_runs_subject",
@@ -610,10 +606,11 @@ def create_nlq_results(dialect: Any, *, if_not_exists: bool = True) -> CreateTab
 def create_nlq_task_runs(dialect: Any, *, if_not_exists: bool = True) -> CreateTableStatement:
     """The ``CREATE TABLE`` for ``nlq_task_runs``.
 
-    The columns are the framework's task-run contract (``TaskRun`` and its
-    manifest, permission snapshot, parameters, wait, artifacts, output and
-    failure) plus this application's four extensions; the run id is the
-    framework's own primary key, so no second run table exists.
+    The columns are exactly the framework's task-run contract (``TaskRun`` and
+    its manifest, permission snapshot, parameters, annotations, wait, artifacts,
+    output and failure); the run id is the framework's own primary key, so no
+    second run table exists and no application-owned extension column does
+    either.
     """
     return CreateTableStatement(
         dialect,
@@ -644,10 +641,6 @@ def create_nlq_task_runs(dialect: Any, *, if_not_exists: bool = True) -> CreateT
             NlqColumns.moment(dialect, "updated_at", nullable=True),
             NlqColumns.moment(dialect, "expires_at", nullable=True),
             NlqColumns.moment(dialect, "finished_at", nullable=True),
-            NlqColumns.string(dialect, "project_id", 200),
-            NlqColumns.string(dialect, "idempotency_scope", 64, nullable=True),
-            NlqColumns.string(dialect, "error_code", 100),
-            NlqColumns.json(dialect, "observed_outcome_after_cancel", nullable=True),
         ],
         if_not_exists=if_not_exists,
     )
@@ -770,6 +763,67 @@ def drop_nlq_semantic_relations(dialect: Any) -> DropTableStatement:
 def drop_nlq_semantic_reviews(dialect: Any) -> DropTableStatement:
     """Drop ``nlq_semantic_reviews`` (migration 10); the catalog lives outside."""
     return drop_nlq_table(dialect, table="nlq_semantic_reviews", if_exists=True)
+
+
+def drop_nlq_task_runs_project_id(dialect: Any, *, if_exists: bool = True) -> AlterTableStatement:
+    """``ALTER TABLE nlq_task_runs DROP COLUMN project_id`` (migration 11).
+
+    The project name now rides in the run's typed ``annotations`` container.
+    """
+    return AlterTableStatement(
+        dialect,
+        NlqObjects.table(dialect, "nlq_task_runs"),
+        DropColumnAction(dialect, column_name="project_id", if_exists=if_exists),
+    )
+
+
+def drop_nlq_task_runs_idempotency_scope(
+    dialect: Any, *, if_exists: bool = True
+) -> AlterTableStatement:
+    """``ALTER TABLE nlq_task_runs DROP COLUMN idempotency_scope`` (migration 11)."""
+    return AlterTableStatement(
+        dialect,
+        NlqObjects.table(dialect, "nlq_task_runs"),
+        DropColumnAction(dialect, column_name="idempotency_scope", if_exists=if_exists),
+    )
+
+
+def drop_nlq_task_runs_error_code(dialect: Any, *, if_exists: bool = True) -> AlterTableStatement:
+    """``ALTER TABLE nlq_task_runs DROP COLUMN error_code`` (migration 11)."""
+    return AlterTableStatement(
+        dialect,
+        NlqObjects.table(dialect, "nlq_task_runs"),
+        DropColumnAction(dialect, column_name="error_code", if_exists=if_exists),
+    )
+
+
+def drop_nlq_task_runs_observed_outcome_after_cancel(
+    dialect: Any, *, if_exists: bool = True
+) -> AlterTableStatement:
+    """``ALTER TABLE nlq_task_runs DROP COLUMN observed_outcome_after_cancel`` (mig. 11)."""
+    return AlterTableStatement(
+        dialect,
+        NlqObjects.table(dialect, "nlq_task_runs"),
+        DropColumnAction(dialect, column_name="observed_outcome_after_cancel", if_exists=if_exists),
+    )
+
+
+def drop_nlq_index_task_runs_idempotency(dialect: Any) -> DropIndexStatement:
+    """``DROP INDEX IF EXISTS`` for the retired run idempotency index (migration 11)."""
+    return DropIndexStatement(
+        dialect,
+        index=NlqObjects.index(dialect, "uq_nlq_task_runs_idempotency"),
+        if_exists=True,
+    )
+
+
+def drop_nlq_index_task_runs_project(dialect: Any) -> DropIndexStatement:
+    """``DROP INDEX IF EXISTS`` for the retired run project index (migration 11)."""
+    return DropIndexStatement(
+        dialect,
+        index=NlqObjects.index(dialect, "ix_nlq_task_runs_project"),
+        if_exists=True,
+    )
 
 
 def add_nlq_executions_rounds(dialect: Any) -> AlterTableStatement:
@@ -904,6 +958,28 @@ class NlqDDL:
         )
     )
 
+    #: ``(table, column)`` -> the named query that drops a retired column.
+    DROP_COLUMN: ClassVar[Mapping[tuple[str, str], Callable[..., AlterTableStatement]]] = (
+        MappingProxyType(
+            {
+                ("nlq_task_runs", "project_id"): drop_nlq_task_runs_project_id,
+                ("nlq_task_runs", "idempotency_scope"): drop_nlq_task_runs_idempotency_scope,
+                ("nlq_task_runs", "error_code"): drop_nlq_task_runs_error_code,
+                ("nlq_task_runs", "observed_outcome_after_cancel"): (
+                    drop_nlq_task_runs_observed_outcome_after_cancel
+                ),
+            }
+        )
+    )
+
+    #: ``index name`` -> the named query that drops a retired index.
+    DROP_INDEX: ClassVar[Mapping[str, Callable[..., DropIndexStatement]]] = MappingProxyType(
+        {
+            "uq_nlq_task_runs_idempotency": drop_nlq_index_task_runs_idempotency,
+            "ix_nlq_task_runs_project": drop_nlq_index_task_runs_project,
+        }
+    )
+
     #: ``table name`` -> the named query that drops a retired table.
     DROP: ClassVar[Mapping[str, Callable[..., DropTableStatement]]] = MappingProxyType(
         {
@@ -940,12 +1016,30 @@ class NlqDDL:
         return query(dialect)
 
     @classmethod
+    def drop_index_statement(cls, dialect: Any, name: str) -> DropIndexStatement:
+        """The named ``DROP INDEX IF EXISTS`` of a retired index."""
+        query = cls.DROP_INDEX.get(name)
+        if query is None:
+            raise KeyError(f"no named DROP INDEX query for {name!r}")
+        return query(dialect)
+
+    @classmethod
     def add_column_statement(cls, dialect: Any, table: str, column: str) -> AlterTableStatement:
         """The ``ALTER TABLE ... ADD COLUMN`` a migration step asks for."""
         query = cls.ADD_COLUMN.get((table, column))
         if query is None:
             raise KeyError(f"no named ADD COLUMN query for {table}.{column}")
         return query(dialect)
+
+    @classmethod
+    def drop_column_statement(
+        cls, dialect: Any, table: str, column: str, *, if_exists: bool = True
+    ) -> AlterTableStatement:
+        """The named ``ALTER TABLE ... DROP COLUMN`` a migration step asks for."""
+        query = cls.DROP_COLUMN.get((table, column))
+        if query is None:
+            raise KeyError(f"no named DROP COLUMN query for {table}.{column}")
+        return query(dialect, if_exists=if_exists)
 
     @classmethod
     def schema_statement(

@@ -113,6 +113,13 @@ class NlqMigration:
     ``DROP TABLE IF EXISTS`` queries; a fresh database never creates them, so
     the step is a no-op there.
 
+    ``drop_columns`` names the retired columns a step drops through their named
+    typed ``ALTER TABLE ... DROP COLUMN IF EXISTS`` queries; a fresh database
+    never creates them, so the step finds them absent and does nothing. A
+    column an index still references is unindexed first through
+    ``drop_indexes``, which names retired indexes dropped with the same
+    ``IF EXISTS`` typed statement.
+
     ``check_placement`` marks the step that states where the tables live; its
     check runs before any DDL, so a database whose tables sit elsewhere is
     refused instead of being given a second, empty set.
@@ -122,6 +129,8 @@ class NlqMigration:
     name: str
     add_columns: tuple[AddedColumn, ...] = ()
     drop_tables: tuple[str, ...] = ()
+    drop_columns: tuple[AddedColumn, ...] = ()
+    drop_indexes: tuple[str, ...] = ()
     check_placement: bool = False
 
 
@@ -186,6 +195,23 @@ class NlqMigrations:
                 "nlq_semantic_fields",
                 "nlq_semantic_relations",
                 "nlq_semantic_reviews",
+            ),
+        ),
+        NlqMigration(
+            version=11,
+            name=(
+                "run extensions ride the framework annotations and note event; "
+                "the four application-owned run columns are dropped"
+            ),
+            drop_indexes=(
+                "uq_nlq_task_runs_idempotency",
+                "ix_nlq_task_runs_project",
+            ),
+            drop_columns=(
+                ("nlq_task_runs", "project_id"),
+                ("nlq_task_runs", "idempotency_scope"),
+                ("nlq_task_runs", "error_code"),
+                ("nlq_task_runs", "observed_outcome_after_cancel"),
             ),
         ),
     )
@@ -312,6 +338,8 @@ class NlqMigrator:
         self._backend.introspector.clear_cache()
         self.add_columns(migration)
         self.drop_tables(migration)
+        self.drop_indexes(migration)
+        self.drop_columns(migration)
         NlqSchema.create_indexes(self._backend)
         self._backend.introspector.clear_cache()
 
@@ -328,6 +356,24 @@ class NlqMigrator:
         runner = NlqStatementRunner(self._backend)
         for table in migration.drop_tables:
             runner.execute(NlqDDL.drop_named_statement(self._backend.dialect, table))
+
+    def drop_indexes(self, migration: NlqMigration) -> None:
+        """Drop the retired indexes a step removes, with ``IF EXISTS``."""
+        runner = NlqStatementRunner(self._backend)
+        for name in migration.drop_indexes:
+            runner.execute(NlqDDL.drop_index_statement(self._backend.dialect, name))
+
+    def drop_columns(self, migration: NlqMigration) -> None:
+        """Drop the retired columns a step removes, when the table still has them."""
+        runner = NlqStatementRunner(self._backend)
+        dialect = self._backend.dialect
+        supports_if_exists = bool(dialect.supports_drop_column_if_exists())
+        for table, column in migration.drop_columns:
+            if not self._backend.introspector.column_exists(table, column, schema=self._schema):
+                continue
+            runner.execute(
+                NlqDDL.drop_column_statement(dialect, table, column, if_exists=supports_if_exists)
+            )
 
 
 class AsyncNlqMigrator:
@@ -430,6 +476,8 @@ class AsyncNlqMigrator:
         self._backend.introspector.clear_cache()
         await self.add_columns(migration)
         await self.drop_tables(migration)
+        await self.drop_indexes(migration)
+        await self.drop_columns(migration)
         await AsyncNlqSchema.create_indexes(self._backend)
         self._backend.introspector.clear_cache()
 
@@ -449,3 +497,24 @@ class AsyncNlqMigrator:
         runner = AsyncNlqStatementRunner(self._backend)
         for table in migration.drop_tables:
             await runner.execute(NlqDDL.drop_named_statement(self._backend.dialect, table))
+
+    async def drop_indexes(self, migration: NlqMigration) -> None:
+        """Drop the retired indexes a step removes, with ``IF EXISTS``."""
+        runner = AsyncNlqStatementRunner(self._backend)
+        for name in migration.drop_indexes:
+            await runner.execute(NlqDDL.drop_index_statement(self._backend.dialect, name))
+
+    async def drop_columns(self, migration: NlqMigration) -> None:
+        """Drop the retired columns a step removes, when the table still has them."""
+        runner = AsyncNlqStatementRunner(self._backend)
+        dialect = self._backend.dialect
+        supports_if_exists = bool(dialect.supports_drop_column_if_exists())
+        for table, column in migration.drop_columns:
+            exists = await self._backend.introspector.column_exists(
+                table, column, schema=self._schema
+            )
+            if not exists:
+                continue
+            await runner.execute(
+                NlqDDL.drop_column_statement(dialect, table, column, if_exists=supports_if_exists)
+            )

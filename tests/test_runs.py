@@ -657,13 +657,11 @@ async def test_a_late_outcome_never_overwrites_a_cancelled_run(
     assert status.state == "cancelled"
     record = await store.record(run_id)
     assert record is not None
-    observation = record.observed_outcome_after_cancel
-    assert observation is not None
-    assert observation.outcome.value == "completed"
-    assert observation.row_count == 3
-    # The run's own stream never gained a "completed" entry for a stopped run.
+    # The run's own stream gained a neutral note, never a "completed" entry.
     events = await first.events(RunQueryInput(run_id=run_id), PRINCIPAL, is_admin=False)
-    assert [entry.kind for entry in events.events] == ["created", "started", "cancelled"]
+    assert [entry.kind for entry in events.events] == ["created", "started", "cancelled", "note"]
+    note = events.events[-1]
+    assert note.detail == "outcome=completed row_count=3 truncated=false"
     result = await first.result(RunQueryInput(run_id=run_id), PRINCIPAL, is_admin=False)
     assert result.rows == () and result.row_count == 0
 

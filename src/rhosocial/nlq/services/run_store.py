@@ -10,22 +10,25 @@ revision-compare-and-swap commit, the same contiguous event numbering. There is
 no second run table set: ``nlq_task_runs`` and ``nlq_task_run_events`` *are* the
 task-space run tables of this deployment.
 
-What is added is only what the framework contract does not cover, and each
-addition is explained where it sits:
+What is added rides the framework's own typed carriers; no run row carries an
+application-owned extension column:
 
-* ``project_id`` -- the project a run belongs to. The framework addresses runs
-  by id; this deployment addresses them by project too, so a caller that lost
-  the ticket can still find its run.
-* ``idempotency_scope`` -- the digest of ``(principal, idempotency key)``. The
-  framework run contract has no idempotency and this service's ``execute`` does.
-  Only the digest is stored: the caller's key is never persisted.
-* ``error_code`` -- the stable code (a Python error class name) of a failed run.
-  The framework records a failure *message* only.
-* ``observed_outcome_after_cancel`` -- the late outcome a statement produced
-  after its run was already stopped, as a typed value beside the run. It is a
-  record, not an event: it carries counts, truncation and an error code, and a
-  ``note`` event (the framework's neutral kind) carries only a short code and a
-  bounded message.
+* ``nlq.project_id`` (annotation) -- the project a run belongs to. The framework
+  addresses runs by id; this deployment addresses them by project too, so a
+  caller that lost the ticket can still find its run. Absent when not set.
+* ``nlq.idempotency_scope`` (annotation) -- the digest of ``(principal,
+  idempotency key)``. The framework run contract has no idempotency and this
+  service's ``execute`` does. Only the digest is stored, never the key; absent
+  when the request carried no idempotency key.
+* ``nlq.error_code`` (annotation) -- the stable code (a Python error class name)
+  of a failed run. The framework records a failure *message* only. Absent until
+  the run fails; the store accepts it appearing once and refuses any later
+  change to the annotation container.
+* ``nlq.outcome_after_cancel`` (a framework ``note`` event) -- the late outcome a
+  statement produced after its run was already stopped. Its bounded single-line
+  message carries the outcome phase, row count, truncation flag and error code
+  (never row data). The note moves no state: the run stays ``cancelled`` and the
+  result endpoint still answers no rows.
 
 Everything else -- plan hash, prepared reference, template id, catalog version,
 source, row cap, principal, result rows -- rides in the framework's own typed
@@ -104,6 +107,14 @@ MAX_EVENT_PAGE = 500
 PREPARED_REUSED = "nlq.prepared_reused"
 #: The note event code that records the same fact on the run's event stream.
 PREPARED_REUSED_NOTE = "nlq.prepared_reused"
+#: The annotation naming the project a run belongs to (absent when unset).
+PROJECT_ID_ANNOTATION = "nlq.project_id"
+#: The annotation holding the digest of ``(principal, idempotency key)``.
+IDEMPOTENCY_SCOPE_ANNOTATION = "nlq.idempotency_scope"
+#: The annotation holding the stable error code of a failed run.
+ERROR_CODE_ANNOTATION = "nlq.error_code"
+#: The note event code carrying the late outcome of a stopped run.
+OUTCOME_AFTER_CANCEL_NOTE = "nlq.outcome_after_cancel"
 
 
 class RunStorageVendor(str, Enum):
@@ -148,6 +159,17 @@ class RunConflictError(LookupError):
         self.run_id = run_id
         self.expected = expected
         self.actual = actual
+
+
+class RunAnnotationConflictError(ValueError):
+    """A commit tried to change the run's immutable annotation container."""
+
+    def __init__(self, run_id: str) -> None:
+        super().__init__(
+            f"run {run_id} may not change its annotation container after open; only the "
+            f"late {ERROR_CODE_ANNOTATION!r} entry may appear once"
+        )
+        self.run_id = run_id
 
 
 #: Every refusal a losing writer answers with; a caller may retry on them.
@@ -213,24 +235,108 @@ class RunDigests:
         return f"{principal.principal_type}:{principal.issuer}#{principal.subject}"[:200]
 
 
+class RunAnnotations:
+    """Reading and writing this application's entries in the framework container."""
+
+    @classmethod
+    def project_id(cls, annotations: TaskRunAnnotations) -> str:
+        value = annotations.values.get(PROJECT_ID_ANNOTATION, "")
+        return value if isinstance(value, str) else ""
+
+    @classmethod
+    def idempotency_scope(cls, annotations: TaskRunAnnotations) -> str | None:
+        value = annotations.values.get(IDEMPOTENCY_SCOPE_ANNOTATION)
+        return value if isinstance(value, str) and value else None
+
+    @classmethod
+    def error_code(cls, annotations: TaskRunAnnotations) -> str | None:
+        value = annotations.values.get(ERROR_CODE_ANNOTATION)
+        return value if isinstance(value, str) and value else None
+
+    @classmethod
+    def open_values(
+        cls, parameters: NlqRunParameters, *, prepared_reused: bool
+    ) -> TaskRunAnnotations:
+        """The annotations a run opens with; unset extension keys are omitted."""
+        values: dict[str, Any] = {
+            "nlq.plan_hash": parameters.plan_hash,
+            "nlq.prepared_ref": parameters.prepared_ref,
+            "nlq.template_hash": parameters.template_hash,
+            "nlq.catalog_version": parameters.catalog_version,
+            PREPARED_REUSED: prepared_reused,
+        }
+        if parameters.project_id:
+            values[PROJECT_ID_ANNOTATION] = parameters.project_id
+        if parameters.idempotency_scope is not None:
+            values[IDEMPOTENCY_SCOPE_ANNOTATION] = parameters.idempotency_scope
+        return TaskRunAnnotations(values=values)
+
+    @classmethod
+    def with_error_code(
+        cls, annotations: TaskRunAnnotations, code: str | None, *, run_id: str
+    ) -> TaskRunAnnotations:
+        """The container with the failure code recorded once (empty means unset)."""
+        if not code:
+            return annotations
+        normalized = code[:100]
+        existing = cls.error_code(annotations)
+        if existing is not None:
+            if existing != normalized:
+                raise RunAnnotationConflictError(run_id)
+            return annotations
+        values = dict(annotations.values)
+        values[ERROR_CODE_ANNOTATION] = normalized
+        return TaskRunAnnotations(values=values)
+
+    @classmethod
+    def ensure_commit(
+        cls, run_id: str, stored: TaskRunAnnotations, proposed: TaskRunAnnotations
+    ) -> None:
+        """Refuse a commit that changes the annotation container after open.
+
+        The one exception is the application's ``nlq.error_code`` appearing once
+        on a failed run: the framework records a failure message only, so the
+        stable code has no other typed slot. Once present it is immutable too.
+        """
+        held = dict(stored.values)
+        changed = dict(proposed.values)
+        if held == changed:
+            return
+        if ERROR_CODE_ANNOTATION not in held and set(changed) == set(held) | {
+            ERROR_CODE_ANNOTATION
+        }:
+            if all(changed.get(key) == value for key, value in held.items()):
+                added = changed[ERROR_CODE_ANNOTATION]
+                if isinstance(added, str) and 0 < len(added) <= 100:
+                    return
+        raise RunAnnotationConflictError(run_id)
+
+
 class NlqRunOpen(TaskRunOpen):
-    """The framework's run-open command plus this application's three fields.
+    """The framework's run-open command plus the application's open notes.
 
     ``notes`` are the framework's neutral ``note`` events this application wants
     on the run's stream from the moment it opens (the preparation was reused
     rather than built). They are typed payloads, bounded by the store, and never
     a free-form dictionary -- a fact that needs a shape gets a typed event, not
-    a JSON blob in a payload.
+    a JSON blob in a payload. The application's own open fields ride in the
+    framework's ``annotations`` container and are validated here.
     """
 
-    project_id: str = Field(default="", max_length=200)
-    idempotency_scope: str | None = Field(default=None, max_length=64)
     notes: tuple[TaskEventDraft, ...] = Field(default=(), max_length=8)
 
     @model_validator(mode="after")
-    def validate_scope(self) -> NlqRunOpen:
-        if self.idempotency_scope is not None and not RunDigests.is_digest(self.idempotency_scope):
-            raise ValueError("idempotency_scope is the digest of (principal, key), not the key")
+    def validate_annotations_and_notes(self) -> NlqRunOpen:
+        scope = self.annotations.values.get(IDEMPOTENCY_SCOPE_ANNOTATION)
+        if scope is not None:
+            if not isinstance(scope, str) or not RunDigests.is_digest(scope):
+                raise ValueError(
+                    "the idempotency scope annotation is the digest of (principal, key), "
+                    "not the key"
+                )
+        project = self.annotations.values.get(PROJECT_ID_ANNOTATION)
+        if project is not None and (not isinstance(project, str) or len(project) > 200):
+            raise ValueError("the project annotation is a name of at most 200 characters")
         for note in self.notes:
             if note.kind is not TaskEventKind.NOTE:
                 raise ValueError("only a note event may be opened with a run")
@@ -238,38 +344,42 @@ class NlqRunOpen(TaskRunOpen):
 
 
 class NlqRunCommit(TaskRunCommit):
-    """The framework's compare-and-swap commit plus this application's fields.
+    """The framework's compare-and-swap commit without application-owned fields.
 
     ``run.revision`` equals ``expected_revision`` exactly as the framework
     requires: the caller submits the snapshot it read, and the store writes the
-    next revision.
+    next revision. Every application field rides the snapshot's own
+    ``annotations``.
     """
-
-    project_id: str = Field(default="", max_length=200)
-    idempotency_scope: str | None = Field(default=None, max_length=64)
-    error_code: str = Field(default="", max_length=100)
-    observed_outcome_after_cancel: NlqRunObservation | None = None
 
 
 class NlqRunRecord(BaseModel):
-    """One run as this service reads it: the framework record and our extensions.
+    """One run as this service reads it: the framework record, nothing beside it.
 
     ``run`` is the framework's own snapshot, so every rule about run state,
-    events, revisions and terminal phases is the framework's. The remaining
-    fields are the four this application owns (see the module docstring).
+    events, revisions, annotations and terminal phases is the framework's. The
+    application's own fields are typed properties over ``run.annotations``.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True, arbitrary_types_allowed=True)
 
     run: TaskRun
-    project_id: str = Field(default="", max_length=200)
-    idempotency_scope: str | None = Field(default=None, max_length=64)
-    error_code: str | None = Field(default=None, max_length=100)
-    observed_outcome_after_cancel: NlqRunObservation | None = None
 
     @property
     def run_id(self) -> str:
         return str(self.run.run_id)
+
+    @property
+    def project_id(self) -> str:
+        return RunAnnotations.project_id(self.run.annotations)
+
+    @property
+    def idempotency_scope(self) -> str | None:
+        return RunAnnotations.idempotency_scope(self.run.annotations)
+
+    @property
+    def error_code(self) -> str | None:
+        return RunAnnotations.error_code(self.run.annotations)
 
     @property
     def phase(self) -> RunPhase:
@@ -341,22 +451,35 @@ class NlqRunRecord(BaseModel):
     def observed(self, observation: NlqRunObservation, *, at: datetime) -> NlqRunCommit:
         """This stopped run with the outcome its statement produced afterwards.
 
-        The first observation wins: a run has exactly one executor. Nothing is
-        appended to the event stream -- the framework's event kinds are typed and
-        closed, and none of them means "an application recorded a note" -- so the
-        observation is written to its own typed field.
+        The observation is a framework ``note`` event: a neutral typed fact that
+        moves no state. The run stays in the terminal phase it held, the store
+        keeps the stream contiguous and accepts exactly one such note per run,
+        and the message carries only the bounded summary (phase, row count,
+        truncation flag, error code), never row data.
         """
         if not self.phase.stopped:
             raise ValueError("only a stopped run records an outcome observed afterwards")
-        recorded = self.observed_outcome_after_cancel
         return NlqRunCommit(
             run=self.snapshot(self.phase, at=at),
             expected_revision=self.run.revision,
-            events=(),
-            project_id=self.project_id,
-            idempotency_scope=self.idempotency_scope,
-            error_code=self.error_code or "",
-            observed_outcome_after_cancel=observation if recorded is None else recorded,
+            events=(self.outcome_note(observation, at=at),),
+        )
+
+    @classmethod
+    def outcome_note(cls, observation: NlqRunObservation, *, at: datetime) -> TaskEventDraft:
+        """The one-line, bounded note a late outcome records on the stream."""
+        parts = [
+            f"outcome={observation.outcome.value}",
+            f"row_count={observation.row_count}",
+            f"truncated={'true' if observation.truncated else 'false'}",
+        ]
+        if observation.error_code:
+            parts.append(f"error_code={observation.error_code}")
+        message = " ".join(" ".join(parts).split())[:500]
+        return TaskEventDraft(
+            kind=TaskEventKind.NOTE,
+            at=at,
+            payload=TaskNoteEventPayload(code=OUTCOME_AFTER_CANCEL_NOTE, message=message),
         )
 
     def transition(
@@ -370,14 +493,19 @@ class NlqRunRecord(BaseModel):
         event: TaskEventDraft | None = None,
     ) -> NlqRunCommit:
         """One commit moving this run to *phase*."""
+        annotations = RunAnnotations.with_error_code(
+            self.run.annotations, error_code, run_id=self.run_id
+        )
         return NlqRunCommit(
-            run=self.snapshot(phase, at=at, outcome=outcome, error_message=error_message),
+            run=self.snapshot(
+                phase,
+                at=at,
+                outcome=outcome,
+                error_message=error_message,
+                annotations=annotations,
+            ),
             expected_revision=self.run.revision,
             events=() if event is None else (event,),
-            project_id=self.project_id,
-            idempotency_scope=self.idempotency_scope,
-            error_code=(error_code or "")[:100],
-            observed_outcome_after_cancel=self.observed_outcome_after_cancel,
         )
 
     def snapshot(
@@ -387,6 +515,7 @@ class NlqRunRecord(BaseModel):
         at: datetime,
         outcome: NlqRunOutcome | None = None,
         error_message: str | None = None,
+        annotations: TaskRunAnnotations | None = None,
     ) -> TaskRun:
         """The framework snapshot this run takes in *phase*.
 
@@ -407,6 +536,9 @@ class NlqRunRecord(BaseModel):
                 "output": None if outcome is None else outcome.model_dump(mode="json"),
                 "failure": error_message if state is TaskRunState.FAILED else None,
                 "revision": self.run.revision,
+                "annotations": (
+                    self.run.annotations if annotations is None else annotations
+                ).model_dump(mode="json"),
             }
         )
         return TaskRun.model_validate(stored)
@@ -465,6 +597,9 @@ class RunFactory:
         "nlq.prepared_ref",
         "nlq.template_hash",
         "nlq.catalog_version",
+        PROJECT_ID_ANNOTATION,
+        IDEMPOTENCY_SCOPE_ANNOTATION,
+        ERROR_CODE_ANNOTATION,
     )
 
     @classmethod
@@ -472,15 +607,7 @@ class RunFactory:
         cls, parameters: NlqRunParameters, *, prepared_reused: bool
     ) -> TaskRunAnnotations:
         """The application's own run fields: the binding a run was opened with."""
-        return TaskRunAnnotations(
-            values={
-                "nlq.plan_hash": parameters.plan_hash,
-                "nlq.prepared_ref": parameters.prepared_ref,
-                "nlq.template_hash": parameters.template_hash,
-                "nlq.catalog_version": parameters.catalog_version,
-                PREPARED_REUSED: prepared_reused,
-            }
-        )
+        return RunAnnotations.open_values(parameters, prepared_reused=prepared_reused)
 
     @classmethod
     def notes(cls, *, prepared_reused: bool, at: datetime) -> tuple[TaskEventDraft, ...]:
@@ -546,8 +673,6 @@ class RunFactory:
             ),
             template_id=parameters.template_id,
             prepared_ref=parameters.prepared_ref,
-            project_id=parameters.project_id,
-            idempotency_scope=parameters.idempotency_scope,
             notes=cls.notes(prepared_reused=prepared_reused, at=created_at),
         )
 
@@ -603,14 +728,6 @@ class RunRows:
                     "finished_at": RunTimes.parsed(row.finished_at),
                 }
             ),
-            project_id=row.project_id or "",
-            idempotency_scope=row.idempotency_scope,
-            error_code=row.error_code or None,
-            observed_outcome_after_cancel=(
-                None
-                if row.observed_outcome_after_cancel is None
-                else NlqRunObservation.model_validate(row.observed_outcome_after_cancel)
-            ),
         )
 
     @classmethod
@@ -627,15 +744,7 @@ class RunRows:
         )
 
     @classmethod
-    def values_from(
-        cls,
-        run: TaskRun,
-        *,
-        project_id: str,
-        idempotency_scope: str | None,
-        error_code: str,
-        observed_outcome_after_cancel: NlqRunObservation | None,
-    ) -> dict[str, Any]:
+    def values_from(cls, run: TaskRun) -> dict[str, Any]:
         """The column values one framework snapshot writes."""
         return {
             "agent_id": run.agent_id,
@@ -662,14 +771,6 @@ class RunRows:
             "updated_at": RunTimes.stored(run.updated_at),
             "expires_at": RunTimes.stored(run.expires_at),
             "finished_at": None if run.finished_at is None else RunTimes.stored(run.finished_at),
-            "project_id": project_id,
-            "idempotency_scope": idempotency_scope,
-            "error_code": error_code[:100],
-            "observed_outcome_after_cancel": (
-                None
-                if observed_outcome_after_cancel is None
-                else observed_outcome_after_cancel.model_dump(mode="json")
-            ),
         }
 
 
@@ -817,12 +918,13 @@ class AsyncNlqRunStore:
             updated_at=RunTimes.stored(request.created_at),
             expires_at=RunTimes.stored(request.expires_at),
             finished_at=None,
-            project_id=request.project_id,
-            idempotency_scope=request.idempotency_scope,
-            error_code="",
-            observed_outcome_after_cancel=None,
         )
+        scope = RunAnnotations.idempotency_scope(request.annotations)
         async with self._storage.connection():
+            if scope is not None:
+                existing = await self.row_by_idempotency(scope)
+                if existing is not None:
+                    raise RunScopeConflictError(scope)
             await row.save()
             await self.append_events(str(run_id), (created, *request.notes), start=0)
         stored = await self.record(str(run_id))
@@ -837,19 +939,28 @@ class AsyncNlqRunStore:
         still holds the revision the caller read, exactly like the framework's
         in-memory ledger. A losing writer is told (:class:`RunConflictError`), never
         silently overwritten, and the events of a commit are appended only after
-        the fence held -- so two writers can never interleave sequences.
+        the fence held -- so two writers can never interleave sequences. The
+        annotation container is immutable after open (:class:`RunAnnotationConflictError`
+        refuses a changed container); only the late error-code entry may appear
+        once on a failure.
         """
         run = change.run
         model: Any = AsyncNlqTaskRunRecord
-        values = RunRows.values_from(
-            run,
-            project_id=change.project_id,
-            idempotency_scope=change.idempotency_scope,
-            error_code=change.error_code,
-            observed_outcome_after_cancel=change.observed_outcome_after_cancel,
-        )
+        values = RunRows.values_from(run)
         async with self._storage.connection():
             async with model.transaction():
+                current = await model.query().where(model.c.run_id == str(run.run_id)).one()
+                actual = 0 if current is None else int(current.revision)
+                if current is None or actual != change.expected_revision:
+                    raise RunConflictError(
+                        str(run.run_id),
+                        expected=change.expected_revision,
+                        actual=actual,
+                    )
+                stored_annotations = TaskRunAnnotations.model_validate(
+                    dict(current.annotations or {})
+                )
+                RunAnnotations.ensure_commit(str(run.run_id), stored_annotations, run.annotations)
                 affected = await (
                     model.query()
                     .where(model.c.run_id == str(run.run_id))
@@ -857,14 +968,14 @@ class AsyncNlqRunStore:
                     .update_all(values)
                 )
                 if affected != 1:
-                    current = await model.query().where(model.c.run_id == str(run.run_id)).one()
                     raise RunConflictError(
                         str(run.run_id),
                         expected=change.expected_revision,
-                        actual=0 if current is None else int(current.revision),
+                        actual=actual,
                     )
+                drafts = await self.new_events(str(run.run_id), change.events)
                 await self.append_events(
-                    str(run.run_id), change.events, start=await self.last_seq(str(run.run_id))
+                    str(run.run_id), drafts, start=await self.last_seq(str(run.run_id))
                 )
         stored = await self.record(str(run.run_id))
         if stored is None:
@@ -896,22 +1007,64 @@ class AsyncNlqRunStore:
     async def by_project(
         self, project_id: str, *, subject: str | None = None
     ) -> NlqRunRecord | None:
-        """The newest run of one project, optionally of one subject only."""
+        """The newest run of one project, optionally of one subject only.
+
+        The project rides the run's typed ``annotations`` container rather than a
+        column, so the store reads the newest runs of the subject and selects the
+        one whose annotation names the project.
+        """
         model: Any = AsyncNlqTaskRunRecord
         async with self._storage.connection():
-            query: Any = model.query().where(model.c.project_id == project_id)
+            query: Any = model.query()
             if subject is not None:
                 query = query.where(model.c.subject == subject)
-            query = query.order_by((model.c.created_at, "DESC"), model.c.run_id).limit(1)
-            row = await query.one()
-        return None if row is None else RunRows.record(row)
+            query = query.order_by((model.c.created_at, "DESC"), model.c.run_id)
+            rows = await query.all()
+        for row in rows or ():
+            annotations = TaskRunAnnotations.model_validate(dict(row.annotations or {}))
+            if RunAnnotations.project_id(annotations) == project_id:
+                return RunRows.record(row)
+        return None
 
     async def by_idempotency(self, scope: str) -> NlqRunRecord | None:
         """The run one ``(principal, key)`` digest already opened."""
-        model: Any = AsyncNlqTaskRunRecord
         async with self._storage.connection():
-            row = await model.query().where(model.c.idempotency_scope == scope).one()
+            row = await self.row_by_idempotency(scope)
         return None if row is None else RunRows.record(row)
+
+    async def row_by_idempotency(self, scope: str) -> Any:
+        """The stored row whose annotation carries *scope*, if any."""
+        model: Any = AsyncNlqTaskRunRecord
+        rows = await model.query().order_by(model.c.created_at).all()
+        for row in rows or ():
+            annotations = TaskRunAnnotations.model_validate(dict(row.annotations or {}))
+            if RunAnnotations.idempotency_scope(annotations) == scope:
+                return row
+        return None
+
+    async def new_events(
+        self, run_id: str, drafts: tuple[TaskEventDraft, ...]
+    ) -> tuple[TaskEventDraft, ...]:
+        """Drop a second late-outcome note: the first observation wins."""
+        if not any(self.is_outcome_note(draft) for draft in drafts):
+            return drafts
+        model: Any = AsyncNlqTaskRunEventRecord
+        query: Any = model.query().where(model.c.run_id == run_id)
+        query = query.where(model.c.kind == TaskEventKind.NOTE.value)
+        rows = await query.all()
+        seen = any(self.is_outcome_note(RunRows.event(row)) for row in rows or ())
+        if not seen:
+            return drafts
+        return tuple(draft for draft in drafts if not self.is_outcome_note(draft))
+
+    @classmethod
+    def is_outcome_note(cls, entry: Any) -> bool:
+        """Whether an entry is this application's late-outcome note."""
+        payload = getattr(entry, "payload", None)
+        return (
+            getattr(entry, "kind", None) is TaskEventKind.NOTE
+            and getattr(payload, "code", "") == OUTCOME_AFTER_CANCEL_NOTE
+        )
 
     # ---- shared pieces -------------------------------------------------------
 
@@ -946,13 +1099,19 @@ __all__ = [
     "AsyncNlqRunStore",
     "AsyncRunStore",
     "ENTRY_STEP_ID",
+    "ERROR_CODE_ANNOTATION",
+    "IDEMPOTENCY_SCOPE_ANNOTATION",
     "MAX_EVENT_PAGE",
     "NlqRunCommit",
     "NlqRunOpen",
     "NlqRunRecord",
     "NlqTaskSpace",
+    "OUTCOME_AFTER_CANCEL_NOTE",
+    "PROJECT_ID_ANNOTATION",
     "RUN_CONFLICTS",
     "RUN_TTL_SECONDS",
+    "RunAnnotationConflictError",
+    "RunAnnotations",
     "RunConflictError",
     "RunDigests",
     "RunFactory",

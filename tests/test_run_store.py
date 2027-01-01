@@ -24,11 +24,18 @@ from rhosocial.nlq.contracts.run import (
 )
 from rhosocial.nlq.models.module import AsyncNlqStorageModule
 from rhosocial.nlq.services.run_store import (
+    ERROR_CODE_ANNOTATION,
+    IDEMPOTENCY_SCOPE_ANNOTATION,
+    OUTCOME_AFTER_CANCEL_NOTE,
+    PROJECT_ID_ANNOTATION,
     AsyncNlqRunStore,
+    NlqRunCommit,
     NlqRunRecord,
+    RunAnnotationConflictError,
     RunConflictError,
     RunDigests,
     RunFactory,
+    RunScopeConflictError,
     RunStorageVendorError,
 )
 
@@ -128,7 +135,59 @@ async def test_a_terminal_phase_is_sticky(store: AsyncNlqRunStore) -> None:
     assert again.outcome is None
 
 
-async def test_a_late_outcome_sits_beside_a_stopped_run(store: AsyncNlqRunStore) -> None:
+async def test_annotations_round_trip_and_are_immutable_after_open(
+    store: AsyncNlqRunStore,
+) -> None:
+    scope = RunDigests.idempotency_scope(PRINCIPAL, "once")
+    record = await open_one(store, parameters(scope=scope))
+    values = record.run.annotations.values
+    assert values[PROJECT_ID_ANNOTATION] == "warehouse"
+    assert values[IDEMPOTENCY_SCOPE_ANNOTATION] == scope
+    assert ERROR_CODE_ANNOTATION not in values
+    # A failed commit records its stable code as the one late annotation entry.
+    started = await store.commit(record.started(at=now()))
+    failed = await store.commit(
+        started.settled(
+            RunPhase.FAILED,
+            at=now(),
+            error_code="QueryTimeoutError",
+            error_message="the statement timed out",
+        )
+    )
+    assert failed.run.annotations.values[ERROR_CODE_ANNOTATION] == "QueryTimeoutError"
+    assert failed.error_code == "QueryTimeoutError"
+    # The opened container itself cannot be rewritten by a commit.
+    changed = failed.run.model_validate(
+        {
+            **failed.run.model_dump(mode="json"),
+            "annotations": {
+                "values": {
+                    **failed.run.annotations.values,
+                    PROJECT_ID_ANNOTATION: "elsewhere",
+                }
+            },
+        }
+    )
+    with pytest.raises(RunAnnotationConflictError):
+        await store.commit(NlqRunCommit(run=changed, expected_revision=failed.run.revision))
+    kept = await store.record(record.run_id)
+    assert kept is not None
+    assert kept.run.annotations.values[PROJECT_ID_ANNOTATION] == "warehouse"
+
+
+async def test_an_unset_annotation_is_omitted_rather_than_null(
+    store: AsyncNlqRunStore,
+) -> None:
+    record = await open_one(store, parameters(project_id="", scope=None))
+    values = record.run.annotations.values
+    assert PROJECT_ID_ANNOTATION not in values
+    assert IDEMPOTENCY_SCOPE_ANNOTATION not in values
+    assert ERROR_CODE_ANNOTATION not in values
+
+
+async def test_a_late_outcome_is_one_note_and_the_state_stays_cancelled(
+    store: AsyncNlqRunStore,
+) -> None:
     record = await open_one(store)
     record = await store.commit(record.started(at=now()))
     record = await store.commit(record.cancelled(at=now(), reason="cancelled"))
@@ -139,9 +198,57 @@ async def test_a_late_outcome_sits_beside_a_stopped_run(store: AsyncNlqRunStore)
         )
     )
     assert observed.phase.value == "cancelled"
-    assert observed.observed_outcome_after_cancel is not None
-    assert observed.observed_outcome_after_cancel.row_count == 3
-    assert (await store.events(observed.run_id))[-1].kind.value == "cancelled"
+    assert observed.outcome is None
+    events = await store.events(observed.run_id)
+    assert [(item.seq, item.kind.value) for item in events] == [
+        (1, "created"),
+        (2, "started"),
+        (3, "cancelled"),
+        (4, "note"),
+    ]
+    note = events[-1]
+    assert note.payload.code == OUTCOME_AFTER_CANCEL_NOTE
+    assert note.payload.message == "outcome=completed row_count=3 truncated=false"
+    # A second observation appends nothing: the first one is the record.
+    again = await store.commit(
+        observed.observed(
+            NlqRunObservation(outcome="completed", observed_at=now(), row_count=9),
+            at=now(),
+        )
+    )
+    assert again.phase.value == "cancelled"
+    assert [(item.seq, item.kind.value) for item in await store.events(again.run_id)] == [
+        (1, "created"),
+        (2, "started"),
+        (3, "cancelled"),
+        (4, "note"),
+    ]
+
+
+async def test_a_failed_late_outcome_names_its_error_code_in_the_note(
+    store: AsyncNlqRunStore,
+) -> None:
+    record = await open_one(store)
+    record = await store.commit(record.started(at=now()))
+    record = await store.commit(record.cancelled(at=now(), reason="cancelled"))
+    observed = await store.commit(
+        record.observed(
+            NlqRunObservation(
+                outcome="failed",
+                observed_at=now(),
+                error_code="QueryCanceledError",
+                error_message="line one\nline two",
+            ),
+            at=now(),
+        )
+    )
+    note = (await store.events(observed.run_id))[-1]
+    assert note.kind.value == "note"
+    assert note.payload.message == (
+        "outcome=failed row_count=0 truncated=false error_code=QueryCanceledError"
+    )
+    assert "\n" not in note.payload.message
+    assert len(note.payload.message) <= 500
 
 
 async def test_a_new_store_instance_reads_an_old_run(
@@ -188,6 +295,8 @@ async def test_an_idempotency_scope_answers_the_run_it_opened(store: AsyncNlqRun
     assert first.idempotency_scope == scope
     found = await store.by_idempotency(scope)
     assert found is not None and found.run_id == first.run_id
+    with pytest.raises(RunScopeConflictError):
+        await open_one(store, parameters(scope=scope))
 
 
 async def test_an_unknown_vendor_is_refused(async_storage: AsyncNlqStorageModule) -> None:
