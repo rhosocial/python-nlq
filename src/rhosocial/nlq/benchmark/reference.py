@@ -4,8 +4,9 @@
 
 This module exists for the benchmark only. The model execution path still
 executes nothing but validated plans; the gold statement of a case is trusted
-dataset content and runs through a dedicated read-only connection (SQLite in
-this slice), never through the plan executor.
+dataset content and runs through a dedicated read-only connection (SQLite
+``mode=ro``, or PostgreSQL with ``default_transaction_read_only=on`` and a
+server-side statement timeout), never through the plan executor.
 
 Comparison is on answers, not SQL text. Both sides are reduced to a multiset of
 rows (row order ignored) whose scalars are canonical tokens: exact numbers
@@ -22,6 +23,7 @@ import math
 import re
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager
+from dataclasses import replace
 from datetime import date, datetime, time
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -29,12 +31,15 @@ from typing import Any, Protocol
 
 from pydantic import BaseModel, ConfigDict
 from rhosocial.activerecord.backend.base import StorageBackend
+from rhosocial.activerecord.backend.impl.postgres.backend import PostgresBackend
+from rhosocial.activerecord.backend.impl.postgres.config import PostgresConnectionConfig
 from rhosocial.activerecord.backend.impl.sqlite.backend import SQLiteBackend
 from rhosocial.activerecord.backend.impl.sqlite.config import SQLiteConnectionConfig
 from rhosocial.activerecord.backend.options import ExecutionOptions
 from rhosocial.activerecord.backend.schema import StatementType
 
 from ..contracts.result import QueryResult
+from ..integrations.postgres_source import PostgresSourceSettings
 
 
 class ResultNormalizer:
@@ -217,6 +222,66 @@ class ReadOnlySQLiteConnection:
         backend = SQLiteBackend(
             connection_config=SQLiteConnectionConfig(database=self.uri(), uri=True)
         )
+        backend.connect()
+        try:
+            yield backend
+        finally:
+            backend.disconnect()
+
+
+class ReadOnlyPostgresConnection:
+    """Open one PostgreSQL database read-only through the activerecord backend.
+
+    Coordinates come from an injected :class:`PostgresSourceSettings` (itself
+    read from the environment by the deployment), never from this module. The
+    session sets ``default_transaction_read_only=on`` and a server-side
+    ``statement_timeout``, so the server refuses a write even though a gold
+    statement is trusted dataset content; the schema is qualified through the
+    session's ``search_path`` so an unqualified gold statement names the
+    imported relations and nothing else.
+    """
+
+    SCHEMA_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+    def __init__(
+        self,
+        settings: PostgresSourceSettings,
+        *,
+        schema: str,
+        statement_timeout_ms: int | None = None,
+    ) -> None:
+        if not self.SCHEMA_PATTERN.match(schema):
+            raise ValueError(f"invalid schema name {schema!r}")
+        if statement_timeout_ms is not None and statement_timeout_ms < 1:
+            raise ValueError("statement_timeout_ms must be at least 1")
+        self._settings = (
+            settings
+            if statement_timeout_ms is None
+            else settings.with_statement_timeout(statement_timeout_ms)
+        )
+        self._schema = schema
+
+    @property
+    def schema(self) -> str:
+        return self._schema
+
+    @property
+    def settings(self) -> PostgresSourceSettings:
+        return self._settings
+
+    def connection_config(self) -> PostgresConnectionConfig:
+        """The backend configuration: read-only, bounded, schema-scoped."""
+        config = self._settings.connection_config()
+        options = dict(config.options or {})
+        options["default_transaction_read_only"] = "on"
+        options["statement_timeout"] = f"{self._settings.statement_timeout_ms}ms"
+        options["search_path"] = self._schema
+        return replace(config, options=options)
+
+    @contextmanager
+    def open(self) -> Iterator[StorageBackend]:
+        """One connected read-only backend, disconnected on exit."""
+        backend = PostgresBackend(connection_config=self.connection_config())
         backend.connect()
         try:
             yield backend

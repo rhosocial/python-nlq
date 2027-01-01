@@ -21,6 +21,7 @@ from .datasets import (
     PreparedDataset,
 )
 from .reference import (
+    ReadOnlyPostgresConnection,
     ReadOnlySQLiteConnection,
     ReferenceDatabase,
     ReferenceExecutor,
@@ -49,6 +50,7 @@ __all__ = [
     "ModelReport",
     "ModelReportBuilder",
     "PreparedDataset",
+    "ReadOnlyPostgresConnection",
     "ReadOnlySQLiteConnection",
     "ReferenceDatabase",
     "ReferenceExecutor",
