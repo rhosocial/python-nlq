@@ -40,6 +40,10 @@ The P0 slice:
 - the preparation and run service behind the new surface
   (`services/runs.py`, `services/sources.py`): injected catalog/source/value
   ports, a prepared cache and `plan_hash` binding (see *Preparation and runs*);
+- the read-only catalog discovery behind `nlq.semantics.describe` /
+  `nlq.semantics.resolve` (`services/catalogs.py`): the same injected catalog
+  provider, projected and trimmed, plus a bounded value lookup on the source's
+  own backend;
 - connection, named-query and execution storage over activerecord, with the
   credential sealed by AES-256-GCM (`models/`, `storage/`);
 - connection and query services, sync and async (`services/`);
@@ -51,12 +55,13 @@ The P0 slice:
 - asynchronous query jobs with per-principal concurrency (and optional daily)
   quotas, leases and a bounded worker loop (`models/jobs.py`,
   `services/jobs*.py`, `services/job_runner.py`);
-- the semantic layer: entities and fields with a server-side 1:1 mapping and the
-  read-only `describe` / `resolve` discovery actions
-  (`contracts/semantics.py`, `services/suggestions.py`, `services/semantics*.py`,
-  `models/semantics.py`). The draft/review/publish lifecycle is **storage only**:
-  it has no action and no scope, and it is on its way out -- the catalog belongs
-  to its data owner (see *Semantic layer*);
+- the semantic layer: a catalog version published by its data owner -- reached
+  through the injected `CatalogProvider` -- with the read-only `describe` /
+  `resolve` discovery actions over it (`contracts/semantics.py`,
+  `services/catalogs.py`). The stored draft/review/publish workflow that the
+  legacy query path still links against is **storage only**
+  (`services/suggestions.py`, `services/semantics*.py`, `models/semantics.py`)
+  and has no action and no scope;
 - governed result retention (off by default: AES-256-GCM with the execution id
   as AAD, TTL and size bounds) as internal sealed storage
   (`contracts/result.py`, `services/results*.py`, `models/results.py`); the
@@ -363,11 +368,50 @@ designed (not a capability link).
 ### Semantic layer
 
 The semantic layer names what a caller may ask about -- entities, dimensions and
-measures -- and keeps their mapping to physical columns server-side. One catalog
-version is the unit of review and publication. The lifecycle below is **storage
-only**: no action mounts it, no scope gates it, and the catalog is its data
-owner's to publish -- the stored version is what the legacy `nlq.query` /
-`nlq.clarify` path still links against.
+measures -- and keeps their mapping to physical columns server-side. **A catalog
+version belongs to its data owner**: it is defined, reviewed and published
+outside this application, addressed by an opaque version label, and reached
+through the injected `CatalogProvider` (one immutable document per version,
+digest-checked; `integrations/json_catalog.py` is the file-backed adapter). This
+service keeps no catalog and no version of its own.
+
+The two read-only discovery actions answer a projection of that snapshot, and
+their inputs are scalars -- a `source` and the `catalog_version` a caller names:
+
+- `nlq.semantics.describe` returns the entities, fields, labels, value types and
+  allowed operators of one published version, filtered by the caller's
+  authorization (an injectable `SemanticAuthorizer`, allow-all by default), an
+  entity name, search text and a limit. It reads no table of this application's.
+- `nlq.semantics.resolve` looks values up on the mapped column of one visible
+  field: one bounded `SELECT DISTINCT` built from activerecord expressions (no
+  caller text in the statement), matched in Python, answered as display labels
+  with opaque ids. The catalog says which column; the deployment's source
+  provider is what opens it.
+
+The public views (`CatalogView`, `EntityView`, `FieldView`, `ResolveCandidate`)
+carry no physical table or column name: the mapping exists only on
+`SemanticField`, server side. In this slice a field maps to exactly one column
+(`PhysicalMapping`); a derived mapping has no representation and is rejected.
+
+```python
+from rhosocial.nlq.contracts.semantics import DescribeInput, ResolveInput
+from rhosocial.nlq.services.catalogs import AsyncCatalogService
+from rhosocial.nlq.integrations.json_catalog import JsonCatalogProvider
+
+discovery = AsyncCatalogService(JsonCatalogProvider.from_environ(), source_provider)
+described = await discovery.describe(
+    DescribeInput(source="billing", catalog_version="2027-01-01"), principal
+)
+values = await discovery.resolve(
+    ResolveInput(source="billing", catalog_version="2027-01-01",
+                 entity="order", field="status", text="pa"),
+    principal,
+)
+```
+
+The draft -> reviewed -> active lifecycle below is **storage only**: no action
+mounts it and no scope gates it. It is the stored catalog the legacy `nlq.query`
+/ `nlq.clarify` path still links against, and it disappears with that path:
 
 - `suggest` drafts one entity per table and one field per column from the
   introspected schema (heuristic labels, value types, operator sets, the 1:1
@@ -381,29 +425,12 @@ owner's to publish -- the stored version is what the legacy `nlq.query` /
 - `activate` re-validates the version against the connection's current schema
   and publishes it, deprecating the previously active version. At most one
   version is active per connection.
-- `describe` returns only the active catalog, filtered by the caller's
-  authorization (an injectable `SemanticAuthorizer`, allow-all by default), an
-  entity name, search text and a limit.
-- `resolve` looks values up on the mapped column of one visible active field:
-  a bounded `SELECT DISTINCT` built from activerecord expressions (no caller
-  text in the statement), matched in Python, answered as display labels with
-  opaque ids.
-
-The public views (`CatalogView`, `EntityView`, `FieldView`, `ResolveCandidate`)
-carry no physical table or column name: the mapping exists only on
-`SemanticField`, server side. In this slice a field maps to exactly one column
-(`PhysicalMapping`); a derived mapping has no representation and is rejected.
 
 ```python
-from rhosocial.nlq.contracts.semantics import (
-    ActivateInput,
-    DescribeInput,
-    ReviewInput,
-    SuggestionInput,
-)
+from rhosocial.nlq.contracts.semantics import ActivateInput, ReviewInput, SuggestionInput
 from rhosocial.nlq.services.semantics import SemanticService
 
-semantics = SemanticService(connections, storage)
+semantics = SemanticService(connections, storage)          # stored, legacy path
 draft = semantics.suggest(SuggestionInput(connection="billing"), principal)
 semantics.review(
     ReviewInput(connection="billing", version=draft.version,
@@ -411,12 +438,12 @@ semantics.review(
     principal,
 )
 semantics.activate(ActivateInput(connection="billing", version=draft.version), principal)
-described = semantics.describe(DescribeInput(connection="billing"), principal)
 ```
 
-The async twins are `AsyncSemanticService` (used by the app actions) with the
-same method names; `AsyncSemanticStore` and `SemanticStore` are the row-level
-persistence pair.
+The async twins are `AsyncSemanticService` / `AsyncSemanticStore` with the same
+method names; the read-only discovery is `AsyncCatalogService`
+(`services/catalogs.py`), which has no synchronous twin because both of its ports
+are asynchronous.
 
 ### Two-stage querying (clarify -> query)
 

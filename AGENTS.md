@@ -202,11 +202,17 @@ and content hashing only, never an execution path.
   `unavailable` family.
 - The semantic layer keeps the physical mapping server-side: `SemanticField` carries
   the 1:1 `PhysicalMapping`, and the public views (`CatalogView`, `EntityView`,
-  `FieldView`, `ResolveCandidate`) never do. The draft/review/publish lifecycle is
-  **storage only** -- no action, no scope -- and is being retired: a catalog version
-  is published by its data owner, and this application reads one. `resolve` runs one
-  bounded `SELECT DISTINCT` built from activerecord expressions and matches caller
-  text in Python, never in SQL.
+  `FieldView`, `ResolveCandidate`) never do. The discovery actions
+  (`nlq.semantics.describe` / `nlq.semantics.resolve`) read one immutable version
+  from the injected `CatalogProvider` -- inputs are the `source` and the
+  `catalog_version` a caller names -- and this application keeps no catalog and no
+  version of its own (`services/catalogs.py`, `AsyncCatalogService`, no synchronous
+  twin because both ports are async). `resolve` runs one bounded `SELECT DISTINCT`
+  built from activerecord expressions on the source's own backend and matches caller
+  text in Python, never in SQL. The stored draft/review/publish workflow is
+  **storage only** -- no action, no scope -- and exists solely for the legacy
+  `nlq.query` / `nlq.clarify` path, which still links against it until it moves onto
+  preparation.
 - The two-stage pipeline is clarify -> run. `ClarificationService` assesses a
   `QueryDraft` against the active catalog (filtered for the caller) and the schema
   snapshot, deterministically: unknown entity/field `unsupported`, no field

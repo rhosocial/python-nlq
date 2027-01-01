@@ -11,6 +11,7 @@ import httpx
 import pytest
 from rhosocial.agentplane.security.async_ import AsyncInMemoryUserDirectory
 from rhosocial.agentplane.security.base import Principal
+from test_runs import VERSION, FakeCatalogProvider, FakeSourceProvider, catalog
 
 from rhosocial.nlq.app.application import NlqApp
 from rhosocial.nlq.app.config import NlqConfig
@@ -66,11 +67,14 @@ def build_app(
     storage: AsyncNlqStorageModule,
     cipher: CredentialCipher,
     provider: FakeAsyncProvider,
+    *,
+    target_database: str | None = None,
 ) -> NlqApp:
     connections = AsyncConnectionService(storage, cipher)
     queries = AsyncQueryService(connections, async_chat_service(provider), storage)
     jobs = AsyncJobService(connections, storage, cipher)
-    semantics = AsyncSemanticService(connections, storage)
+    catalogs = FakeCatalogProvider({VERSION: catalog()}) if target_database else None
+    source_provider = FakeSourceProvider(database=target_database) if target_database else None
     resolver = {
         "token-full": FULL,
         "token-query": QUERY_ONLY,
@@ -84,7 +88,8 @@ def build_app(
         connections=connections,
         queries=queries,
         jobs=jobs,
-        semantics=semantics,
+        catalogs=catalogs,
+        source_provider=source_provider,
         storage=storage,
         resolver=AsyncInMemoryUserDirectory(resolver),
     )
@@ -94,9 +99,10 @@ def build_app(
 async def client(
     async_storage: AsyncNlqStorageModule,
     cipher: CredentialCipher,
+    target_database: str,
 ) -> AsyncIterator[tuple[httpx.AsyncClient, NlqApp]]:
     provider = FakeAsyncProvider([valid_draft_answer()])
-    nlq = build_app(async_storage, cipher, provider)
+    nlq = build_app(async_storage, cipher, provider, target_database=target_database)
     transport = httpx.ASGITransport(app=nlq.fastapi())
     async with httpx.AsyncClient(transport=transport, base_url="http://nlq.test") as http:
         yield http, nlq
@@ -130,13 +136,15 @@ async def register_connection(
 async def publish_catalog(nlq: NlqApp, *, connection: str = "warehouse") -> int:
     """Draft, approve and publish the stored catalog of one connection.
 
-    The catalog lifecycle is storage only -- this application declares no
-    suggest / review / activate action -- so seeding one is the same call a
-    deployment's own tooling makes: the service, with an explicit principal.
+    The stored catalog has no action: the legacy ``nlq.query`` / ``nlq.clarify``
+    pipeline still links against it, so a test seeds it the way a deployment's
+    own tooling would -- through the service, with an explicit principal. The
+    read-only discovery actions do not read it; they answer the catalog version
+    a source provider published.
     """
-    semantics = nlq.semantics
-    assert semantics is not None
-    principal = PrincipalKey(issuer="https://id.example", subject="admin-1")
+    assert nlq.connections is not None and nlq.storage is not None
+    semantics = AsyncSemanticService(nlq.connections, nlq.storage)
+    principal = PrincipalKey(issuer="https://id.example", subject="user-1")
     draft = await semantics.suggest(SuggestionInput(connection=connection), principal)
     for entity in draft.entities:
         await semantics.review(
@@ -349,8 +357,6 @@ async def test_semantic_reads_are_scoped_and_never_leak_physical_names(
 ) -> None:
     http, nlq = client
     await register_connection(http, target_database)
-    # The catalog lifecycle has no action: it is seeded through the service.
-    await publish_catalog(nlq)
     # The lifecycle has no action any more: its routes are gone, not merely
     # forbidden.
     for path in (
@@ -363,8 +369,9 @@ async def test_semantic_reads_are_scoped_and_never_leak_physical_names(
         )
         assert refused.status_code == 404, (path, refused.text)
 
-    # Readers may describe and resolve; a principal without the scope may not.
-    parameters = {"connection": "warehouse"}
+    # Readers may describe and resolve one published version; a principal
+    # without the scope may not.
+    parameters = {"source": "warehouse", "catalog_version": VERSION}
     assert (
         await http.get("/v1/semantics/describe", params=parameters, headers=bearer("token-none"))
     ).status_code == 403
@@ -376,7 +383,13 @@ async def test_semantic_reads_are_scoped_and_never_leak_physical_names(
     for forbidden in ("physical", "orders"):
         assert forbidden not in described.text
 
-    lookup = {"connection": "warehouse", "entity": "order", "field": "status", "text": "pa"}
+    lookup = {
+        "source": "warehouse",
+        "catalog_version": VERSION,
+        "entity": "order",
+        "field": "status",
+        "text": "pa",
+    }
     assert (
         await http.get("/v1/semantics/resolve", params=lookup, headers=bearer("token-none"))
     ).status_code == 403

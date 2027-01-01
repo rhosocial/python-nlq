@@ -14,9 +14,14 @@ never the mapping, so a response cannot leak a physical name even by accident.
 A suggested semantic name may start as the physical name, but review is where
 it becomes the published name; the mapping itself is never part of a view.
 
-Lifecycle of one catalog version: ``draft`` (suggested, awaiting review),
-``reviewed`` (a human decided on every published row), ``active`` (published)
-and ``deprecated`` (rejected, or superseded by a newer active version).
+The catalog itself belongs to its data owner: one immutable version is published
+outside this application and reached through the injected catalog provider, and
+the discovery requests (:class:`DescribeInput`, :class:`ResolveInput`) name a
+**source** and that published version -- never a stored row. The lifecycle types
+below (``draft`` / ``reviewed`` / ``active`` / ``deprecated``, suggestions,
+review decisions) describe the stored catalog the legacy ``nlq.query`` /
+``nlq.clarify`` pipeline still links against while it moves onto preparation;
+they are that storage's vocabulary, not a protocol surface of this service.
 """
 
 from __future__ import annotations
@@ -425,15 +430,30 @@ class CatalogVersionList(BaseModel):
 
 
 class SemanticInput(NlqInput):
-    """Base of the semantic request models: the connection they act on."""
+    """Base of the stored-lifecycle request models: the connection they act on."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     connection: str = Field(min_length=1, max_length=200)
 
 
-class DescribeInput(SemanticInput):
-    """What to describe: one entity, a search, or the whole active catalog."""
+class CatalogSnapshotInput(NlqInput):
+    """Base of the discovery requests: a source and one published version.
+
+    Both are scalars a caller names: a source, and the opaque version label its
+    data owner published. Neither is a connection, an address or a physical name,
+    and the catalog itself is fetched from the injected provider, never from
+    this application's storage.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    source: str = Field(min_length=1, max_length=200)
+    catalog_version: str = Field(min_length=1, max_length=200)
+
+
+class DescribeInput(CatalogSnapshotInput):
+    """What to describe: one entity, a search, or the whole published version."""
 
     entity: str | None = Field(default=None, min_length=1, max_length=200)
     search: str | None = Field(default=None, min_length=1, max_length=200)
@@ -446,11 +466,26 @@ class DescribeInput(SemanticInput):
         return self
 
 
-class ResolveInput(SemanticInput):
+class ResolveInput(CatalogSnapshotInput):
     """A value lookup: a field of an entity and the text to match.
 
     Empty text lists the first bounded values; the lookup never runs unbounded
     and never names the physical column.
+    """
+
+    entity: str = Field(min_length=1, max_length=200)
+    field: str = Field(min_length=1, max_length=200)
+    text: str = Field(default="", max_length=200)
+    limit: int = Field(default=10, ge=1, le=100)
+
+
+class ActiveValueInput(SemanticInput):
+    """The same value lookup, through the active catalog of one connection.
+
+    This is the stored catalog's own read path, which the legacy
+    ``nlq.query`` / ``nlq.clarify`` pipeline still links against while it moves
+    onto preparation. It names a connection, not a published version, because
+    that is what the stored catalog is addressed by.
     """
 
     entity: str = Field(min_length=1, max_length=200)
@@ -506,6 +541,8 @@ class ActivateInput(SemanticInput):
 
 __all__ = [
     "ActivateInput",
+    "ActiveValueInput",
+    "CatalogSnapshotInput",
     "CatalogState",
     "CatalogVersion",
     "CatalogVersionList",

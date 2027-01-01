@@ -61,11 +61,13 @@ from ..identity.local import (
     RhosocialUserIdentityProvider,
 )
 from ..models.module import AsyncNlqStorageModule
+from ..services.catalogs import AsyncCatalogService, CatalogProvider
 from ..services.config_tasks import AsyncConfigTaskService
 from ..services.connections_async import AsyncConnectionService
 from ..services.jobs_async import AsyncJobService
 from ..services.queries_async import AsyncQueryService
-from ..services.semantics_async import AsyncSemanticService
+from ..services.semantic_support import SemanticAuthorizer
+from ..services.sources import AsyncSourceProvider
 from .actions import (
     ClarifyAction,
     ConnectionsListAction,
@@ -124,7 +126,7 @@ class NlqApp:
         connections: AsyncConnectionService | None = None,
         queries: AsyncQueryService | None = None,
         jobs: AsyncJobService | None = None,
-        semantics: AsyncSemanticService | None = None,
+        catalogs: AsyncCatalogService | None = None,
         storage: AsyncNlqStorageModule | None = None,
         web_identity: Any = None,
         local_identity: LocalIdentityProvider | None = None,
@@ -138,7 +140,7 @@ class NlqApp:
         self._connections = connections
         self._queries = queries
         self._jobs = jobs
-        self._semantics = semantics
+        self._catalogs = catalogs
         self._storage = storage
         self._web_identity = web_identity
         self._local_identity = local_identity
@@ -176,8 +178,9 @@ class NlqApp:
         return self._jobs
 
     @property
-    def semantics(self) -> AsyncSemanticService | None:
-        return self._semantics
+    def catalogs(self) -> AsyncCatalogService | None:
+        """The read-only discovery service over the deployment's published catalogs."""
+        return self._catalogs
 
     @property
     def storage(self) -> AsyncNlqStorageModule | None:
@@ -243,7 +246,9 @@ class NlqApp:
         connections: AsyncConnectionService | None = None,
         queries: AsyncQueryService | None = None,
         jobs: AsyncJobService | None = None,
-        semantics: AsyncSemanticService | None = None,
+        catalogs: CatalogProvider | None = None,
+        source_provider: AsyncSourceProvider | None = None,
+        authorizer: SemanticAuthorizer | None = None,
         sources: SourceService | None = None,
         runs: RunService | None = None,
         resolver: Any = None,
@@ -264,10 +269,24 @@ class NlqApp:
         ``sources`` and ``runs`` are the ports of the discovery and preparation
         surface; without them a declared action still answers with a typed
         refusal, never with an invented result.
+
+        ``catalogs`` and ``source_provider`` are the two ports of the read-only
+        catalog discovery: the deployment's immutable snapshots, addressed by
+        version, and the sources whose backends a value lookup opens. Both are
+        required together, because describe and resolve are one capability: a
+        snapshot alone would describe entities nobody could look a value up in.
+        Without them the two actions answer a typed "not configured" refusal.
+        ``authorizer`` narrows which entities a caller may see (allow-all by
+        default), exactly as it does for preparation.
         """
         settings = config or NlqConfig.from_env()
         source_service = sources if sources is not None else StubSourceService()
         run_service = runs if runs is not None else StubRunService()
+        catalog_service = (
+            AsyncCatalogService(catalogs, source_provider, authorizer=authorizer)
+            if catalogs is not None and source_provider is not None
+            else None
+        )
         identity_provider = local_identity
         identity_connection = local_identity_connection
         local_token_resolver: LocalAccessTokenResolver | None = None
@@ -295,8 +314,8 @@ class NlqApp:
         submit_action = JobsSubmitAction(connections, queries, jobs)
         status_action = JobsStatusAction(connections, queries, jobs)
         cancel_action = JobsCancelAction(connections, queries, jobs)
-        describe_action = SemanticsDescribeAction(connections, queries, jobs, semantics)
-        resolve_action = SemanticsResolveAction(connections, queries, jobs, semantics)
+        describe_action = SemanticsDescribeAction(connections, queries, jobs, catalog_service)
+        resolve_action = SemanticsResolveAction(connections, queries, jobs, catalog_service)
         application = NlqApplication(
             title=settings.name,
             settings=None,
@@ -341,7 +360,7 @@ class NlqApp:
             connections=connections,
             queries=queries,
             jobs=jobs,
-            semantics=semantics,
+            catalogs=catalog_service,
             storage=storage,
             web_identity=web_identity,
             local_identity=identity_provider,
@@ -578,7 +597,7 @@ class NlqApp:
             id="nlq.semantics.describe",
             action=action,
             track="async",
-            summary="Describe the active semantic catalog without physical names",
+            summary="Describe one published catalog version without physical names",
             input=DescribeInput,
             output=CatalogView,
             scopes=frozenset({NlqScopes.SEMANTICS_READ}),
@@ -589,9 +608,11 @@ class NlqApp:
                 tool="nlq_semantics_describe",
                 title="Describe the semantic layer",
                 description=(
-                    "List the entities, fields, value types and allowed operators of the "
-                    "active semantic catalog for a connection, optionally narrowed to one "
-                    "entity or a search text. Never returns physical table or column names."
+                    "List the entities, fields, value types and allowed operators of one "
+                    "catalog version a source published, optionally narrowed to one entity "
+                    "or a search text. The version is the caller's to name; this service "
+                    "keeps no catalog and no version of its own. Never returns physical "
+                    "table or column names."
                 ),
                 read_only_hint=True,
             ),
@@ -614,9 +635,9 @@ class NlqApp:
                 tool="nlq_semantics_resolve",
                 title="Resolve semantic values",
                 description=(
-                    "Match text against the distinct values of one field of one active "
-                    "semantic entity, returning display labels with opaque ids. The "
-                    "lookup is bounded and read-only; physical names never appear."
+                    "Match text against the distinct values of one field of one entity of a "
+                    "published catalog version, returning display labels with opaque ids. "
+                    "The lookup is bounded and read-only; physical names never appear."
                 ),
                 read_only_hint=True,
             ),

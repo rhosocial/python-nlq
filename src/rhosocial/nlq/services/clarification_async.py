@@ -15,7 +15,7 @@ from ..contracts.completion import AsyncChatPort
 from ..contracts.errors import QueryGenerationFailedError
 from ..contracts.principal import PrincipalKey
 from ..contracts.schema import SchemaSnapshot
-from ..contracts.semantics import ResolveInput, ResolveResult, SemanticCatalog
+from ..contracts.semantics import ActiveValueInput, ResolveResult, SemanticCatalog
 from ..generation.conversation import AsyncModelConversation
 from ..generation.draft import AsyncDraftParser, DraftParse, DraftPromptBuilder
 from ..models.module import AsyncNlqStorageModule
@@ -47,7 +47,7 @@ class AsyncSemanticValueLookup:
     async def resolve(self, request: ValueRequest) -> ResolveResult:
         """One bounded lookup on one visible active field."""
         return await self._semantics.resolve(
-            ResolveInput(
+            ActiveValueInput(
                 connection=self._connection,
                 entity=request.entity,
                 field=request.field,

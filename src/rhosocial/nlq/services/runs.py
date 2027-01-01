@@ -113,6 +113,7 @@ from ..generation.compiler import PlanCompiler, ResolvedValue
 from ..generation.conversation import AsyncModelConversation
 from ..generation.draft import AsyncDraftParser, DraftPromptBuilder
 from ..generation.layout import LayoutProvider, SourceLayout, UndeclaredLayouts
+from .catalogs import CatalogProvider
 from .clarification_support import DraftAssessor
 from .config_tasks import AsyncConfigTaskService
 from .run_lifecycle import LiveRuns
@@ -127,19 +128,6 @@ from .templates import QueryTemplate, TemplateRegistry
 MAX_EVENTS = 200
 #: How many preparations the in-process cache holds.
 MAX_PREPARATIONS = 64
-
-
-class CatalogProvider(Protocol):
-    """The deployment's catalog snapshots: immutable, addressed by version.
-
-    ``snapshot`` must answer the exact version asked for and refuse an unknown
-    one; it must not invent a version, rewrite a stored one or answer the
-    "current" version when a caller named a specific one.
-    """
-
-    async def snapshot(self, source: str, version: str) -> SemanticCatalog:
-        """The immutable catalog version of one source."""
-        ...
 
 
 class ValueLookup(BaseModel):

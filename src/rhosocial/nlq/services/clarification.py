@@ -20,7 +20,7 @@ from ..contracts.completion import ChatPort
 from ..contracts.errors import QueryGenerationFailedError
 from ..contracts.principal import PrincipalKey
 from ..contracts.schema import SchemaSnapshot
-from ..contracts.semantics import ResolveInput, ResolveResult, SemanticCatalog
+from ..contracts.semantics import ActiveValueInput, ResolveResult, SemanticCatalog
 from ..generation.conversation import ModelConversation
 from ..generation.draft import DraftParse, DraftParser, DraftPromptBuilder
 from ..models.module import NlqStorageModule
@@ -52,7 +52,7 @@ class SemanticValueLookup:
     def resolve(self, request: ValueRequest) -> ResolveResult:
         """One bounded lookup on one visible active field."""
         return self._semantics.resolve(
-            ResolveInput(
+            ActiveValueInput(
                 connection=self._connection,
                 entity=request.entity,
                 field=request.field,

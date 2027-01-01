@@ -40,10 +40,9 @@ from ..contracts.errors import (
 from ..contracts.principal import PrincipalKey
 from ..contracts.semantics import (
     ActivateInput,
+    ActiveValueInput,
     CatalogVersionList,
     CatalogView,
-    DescribeInput,
-    ResolveInput,
     ResolveResult,
     ReviewInput,
     SemanticCatalog,
@@ -163,28 +162,6 @@ class SemanticService:
 
     # ---- discovery ----------------------------------------------------------
 
-    def describe(self, request: DescribeInput, principal: PrincipalKey) -> CatalogView:
-        """The active catalog, filtered for the caller; never a physical name."""
-        record = self._connections.connection_record(request.connection)
-        connection_id = int(record.id or 0)
-        catalog = self.active_catalog(connection_id)
-        visible = SemanticMapping.select(
-            catalog,
-            principal=principal,
-            authorizer=self._authorizer,
-            entity=request.entity,
-            search=request.search,
-            limit=request.limit,
-        )
-        if request.entity is not None and visible.entity(request.entity) is None:
-            # Unknown and unauthorized answer the same refusal: describe never
-            # says whether an entity exists behind the caller's authorization.
-            raise SemanticEntityNotFoundError(
-                "no such active semantic entity",
-                details={"connection": request.connection, "entity": request.entity},
-            )
-        return CatalogView.of(visible)
-
     def list_versions(self, connection: str) -> CatalogVersionList:
         """Every stored version of one connection, newest first."""
         record = self._connections.connection_record(connection)
@@ -195,7 +172,7 @@ class SemanticService:
 
     # ---- value resolution ---------------------------------------------------
 
-    def resolve(self, request: ResolveInput, principal: PrincipalKey) -> ResolveResult:
+    def resolve(self, request: ActiveValueInput, principal: PrincipalKey) -> ResolveResult:
         """Look values up on the mapped column of one visible active field."""
         target = self._connections.resolve(request.connection)
         catalog = self.active_catalog(target.id)
@@ -248,7 +225,7 @@ class SemanticService:
     def visible_field(
         self,
         catalog: SemanticCatalog,
-        request: ResolveInput,
+        request: ActiveValueInput,
         principal: PrincipalKey,
     ) -> SemanticField:
         """The mapped field of one visible active entity, or a typed refusal."""

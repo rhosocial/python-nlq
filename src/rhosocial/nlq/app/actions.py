@@ -31,10 +31,10 @@ from ..contracts.semantics import (
     ResolveInput,
     ResolveResult,
 )
+from ..services.catalogs import AsyncCatalogService
 from ..services.connections_async import AsyncConnectionService
 from ..services.jobs_async import AsyncJobService
 from ..services.queries_async import AsyncQueryService
-from ..services.semantics_async import AsyncSemanticService
 from .scopes import NlqScopes
 
 
@@ -46,12 +46,12 @@ class StorageBackedAction(AsyncAction):
         connections: AsyncConnectionService | None = None,
         queries: AsyncQueryService | None = None,
         jobs: AsyncJobService | None = None,
-        semantics: AsyncSemanticService | None = None,
+        catalogs: AsyncCatalogService | None = None,
     ) -> None:
         self._connections = connections
         self._queries = queries
         self._jobs = jobs
-        self._semantics = semantics
+        self._catalogs = catalogs
 
     def require_connections(self) -> AsyncConnectionService:
         if self._connections is None:
@@ -68,10 +68,10 @@ class StorageBackedAction(AsyncAction):
             raise ServiceUnavailable("job storage is not configured")
         return self._jobs
 
-    def require_semantics(self) -> AsyncSemanticService:
-        if self._semantics is None:
-            raise ServiceUnavailable("semantic catalog storage is not configured")
-        return self._semantics
+    def require_catalogs(self) -> AsyncCatalogService:
+        if self._catalogs is None:
+            raise ServiceUnavailable("catalog discovery is not configured")
+        return self._catalogs
 
 
 class QueryInvokeAction(StorageBackedAction):
@@ -120,23 +120,21 @@ class ExecutionsGetAction(StorageBackedAction):
 
 
 class SemanticsDescribeAction(StorageBackedAction):
-    """Describe the active semantic catalog, filtered for the caller."""
+    """Describe one published catalog version, filtered for the caller."""
 
     async def run(self, ctx: ActionContext) -> CatalogView:
         identity = ctx.require_identity()
         request = DescribeInput.coerce(ctx.input)
-        return await self.require_semantics().describe(
-            request, PrincipalKey.from_identity(identity)
-        )
+        return await self.require_catalogs().describe(request, PrincipalKey.from_identity(identity))
 
 
 class SemanticsResolveAction(StorageBackedAction):
-    """Resolve a value through one active semantic field."""
+    """Resolve a value through one visible field of a published version."""
 
     async def run(self, ctx: ActionContext) -> ResolveResult:
         identity = ctx.require_identity()
         request = ResolveInput.coerce(ctx.input)
-        return await self.require_semantics().resolve(request, PrincipalKey.from_identity(identity))
+        return await self.require_catalogs().resolve(request, PrincipalKey.from_identity(identity))
 
 
 class JobsSubmitAction(StorageBackedAction):

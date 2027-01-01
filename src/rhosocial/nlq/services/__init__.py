@@ -10,6 +10,7 @@ from .backends import (
     ConnectionBackendFactory,
     ResolvedConnection,
 )
+from .catalogs import AsyncCatalogService, CatalogProvider
 from .connections import ConnectionService
 from .connections_async import AsyncConnectionService
 from .job_runner import AsyncJobRunner, JobRunner
@@ -34,7 +35,6 @@ from .run_store import (
     RunStorageVendorError,
 )
 from .runs import (
-    CatalogProvider,
     NlqRunService,
     PassthroughValueResolver,
     Preparation,
@@ -74,6 +74,7 @@ from .support import (
 
 __all__ = [
     "AllowAllSemantics",
+    "AsyncCatalogService",
     "AsyncConnectionBackendFactory",
     "AsyncConnectionService",
     "AsyncJobRunner",

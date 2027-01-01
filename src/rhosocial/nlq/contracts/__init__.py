@@ -115,6 +115,8 @@ from .result import JsonSafety, QueryResult
 from .schema import ColumnKind, ColumnSchema, SchemaSnapshot, TableSchema
 from .semantics import (
     ActivateInput,
+    ActiveValueInput,
+    CatalogSnapshotInput,
     CatalogState,
     CatalogVersion,
     CatalogVersionList,
@@ -144,6 +146,7 @@ from .semantics import (
 
 __all__ = [
     "ActivateInput",
+    "ActiveValueInput",
     "Aggregate",
     "AsyncChatPort",
     "BackendDriverUnavailableError",
@@ -151,6 +154,7 @@ __all__ = [
     "CannotAnswer",
     "CatalogState",
     "CatalogVersion",
+    "CatalogSnapshotInput",
     "CatalogVersionList",
     "CatalogView",
     "ChatBinding",

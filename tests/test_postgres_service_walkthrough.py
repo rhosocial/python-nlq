@@ -31,7 +31,6 @@ from rhosocial.nlq.contracts.query import QueryRequest
 from rhosocial.nlq.contracts.schema import SchemaSnapshot
 from rhosocial.nlq.contracts.semantics import (
     ActivateInput,
-    DescribeInput,
     ReviewInput,
     SuggestionInput,
 )
@@ -227,6 +226,6 @@ async def test_semantic_suggestions_from_the_live_schema(
         ActivateInput(connection="tracker", version=draft.version), PRINCIPAL
     )
     assert active.state == "active"
-    described = await semantics.describe(DescribeInput(connection="tracker"), PRINCIPAL)
-    assert described.version == draft.version
-    assert len(described.entities) == len(draft.entities)
+    # ``describe`` is not here: it answers a catalog version *published* to the
+    # read-only discovery (through the injected catalog provider), not this
+    # stored draft/review catalog the legacy query path still links against.
