@@ -57,7 +57,14 @@ from ..generation.compiler import PlanCompiler
 from ..generation.conversation import ModelConversation
 from ..generation.draft import DraftParser, DraftPromptBuilder
 from ..generation.layout import SourceLayout
-from .contracts import BenchmarkCase, BenchmarkDataset, CaseOutcome, ErrorCategory, ExperimentRecord
+from .contracts import (
+    BenchmarkCase,
+    BenchmarkDataset,
+    BenchmarkSelection,
+    CaseOutcome,
+    ErrorCategory,
+    ExperimentRecord,
+)
 from .datasets import DatasetLoader
 from .reference import (
     ReadOnlySQLiteConnection,
@@ -271,17 +278,20 @@ class BenchmarkRunner:
         models: Sequence[str],
         *,
         environment: BenchmarkEnvironment | None = None,
+        selection: BenchmarkSelection | None = None,
     ) -> ExperimentRecord:
-        """Run every model over every case and return the complete record.
+        """Run every model over the selected cases and return the complete record.
 
         A SQLite dataset is materialized into a temporary database unless an
         *environment* supplies its reference database and schema; a non-SQLite
         dataset always needs an environment (its database exists outside the
-        harness).
+        harness). *selection* narrows the cases deterministically in dataset
+        order; the dataset itself (and its content hash) is unchanged.
         """
         hints = self.hints(models)
+        cases = (selection if selection is not None else BenchmarkSelection()).select(dataset.cases)
         if environment is not None:
-            return self.run_environment(dataset, hints, environment)
+            return self.run_environment(dataset, hints, environment, cases=cases)
         if dataset.dialect != "sqlite":
             raise ValueError(
                 f"a {dataset.dialect!r} dataset needs an environment with its reference "
@@ -302,6 +312,7 @@ class BenchmarkRunner:
                 prepared.schema_snapshot,
                 catalog=None,
                 layout=None,
+                cases=cases,
             )
 
     def run_environment(
@@ -309,6 +320,8 @@ class BenchmarkRunner:
         dataset: BenchmarkDataset,
         hints: Sequence[str],
         environment: BenchmarkEnvironment,
+        *,
+        cases: Sequence[BenchmarkCase] | None = None,
     ) -> ExperimentRecord:
         """Run with an externally supplied reference database and schema."""
         return self.run_database(
@@ -318,6 +331,7 @@ class BenchmarkRunner:
             environment.schema_snapshot,
             catalog=environment.catalog,
             layout=environment.layout,
+            cases=cases,
         )
 
     def run_database(
@@ -329,15 +343,17 @@ class BenchmarkRunner:
         *,
         catalog: SemanticCatalog | None,
         layout: SourceLayout | None,
+        cases: Sequence[BenchmarkCase] | None = None,
     ) -> ExperimentRecord:
         """Run every hint against one reference database and schema snapshot."""
+        selected = tuple(dataset.cases) if cases is None else tuple(cases)
         resolved_catalog = (
             catalog
             if catalog is not None
             else DatasetCatalog.of(schema_snapshot, dataset.relations)
         )
         with database.open() as backend:
-            references = self.references(dataset, backend)
+            references = self.references(selected, backend)
             executor = PlanExecutor(
                 backend,
                 schema_snapshot,
@@ -349,7 +365,7 @@ class BenchmarkRunner:
                 for hint in hints
                 for outcome in self.model_outcomes(
                     hint,
-                    dataset,
+                    selected,
                     schema_snapshot,
                     resolved_catalog,
                     layout,
@@ -375,13 +391,13 @@ class BenchmarkRunner:
 
     def references(
         self,
-        dataset: BenchmarkDataset,
+        cases: Sequence[BenchmarkCase],
         backend: Any,
     ) -> dict[str, ReferenceResult]:
-        """The normalized gold answer of every case, on the read-only backend."""
+        """The normalized gold answer of every selected case, on the read-only backend."""
         executor = ReferenceExecutor(backend)
         answers: dict[str, ReferenceResult] = {}
-        for case in dataset.cases:
+        for case in cases:
             if case.gold_result is not None:
                 answers[case.id] = case.gold_result
                 continue
@@ -396,7 +412,7 @@ class BenchmarkRunner:
     def model_outcomes(
         self,
         hint: str,
-        dataset: BenchmarkDataset,
+        cases: Sequence[BenchmarkCase],
         schema: SchemaSnapshot,
         catalog: SemanticCatalog,
         layout: SourceLayout | None,
@@ -435,7 +451,7 @@ class BenchmarkRunner:
                 executor,
                 references[case.id],
             )
-            for case in dataset.cases
+            for case in cases
             for repeat_index in range(self._repeats)
         )
 

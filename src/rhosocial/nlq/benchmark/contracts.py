@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Sequence
 from datetime import datetime
 from decimal import Decimal
 from typing import Literal
@@ -110,6 +111,47 @@ class BenchmarkDataset(BaseModel):
             if case.id == case_id:
                 return case
         return None
+
+
+class BenchmarkSelection(BaseModel):
+    """A deterministic subset of a dataset's cases.
+
+    ``case_ids`` restricts the run to the named cases, kept in dataset order;
+    ``limit`` then keeps at most the first N of the result, also in dataset
+    order. Both are bounded and validated here so a partial run is stated in
+    the typed contract, never patched into the dataset or the loop.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    limit: int | None = Field(default=None, ge=1, le=1_000)
+    case_ids: tuple[str, ...] = ()
+
+    @model_validator(mode="after")
+    def validate_unique_case_ids(self) -> BenchmarkSelection:
+        if len(set(self.case_ids)) != len(self.case_ids):
+            raise ValueError("a selection declares duplicate case ids")
+        return self
+
+    @property
+    def active(self) -> bool:
+        """Whether this selection narrows the full dataset at all."""
+        return self.limit is not None or bool(self.case_ids)
+
+    def select(self, cases: Sequence[BenchmarkCase]) -> tuple[BenchmarkCase, ...]:
+        """The selected cases in dataset order, refusing unknown case ids."""
+        if self.case_ids:
+            known = {case.id for case in cases}
+            unknown = [case_id for case_id in self.case_ids if case_id not in known]
+            if unknown:
+                raise ValueError(f"selection names unknown case ids: {', '.join(sorted(unknown))}")
+            wanted = set(self.case_ids)
+            selected = tuple(case for case in cases if case.id in wanted)
+        else:
+            selected = tuple(cases)
+        if self.limit is not None:
+            selected = selected[: self.limit]
+        return selected
 
 
 class CaseOutcome(BaseModel):

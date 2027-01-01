@@ -19,6 +19,7 @@ from ..app.config import NlqConfig
 from ..app.providers.llm_center import LlmCenterChatProvider
 from ..contracts.completion import ChatCatalog, ChatModel, ChatPort
 from ..integrations.postgres_source import PostgresSourceSettings
+from .contracts import BenchmarkSelection
 from .datasets import BundledDataset, DatasetRegistry
 from .report import JsonRecord, MarkdownReport
 from .runner import BenchmarkEnvironment, BenchmarkRunner
@@ -85,6 +86,19 @@ class BenchmarkCli:
         run.add_argument("--deadline-ms", type=int, default=30_000)
         run.add_argument("--case-timeout", type=float, default=60.0, metavar="SECONDS")
         run.add_argument("--seed", type=int, default=0)
+        run.add_argument(
+            "--limit",
+            type=int,
+            default=None,
+            metavar="N",
+            help="run only the first N cases in dataset order (1..1000)",
+        )
+        run.add_argument(
+            "--case-ids",
+            default="",
+            metavar="LIST",
+            help="comma-separated case ids restricting the run, in dataset order",
+        )
         report = commands.add_parser("report", help="render a saved record as Markdown")
         report.add_argument("--record", required=True, metavar="FILE")
         commands.add_parser("list", help="list the bundled dataset and its cases")
@@ -105,6 +119,17 @@ class BenchmarkCli:
         if not models:
             raise ValueError("--models needs at least one model id")
         return models
+
+    def case_ids(self, value: str) -> tuple[str, ...]:
+        """Split the comma-separated case ids, keeping an empty list empty."""
+        return tuple(part.strip() for part in value.split(",") if part.strip())
+
+    def selection(self, args: argparse.Namespace) -> BenchmarkSelection:
+        """The typed case selection of one run command."""
+        return BenchmarkSelection(
+            limit=args.limit,
+            case_ids=self.case_ids(str(args.case_ids)),
+        )
 
     def run_command(self, args: argparse.Namespace) -> int:
         """Run one experiment and write ``experiment.json`` and ``report.md``."""
@@ -149,7 +174,12 @@ class BenchmarkCli:
             case_timeout_seconds=float(args.case_timeout),
             seed=int(args.seed),
         )
-        return runner.run(dataset, models, environment=environment)
+        return runner.run(
+            dataset,
+            models,
+            environment=environment,
+            selection=self.selection(args),
+        )
 
     def taco_setup(self, args: argparse.Namespace) -> tuple[TacoDatasetLoad, BenchmarkEnvironment]:
         """Load the TACO dataset against the environment's PostgreSQL source."""

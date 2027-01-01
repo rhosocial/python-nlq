@@ -25,6 +25,7 @@ from rhosocial.nlq.benchmark.__main__ import BenchmarkChatFactory, BenchmarkCli
 from rhosocial.nlq.benchmark.contracts import (
     BenchmarkCase,
     BenchmarkDataset,
+    BenchmarkSelection,
     CaseOutcome,
     ExperimentRecord,
 )
@@ -657,6 +658,90 @@ def test_cli_run_writes_both_renderings(tmp_path: Path, monkeypatch: pytest.Monk
     assert len(FEATURE_ANSWERS) == 12
     assert sum(1 for result in record.outcomes if result.execution_accuracy) == 12
     assert (out / "report.md").read_text(encoding="utf-8").startswith("# NLQ benchmark report")
+
+
+def test_cli_run_limit_selects_the_first_cases_in_dataset_order(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dataset = BundledDataset.build()
+    answers = [answer_for(case) for case in dataset.cases[:3]]
+    chat = sync_chat_service(FakeProvider(answers))
+    monkeypatch.setattr(BenchmarkChatFactory, "service", lambda self, models: chat)
+    out = tmp_path / "out"
+    code = BenchmarkCli().run(
+        [
+            "run",
+            "--models",
+            "fake-model",
+            "--repeats",
+            "1",
+            "--limit",
+            "3",
+            "--out",
+            str(out),
+        ]
+    )
+    assert code == 0
+    record = JsonRecord.load((out / "experiment.json").read_text(encoding="utf-8"))
+    assert [outcome.case_id for outcome in record.outcomes] == [
+        case.id for case in dataset.cases[:3]
+    ]
+    assert record.dataset_hash == dataset.content_hash()
+
+
+def test_cli_run_case_ids_keeps_dataset_order_and_refuses_unknown(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dataset = BundledDataset.build()
+    chosen = (dataset.cases[2], dataset.cases[0])
+    answers = [answer_for(case) for case in (dataset.cases[0], dataset.cases[2])]
+    chat = sync_chat_service(FakeProvider(answers))
+    monkeypatch.setattr(BenchmarkChatFactory, "service", lambda self, models: chat)
+    out = tmp_path / "out"
+    code = BenchmarkCli().run(
+        [
+            "run",
+            "--models",
+            "fake-model",
+            "--case-ids",
+            f"{chosen[0].id}, {chosen[1].id}",
+            "--out",
+            str(out),
+        ]
+    )
+    assert code == 0
+    record = JsonRecord.load((out / "experiment.json").read_text(encoding="utf-8"))
+    assert [outcome.case_id for outcome in record.outcomes] == [
+        dataset.cases[0].id,
+        dataset.cases[2].id,
+    ]
+    with pytest.raises(ValueError, match="unknown case ids"):
+        BenchmarkCli().run(
+            [
+                "run",
+                "--models",
+                "fake-model",
+                "--case-ids",
+                "no-such-case",
+                "--out",
+                str(tmp_path / "other"),
+            ]
+        )
+
+
+def test_selection_model_bounds_and_deduplicates_case_ids() -> None:
+    dataset = BundledDataset.build()
+    assert BenchmarkSelection().active is False
+    assert len(BenchmarkSelection().select(dataset.cases)) == len(dataset.cases)
+    assert BenchmarkSelection(limit=1_000).active is True
+    with pytest.raises(ValueError):
+        BenchmarkSelection(limit=0)
+    with pytest.raises(ValueError):
+        BenchmarkSelection(limit=1_001)
+    with pytest.raises(ValueError, match="duplicate"):
+        BenchmarkSelection(case_ids=("customer-names", "customer-names"))
+    selection = BenchmarkSelection(case_ids=(dataset.cases[1].id, dataset.cases[0].id), limit=1)
+    assert [case.id for case in selection.select(dataset.cases)] == [dataset.cases[0].id]
 
 
 def test_cli_models_splits_and_refuses_empty() -> None:

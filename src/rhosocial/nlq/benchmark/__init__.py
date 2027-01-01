@@ -7,6 +7,7 @@ from __future__ import annotations
 from .contracts import (
     BenchmarkCase,
     BenchmarkDataset,
+    BenchmarkSelection,
     CaseOutcome,
     Difficulty,
     DifficultyReport,
@@ -44,6 +45,7 @@ __all__ = [
     "BenchmarkDataset",
     "BenchmarkEnvironment",
     "BenchmarkRunner",
+    "BenchmarkSelection",
     "BundledDataset",
     "CaseOutcome",
     "DatasetLoader",
