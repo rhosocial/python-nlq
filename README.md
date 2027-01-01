@@ -603,7 +603,14 @@ runs status / runs events / runs result / runs cancel
   `plan_hash_mismatch`. A run stored before the semantic request was persisted
   (no draft) fails with `preparation_missing`, never from a leftover process
   cache and never as a traceback. `PreparedStore` remains only a convenience
-  cache for `execute`.
+  cache for `execute`. The worker also drives expiry: on every loop pass and in
+  the typed `expire_once()` it sweeps overdue runs
+  (`AsyncNlqRunStore.expire_due`) and, when a configuration task service is
+  wired (its own or the run service's), overdue configuration tasks
+  (`AsyncConfigTaskService.expire_due`), reporting both counts on
+  `WorkerResult`. Expiring a run settles its queue entry the way a cancel does
+  (best-effort `queue.cancel`, conflict/not-found ignored); read-time expiry
+  derivation stays as it is.
 - `nlq.sources.register` is Web only. An unconfigured source answers a
   configuration task page, never a connection: configuring it is a person's act
   in their own session, outside the model-facing surface.
@@ -862,8 +869,10 @@ into a working URL, and only one completion ends it.
   `completed(observed, succeeded)` instead of waiting for the deadline.
 - **The audit trail** (`nlq_config_task_events`) records the actor, the intent, the
   action, the target and, once terminal, the source and the outcome.
-- A deployment sweeps due tasks with `AsyncConfigTaskService.expire_due()`; expiry
-  is also derived on read, so an unswept row still answers the truth.
+- A deployment sweeps due tasks with `AsyncConfigTaskService.expire_due()`; the
+  `AsyncRunWorker` takes an optional config-task service (defaulting to the run
+  service's) and drives that sweep on every loop pass and in `expire_once()`;
+  expiry is also derived on read, so an unswept row still answers the truth.
 
 ### PostgreSQL service walkthrough
 

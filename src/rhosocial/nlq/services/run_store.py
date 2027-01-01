@@ -811,6 +811,10 @@ class AsyncRunStore(Protocol):
         """The run one ``(principal, key)`` digest already opened."""
         ...
 
+    async def expire_due(self, agent_id: str, now: datetime) -> tuple[TaskRun, ...]:
+        """Settle every overdue non-terminal run of one task space as expired."""
+        ...
+
 
 class AsyncNlqRunStore:
     """The task-space run store over this application's own tables."""

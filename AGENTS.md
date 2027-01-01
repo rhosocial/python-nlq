@@ -298,7 +298,13 @@ and content hashing only, never an execution path.
   `plan_hash_mismatch` and nothing is executed. A run persisted before the
   request was stored (no draft) fails with the typed `preparation_missing` code.
   `PreparedStore` stays a convenience cache for `execute` and is never required
-  for execution. Schema snapshots are cached per
+  for execution. The worker also drives expiry: every loop pass and the typed
+  `expire_once()` call the due sweep for runs (`AsyncNlqRunStore.expire_due`)
+  and, when a configuration task service is wired (the worker's option or the
+  run service's), for configuration tasks (`AsyncConfigTaskService.expire_due`),
+  reporting counts on `WorkerResult`. Expiring a run also settles its queue
+  entry the way a cancel does (best-effort `queue.cancel`, conflict/not-found
+  ignored); read-time derivation stays unchanged. Schema snapshots are cached per
   `(source, catalog_version, relations, content_hash)` (`services/snapshots.py`)
   with an explicit invalidation entry point, so a dry run and its execution
   introspect once.
@@ -423,7 +429,9 @@ and content hashing only, never an execution path.
   (`services/config_tasks.py`, sync/async twins) owns the state machine: `pending`
   → `completed` (`executed` / `observed`, `succeeded` / `failed`), `declined`,
   `expired`; `observed` means the action's own postcondition -- a stored read-only
-  connection for that source -- already holds.
+  connection for that source -- already holds. The run worker drives the due
+  sweep on every loop pass and in `expire_once()`, so deadlines are stored, not
+  only derived on read.
 - The same three handlers answer the **machine-readable representation** when a
   request asks for it (the framework's task-page rule, `agentplane`'s
   `wants_json`: `Accept: application/json` / `+json`, or `X-Requested-With:

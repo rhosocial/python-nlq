@@ -1372,6 +1372,35 @@ class NlqRunService:
         """One run's rows; a run that never completed answers its counts only."""
         return RunViews.result(await self.visible_run(query, principal, is_admin=is_admin))
 
+    async def expire_runs(self, now: datetime | None = None) -> tuple[str, ...]:
+        """Settle every overdue run as expired and settle its queue entry.
+
+        The store's due sweep records the terminal phase. Expiring a run then
+        settles its queue entry the way a cancel does: a best-effort
+        ``queue.cancel`` whose conflict or not-found is ignored, because the
+        run's own expired phase is the answer either way. Any in-flight task
+        this process holds is cancelled too, so the statement stops.
+        """
+        moment = now if now is not None else datetime.now(timezone.utc)
+        expired = await self._runs.expire_due(AGENT_ID, moment)
+        settled: list[str] = []
+        for run in expired:
+            run_id = str(run.run_id)
+            settled.append(run_id)
+            self._live.cancel(run_id)
+            if self._queue is not None:
+                try:
+                    await self._queue.cancel(
+                        TaskCancelRequest(
+                            run_id=UUID(run_id),
+                            now=moment,
+                            reason="the run passed its deadline",
+                        )
+                    )
+                except (TaskQueueConflict, TaskQueueEntryNotFound):
+                    pass
+        return tuple(settled)
+
     async def cancel(
         self,
         request: CancelInput,

@@ -51,6 +51,9 @@ from rhosocial.nlq.contracts.principal import PrincipalKey
 from rhosocial.nlq.contracts.run import NlqRunParameters, NlqRunRequest, RunPhase
 from rhosocial.nlq.contracts.semantics import SemanticCatalog
 from rhosocial.nlq.models.module import AsyncNlqStorageModule
+from rhosocial.nlq.models.tasks import AsyncNlqConfigTaskRecord
+from rhosocial.nlq.services.config_tasks import AsyncConfigTaskService
+from rhosocial.nlq.services.connections_async import AsyncConnectionService
 from rhosocial.nlq.services.run_store import AsyncNlqRunStore, RunFactory
 from rhosocial.nlq.services.run_worker import AsyncRunWorker, WorkerOutcome
 from rhosocial.nlq.services.runs import NlqRunService, PreparedStore
@@ -262,6 +265,16 @@ class GatedSourceProvider(FakeSourceProvider):
         await backend.connect()
         self.opened += 1
         return AsyncSourceSession(backend)
+
+
+class FixedMoments:
+    """A naive-UTC moment clock a test advances explicitly."""
+
+    def __init__(self, value: datetime) -> None:
+        self.value = value
+
+    def moment(self) -> datetime:
+        return self.value
 
 
 def features(**overrides) -> QueryDraft:
@@ -1033,6 +1046,54 @@ async def test_a_run_stopped_before_claim_is_settled_without_executing(
     assert status.state == "cancelled"
     result = await runs.result(RunQueryInput(run_id=ticket.run_id), PRINCIPAL, is_admin=False)
     assert result.rows == () and result.row_count == 0
+
+
+async def test_one_worker_pass_expires_a_run_and_a_config_task(
+    target_database: str,
+    async_storage: AsyncNlqStorageModule,
+    store: AsyncNlqRunStore,
+) -> None:
+    """One pass settles both deadlines without claiming or running a statement."""
+    gates = Gates()
+    provider = GatedSourceProvider(database=target_database, gates=gates)
+    runs = service(target_database, store, provider=provider)
+    preparation = await runs.dry_run(dry_run_request(), PRINCIPAL)
+    ticket = await runs.execute(ExecuteInput(plan_hash=preparation.plan_hash or ""), PRINCIPAL)
+    opened_before = provider.opened
+    statements_before = gates.statements
+    connections = AsyncConnectionService(async_storage, None)
+    moment = datetime(2027, 1, 1, 12, 0, 0)
+    clock = FixedMoments(moment)
+    tasks = AsyncConfigTaskService(async_storage, connections, clock=clock)
+    issue = await tasks.open(PRINCIPAL, "warehouse", "a query needs this source")
+    clock.value = moment + timedelta(seconds=301)
+    worker = AsyncRunWorker(
+        runs,
+        tasks=tasks,
+        worker_id="expiry-worker",
+        clock=MutableClock(datetime.now(timezone.utc) + timedelta(days=2)),
+    )
+    report = await worker.run_once()
+    assert report.claimed is False
+    assert report.expired_runs == 1
+    assert report.expired_tasks == 1
+    stored = await store.record(ticket.run_id)
+    assert stored is not None and stored.phase is RunPhase.EXPIRED
+    assert runs.queue is not None
+    entry = await runs.queue.get(UUID(ticket.run_id))
+    assert entry is not None and entry.state is TaskQueueState.CANCELLED
+    async with async_storage.connection():
+        row = (
+            await AsyncNlqConfigTaskRecord.query()
+            .where(AsyncNlqConfigTaskRecord.c.id == issue.task.id)
+            .one()
+        )
+    assert row is not None and row.state == "expired"
+    assert provider.opened == opened_before
+    assert gates.statements == statements_before
+    again = await worker.expire_once()
+    assert again.expired_runs == 0
+    assert again.expired_tasks == 0
 
 
 # ---- durability --------------------------------------------------------------

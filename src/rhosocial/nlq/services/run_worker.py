@@ -25,7 +25,7 @@ from enum import Enum
 from typing import Any
 from uuid import uuid4
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from rhosocial.agentplane.task_space import (
     TaskCancelRequest,
     TaskClaimRequest,
@@ -40,6 +40,7 @@ from rhosocial.agentplane.task_space import (
 )
 
 from ..contracts.run import RunPhase
+from .config_tasks import AsyncConfigTaskService
 from .run_store import AGENT_ID
 from .runs import NlqRunService
 
@@ -70,6 +71,8 @@ class WorkerResult(BaseModel):
     outcome: WorkerOutcome = WorkerOutcome.IDLE
     queue_state: str | None = None
     detail: str = ""
+    expired_runs: int = Field(default=0, ge=0)
+    expired_tasks: int = Field(default=0, ge=0)
 
     @property
     def processed(self) -> bool:
@@ -98,6 +101,7 @@ class AsyncRunWorker:
         retry_delay_seconds: int = 0,
         reclaim_limit: int = 100,
         clock: Callable[[], datetime] | None = None,
+        tasks: AsyncConfigTaskService | None = None,
     ) -> None:
         if lease_seconds < 1:
             raise ValueError("lease_seconds must be at least 1")
@@ -120,6 +124,7 @@ class AsyncRunWorker:
         self._retry_delay_seconds = retry_delay_seconds
         self._reclaim_limit = reclaim_limit
         self._clock = clock if clock is not None else self.now_utc
+        self._task_service = tasks if tasks is not None else runs.tasks
         self._stopping: asyncio.Event | None = None
         self._tasks: list[asyncio.Task[None]] = []
         self._last_error = ""
@@ -158,7 +163,44 @@ class AsyncRunWorker:
         """Class name of the last loop- or heartbeat-level failure."""
         return self._last_error
 
+    @property
+    def config_tasks(self) -> AsyncConfigTaskService | None:
+        """The configuration task service whose due sweep this worker drives."""
+        return self._task_service
+
+    async def expire_once(self) -> WorkerResult:
+        """Drive one due sweep for both runs and configuration tasks.
+
+        Expiring an overdue run also settles its queue entry the way a cancel
+        does (best-effort ``queue.cancel``; a conflict or missing entry is
+        ignored). The typed result carries both counts and never claims an
+        entry, so a deployment or a test can settle deadlines with no statement
+        involved.
+        """
+        now = self._clock()
+        expired_runs = await self._runs.expire_runs(now)
+        expired_tasks: tuple[Any, ...] = ()
+        if self._task_service is not None:
+            expired_tasks = await self._task_service.expire_due()
+        return WorkerResult(
+            expired_runs=len(expired_runs),
+            expired_tasks=len(expired_tasks),
+        )
+
     async def run_once(self) -> WorkerResult:
+        """Expire what is due, reclaim leases, claim one entry and execute it."""
+        expiry = await self.expire_once()
+        result = await self._claim_once()
+        if expiry.expired_runs or expiry.expired_tasks:
+            return result.model_copy(
+                update={
+                    "expired_runs": expiry.expired_runs,
+                    "expired_tasks": expiry.expired_tasks,
+                }
+            )
+        return result
+
+    async def _claim_once(self) -> WorkerResult:
         """Reclaim expired leases, claim at most one entry and execute it."""
         queue = self._runs.require_queue()
         now = self._clock()
