@@ -1,0 +1,63 @@
+# requirements-ci.txt
+#
+# The pinned sibling branches and the test tools, in one command:
+#
+#     python -m pip install -r requirements-ci.txt
+#
+# `.github/workflows/test.yml` then adds llm-center and this package in two
+# further steps, each with `--no-deps`; the reason is recorded in the workflow
+# header and repeated at the end of this file. Because the editable install of
+# the package runs with `--no-deps`, the tools of its `dev` extra are listed
+# here rather than arriving through `-e ".[dev]"`.
+#
+# The refs, and why each one is a branch rather than a release:
+#
+#   activerecord (+ its PostgreSQL backend)  feature/backend-suggestions
+#       No release carries this line yet, and the core and the backend must
+#       move together: a core/backend mismatch fails with ImportError.
+#   agentplane                               main
+#       The line this package imports; its task-space work is merged into main.
+#       metadata, which is how the conflict below starts.
+#   webui, user                              main
+#
+# The PostgreSQL backend keeps `tests/test_postgres_*_walkthrough.py`
+# importable at collection time. Both modules skip unless NLQ_TEST_POSTGRES_*
+# is set, and they read the tracker's database (dozens of tables with
+# assertions on their shapes) rather than an empty server, so CI does not set
+# it -- an empty container would fail those assertions rather than exercise
+# anything.
+
+# -- the siblings the package imports, at the branches it is developed against
+rhosocial-activerecord @ git+https://github.com/rhosocial/python-activerecord.git@feature/backend-suggestions
+rhosocial-activerecord-postgres @ git+https://github.com/rhosocial/python-activerecord-postgres.git@feature/backend-suggestions
+rhosocial-agentplane[mcp,pydantic] @ git+https://github.com/rhosocial/python-agentplane.git@main
+rhosocial-webui @ git+https://github.com/rhosocial/agentplane-webui.git@main
+rhosocial-user @ git+https://github.com/rhosocial/python-user.git@main
+
+# Declared by the package itself; restated here so that raising that floor
+# shows up as a conflict in this file instead of as an import error halfway
+# through the suite. It also arrives through agentplane's `[pydantic]` extra.
+pydantic>=2.7
+
+# -- the test tools, the package's `dev` extra -----------------------------
+pytest
+pytest-asyncio
+aiosqlite
+jinja2>=3.1
+babel>=2.12
+python-multipart>=0.0.9
+ruff
+black
+isort
+mypy
+
+# rhosocial-llm-center is deliberately absent. It is a runtime dependency of
+# the package, so it cannot be left out, but its own metadata pin
+# `rhosocial-agentplane @ ...@main` collides with the `feature/task-space`
+# pin above: pip re-resolves the metadata of an installed dependency, so the
+# two pins cannot sit in one resolution. The workflow therefore installs
+# llm-center on its own with `--no-deps`, which leaves its pin inert; the
+# dependencies it actually needs (pydantic, httpx through agentplane's `[mcp]`
+# extra, webui, user) are all present from the list above.
+#
+#     rhosocial-llm-center  main
