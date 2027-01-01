@@ -133,7 +133,7 @@ class MarkdownReport:
         lines.extend(self.accuracy_table(record))
         lines.extend(self.difficulty_table(record))
         lines.extend(self.error_table(record))
-        lines.extend(self.notes())
+        lines.extend(self.notes(record))
         return "\n".join(lines).rstrip() + "\n"
 
     def header(self, record: ExperimentRecord) -> list[str]:
@@ -145,6 +145,7 @@ class MarkdownReport:
             f"- Dataset: `{record.dataset}` ({record.dialect}), hash `{record.dataset_hash}`",
             f"- Code version: `{record.code_version}`",
             f"- Model bindings: {bindings}",
+            f"- Scoring: `{record.scoring}`",
             f"- Repeats per case: {record.repeats}; seed: {record.seed}; "
             f"temperature: {temperature}",
             f"- Timestamp: {record.timestamp.isoformat()}",
@@ -206,13 +207,22 @@ class MarkdownReport:
         lines.append("")
         return lines
 
-    def notes(self) -> list[str]:
+    def notes(self, record: ExperimentRecord) -> list[str]:
+        scoring = (
+            "`official`: TACO `result_eq` equivalence -- both empty answers are equal, "
+            "different row or column counts are unequal, predicted columns may be "
+            "permuted, and row order is compared as a sequence when the gold SQL "
+            "contains `order by` (case-insensitive substring) and as a multiset otherwise"
+            if record.scoring == "official"
+            else "`multiset`: rows compared as a multiset with the projected column order fixed"
+        )
         return [
             "## Metric definitions",
             "",
             "- **EX (execution accuracy)**: the model's validated plan executed and its "
-            "answer multiset equals the gold statement's answer (row order ignored, "
-            "numbers and temporal values normalized).",
+            "normalized answer matched the gold statement's answer under the record's "
+            f"scoring mode ({scoring}). Values are compared by shared canonical tokens "
+            "(numbers and temporal values normalized; text exact), never SQL text.",
             "- **95% CI (Wilson)**: the Wilson score interval of the EX proportion; "
             "repeats are pooled as independent trials.",
             "- **AST match**: the generated plan equals the case's reference plan after "

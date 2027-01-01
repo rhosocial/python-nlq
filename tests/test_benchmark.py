@@ -28,6 +28,7 @@ from rhosocial.nlq.benchmark.contracts import (
     BenchmarkSelection,
     CaseOutcome,
     ExperimentRecord,
+    Scoring,
 )
 from rhosocial.nlq.benchmark.datasets import (
     BundledDataset,
@@ -48,6 +49,7 @@ from rhosocial.nlq.benchmark.report import (
     WilsonScore,
 )
 from rhosocial.nlq.benchmark.runner import BenchmarkRunner
+from rhosocial.nlq.benchmark.scoring import AnswerScorer, OfficialEquivalence
 from support import (
     FakeClock,
     FakeProvider,
@@ -178,10 +180,30 @@ def invalid_answer() -> str:
     )
 
 
-def run_one(provider: FakeProvider, **kwargs: Any) -> ExperimentRecord:
+def run_one(
+    provider: FakeProvider,
+    *,
+    dataset: BenchmarkDataset | None = None,
+    **kwargs: Any,
+) -> ExperimentRecord:
     """One repeat of one case through the runner with a fake provider."""
     chat = sync_chat_service(provider)
-    return BenchmarkRunner(chat, repeats=1, **kwargs).run(one_case_dataset(), ["fake-model"])
+    chosen = one_case_dataset() if dataset is None else dataset
+    return BenchmarkRunner(chat, repeats=1, **kwargs).run(chosen, ["fake-model"])
+
+
+def normalized_result(
+    columns: tuple[str, ...],
+    rows: list[tuple[Any, ...]],
+) -> ReferenceResult:
+    """A ReferenceResult carrying both the sorted multiset and the source row order."""
+    normalizer = ResultNormalizer()
+    ordered = tuple(normalizer.row(row) for row in rows)
+    return ReferenceResult(
+        columns=columns,
+        rows=tuple(sorted(ordered)),
+        ordered_rows=ordered,
+    )
 
 
 def outcome(
@@ -396,6 +418,155 @@ def test_empty_answers_match_each_other() -> None:
     assert empty.matches(ReferenceResult.from_backend_rows([]))
 
 
+# ---- scoring: multiset vs official -------------------------------------------
+
+
+def test_official_ignores_row_order_without_order_by_in_gold_sql() -> None:
+    gold = normalized_result(("a",), [("x",), ("y",)])
+    predicted = normalized_result(("a",), [("y",), ("x",)])
+    gold_sql = "SELECT a FROM t"
+    assert AnswerScorer.matches("multiset", gold, predicted, gold_sql) is True
+    assert AnswerScorer.matches("official", gold, predicted, gold_sql) is True
+
+
+def test_official_requires_row_order_when_gold_sql_has_order_by() -> None:
+    gold = normalized_result(("a",), [("x",), ("y",)])
+    predicted = normalized_result(("a",), [("y",), ("x",)])
+    gold_sql = "SELECT a FROM t ORDER BY a"
+    assert AnswerScorer.matches("multiset", gold, predicted, gold_sql) is True
+    assert AnswerScorer.matches("official", gold, predicted, gold_sql) is False
+
+
+def test_official_permits_reordered_predicted_columns_and_multiset_does_not() -> None:
+    gold = normalized_result(("a", "b"), [(1, 2), (3, 4)])
+    predicted = normalized_result(("second", "first"), [(2, 1), (4, 3)])
+    gold_sql = "SELECT a, b FROM t"
+    assert AnswerScorer.matches("multiset", gold, predicted, gold_sql) is False
+    assert AnswerScorer.matches("official", gold, predicted, gold_sql) is True
+    permutation = OfficialEquivalence.permutation(
+        gold.columns,
+        gold.rows,
+        predicted.columns,
+        predicted.rows,
+        order_matters=False,
+    )
+    assert permutation == (1, 0)
+
+
+def test_official_permuted_columns_with_order_by_compare_ordered_rows() -> None:
+    gold = normalized_result(("a", "b"), [(1, 2), (3, 4)])
+    ordered_match = normalized_result(("b", "a"), [(2, 1), (4, 3)])
+    ordered_swap = normalized_result(("b", "a"), [(4, 3), (2, 1)])
+    gold_sql = "SELECT a, b FROM t ORDER BY a"
+    assert AnswerScorer.matches("official", gold, ordered_match, gold_sql) is True
+    assert AnswerScorer.matches("official", gold, ordered_swap, gold_sql) is False
+
+
+def test_official_column_permutation_with_duplicate_column_values() -> None:
+    # Both columns of both sides have the value multiset {1,1,2}, so the column
+    # signatures cannot distinguish the identity from the swapped mapping.
+    gold = normalized_result(("a", "b"), [(1, 2), (1, 2), (2, 1)])
+    predicted = normalized_result(("x", "y"), [(2, 1), (2, 1), (1, 2)])
+    gold_sql = "SELECT a, b FROM t"
+    assert AnswerScorer.matches("multiset", gold, predicted, gold_sql) is False
+    assert AnswerScorer.matches("official", gold, predicted, gold_sql) is True
+    # Deterministic search returns the same mapping every time; the identity
+    # mapping fails the row projection and the stacked row order stays fixed.
+    first = OfficialEquivalence.permutation(
+        gold.columns,
+        gold.rows,
+        predicted.columns,
+        predicted.rows,
+        order_matters=False,
+    )
+    again = OfficialEquivalence.permutation(
+        gold.columns,
+        gold.rows,
+        predicted.columns,
+        predicted.rows,
+        order_matters=False,
+    )
+    assert first == again == (1, 0)
+
+
+def test_official_rejects_duplicate_signature_columns_that_cannot_align() -> None:
+    gold = normalized_result(("a", "b"), [(1, 1), (2, 2)])
+    predicted = normalized_result(("x", "y"), [(1, 2), (2, 1)])
+    assert AnswerScorer.matches("official", gold, predicted, "SELECT a, b FROM t") is False
+
+
+def test_official_rejects_different_row_or_column_counts() -> None:
+    gold = normalized_result(("a",), [(1,), (2,)])
+    fewer_rows = normalized_result(("a",), [(1,)])
+    more_columns = normalized_result(("a", "b"), [(1, 2), (2, 3)])
+    assert AnswerScorer.matches("official", gold, fewer_rows, "SELECT a FROM t") is False
+    assert AnswerScorer.matches("official", gold, more_columns, "SELECT a FROM t") is False
+
+
+def test_official_treats_two_empty_answers_as_equal() -> None:
+    empty = ReferenceResult()
+    other_columns = ReferenceResult(columns=("different",))
+    assert AnswerScorer.matches("official", empty, other_columns, "SELECT a FROM t") is True
+    assert AnswerScorer.matches("official", empty, ReferenceResult(), "SELECT a FROM t") is True
+
+
+def test_official_order_by_detection_is_taco_substring_rule() -> None:
+    assert OfficialEquivalence.order_matters("SELECT a FROM t ORDER BY a") is True
+    assert OfficialEquivalence.order_matters("select a from t order by a") is True
+    # The rule is the substring test, so an ORDER BY anywhere in the gold SQL --
+    # in an outer query or in a subquery -- makes row order matter.
+    assert OfficialEquivalence.order_matters("SELECT a FROM (SELECT a FROM t ORDER BY a) s") is True
+    assert (
+        OfficialEquivalence.order_matters("SELECT a FROM t UNION SELECT a FROM u ORDER BY a")
+        is True
+    )
+    assert OfficialEquivalence.order_matters("SELECT a FROM t") is False
+
+
+def test_official_subquery_order_by_makes_row_order_matter() -> None:
+    gold = normalized_result(("a",), [("x",), ("y",)])
+    predicted = normalized_result(("a",), [("y",), ("x",)])
+    gold_sql = "SELECT a FROM (SELECT a FROM t ORDER BY a) s"
+    assert OfficialEquivalence.order_matters(gold_sql) is True
+    assert AnswerScorer.matches("official", gold, predicted, gold_sql) is False
+
+
+def test_official_shares_normalized_value_canonicalisation() -> None:
+    gold = normalized_result(("n",), [(7,)])
+    assert (
+        AnswerScorer.matches(
+            "official", gold, normalized_result(("n",), [("7.0",)]), "SELECT n FROM t"
+        )
+        is True
+    )
+    # The documented approximation: a numeric-looking text "007" normalizes to
+    # the number 7 under both scoring modes.
+    assert (
+        AnswerScorer.matches(
+            "official", gold, normalized_result(("n",), [("007",)]), "SELECT n FROM t"
+        )
+        is True
+    )
+    # Number and text remain distinct tokens.
+    assert (
+        AnswerScorer.matches(
+            "official",
+            normalized_result(("s",), [("seven",)]),
+            normalized_result(("s",), [(7,)]),
+            "SELECT s FROM t",
+        )
+        is False
+    )
+
+
+def test_ordered_rows_are_runtime_only_and_not_serialized() -> None:
+    value = ReferenceResult(columns=("a",), rows=(("num:1",),), ordered_rows=(("num:1",),))
+    assert "ordered_rows" not in value.model_dump(mode="json")
+    assert value.sequence == (("num:1",),)
+    stored_only = ReferenceResult(columns=("a",), rows=(("num:1",),))
+    assert stored_only.sequence == stored_only.rows
+
+
 # ---- runner: judging, repair, taxonomy ---------------------------------------
 
 
@@ -539,6 +710,70 @@ def test_unknown_model_hint_is_refused_before_any_call() -> None:
     assert provider.calls == []
 
 
+def test_runner_records_the_scoring_mode_and_refuses_unknown_modes() -> None:
+    case = one_case_dataset().cases[0]
+    default = run_one(FakeProvider([answer_for(case)]))
+    assert default.scoring == "multiset"
+    mode: Scoring = "official"
+    official = run_one(FakeProvider([answer_for(case)]), scoring=mode)
+    assert official.scoring == "official"
+    with pytest.raises(ValueError, match="unknown scoring mode"):
+        run_one(FakeProvider([]), scoring="nope")  # type: ignore[arg-type]
+
+
+def test_runner_official_permits_reordered_columns_while_multiset_fails() -> None:
+    dataset = one_case_dataset("cheap-products")
+    answer = json.dumps(
+        {
+            "entity": "products",
+            "fields": [{"name": "price"}, {"name": "name"}],
+            "filters": [{"field": "price", "operator": "lt", "value": 10}],
+            "order_by": [{"field": "price", "direction": "asc"}],
+        }
+    )
+    multiset = run_one(FakeProvider([answer]), dataset=dataset, scoring="multiset").outcomes[0]
+    official = run_one(FakeProvider([answer]), dataset=dataset, scoring="official").outcomes[0]
+    assert multiset.plan_valid is True
+    assert multiset.execution_accuracy is False
+    assert multiset.error_category == "wrong_result"
+    assert official.execution_accuracy is True
+    assert official.error_category == "none"
+
+
+def test_runner_official_enforces_row_order_when_gold_sql_orders() -> None:
+    dataset = one_case_dataset("customer-names")
+    answer = json.dumps(
+        {
+            "entity": "customers",
+            "fields": [{"name": "name"}],
+            "order_by": [{"field": "name", "direction": "desc"}],
+        }
+    )
+    multiset = run_one(FakeProvider([answer]), dataset=dataset, scoring="multiset").outcomes[0]
+    official = run_one(FakeProvider([answer]), dataset=dataset, scoring="official").outcomes[0]
+    assert multiset.execution_accuracy is True
+    assert official.execution_accuracy is False
+    assert official.error_category == "wrong_result"
+
+
+def test_runner_official_ignores_row_order_without_order_by_in_gold_sql() -> None:
+    dataset = one_case_dataset("customer-names")
+    case = dataset.cases[0]
+    unordered = case.model_copy(update={"gold_sql": "SELECT name FROM customers"})
+    dataset = dataset.model_copy(update={"cases": (unordered,)})
+    answer = json.dumps(
+        {
+            "entity": "customers",
+            "fields": [{"name": "name"}],
+            "order_by": [{"field": "name", "direction": "desc"}],
+        }
+    )
+    multiset = run_one(FakeProvider([answer]), dataset=dataset, scoring="multiset").outcomes[0]
+    official = run_one(FakeProvider([answer]), dataset=dataset, scoring="official").outcomes[0]
+    assert multiset.execution_accuracy is True
+    assert official.execution_accuracy is True
+
+
 def test_repeats_produce_one_outcome_each() -> None:
     case = one_case_dataset().cases[0]
     provider = FakeProvider([answer_for(case), answer_for(case)])
@@ -591,7 +826,15 @@ def test_markdown_renders_every_section() -> None:
     assert "m2" in text
     assert "wrong_result" in text
     assert "generation_failed" in text
+    assert "Scoring: `multiset`" in text
     assert "Metric definitions" in text
+
+
+def test_markdown_report_describes_the_official_rule() -> None:
+    record = sample_record().model_copy(update={"scoring": "official"})
+    text = MarkdownReport().render(record)
+    assert "Scoring: `official`" in text
+    assert "TACO `result_eq`" in text
 
 
 def test_json_record_round_trips_and_is_stable() -> None:
@@ -601,6 +844,15 @@ def test_json_record_round_trips_and_is_stable() -> None:
     assert JsonRecord.load(rendered) == record
     payload = json.loads(rendered)
     assert list(payload) == sorted(payload)
+    assert payload["scoring"] == "multiset"
+
+
+def test_experiment_record_without_scoring_loads_with_multiset_default() -> None:
+    payload = json.loads(JsonRecord.render(sample_record()))
+    payload.pop("scoring")
+    loaded = ExperimentRecord.model_validate_json(json.dumps(payload))
+    assert loaded.scoring == "multiset"
+    assert loaded == sample_record()
 
 
 # ---- CLI ---------------------------------------------------------------------
@@ -618,6 +870,15 @@ def test_cli_parses_run_arguments() -> None:
     assert args.repeats == 2
     assert args.out == "results"
     assert args.temperature == 0.0
+    assert args.scoring == "multiset"
+
+
+def test_cli_parses_scoring_choice() -> None:
+    parser = BenchmarkCli().parser()
+    args = parser.parse_args(["run", "--models", "a", "--out", "results", "--scoring", "official"])
+    assert args.scoring == "official"
+    with pytest.raises(SystemExit):
+        parser.parse_args(["run", "--models", "a", "--out", "results", "--scoring", "other"])
 
 
 def test_cli_parses_report_arguments() -> None:
@@ -655,7 +916,36 @@ def test_cli_run_writes_both_renderings(tmp_path: Path, monkeypatch: pytest.Monk
     # Every bundled case, including the left-join anti-match case, is answered.
     assert len(FEATURE_ANSWERS) == 12
     assert sum(1 for result in record.outcomes if result.execution_accuracy) == 12
+    assert record.scoring == "multiset"
     assert (out / "report.md").read_text(encoding="utf-8").startswith("# NLQ benchmark report")
+
+
+def test_cli_run_passes_official_scoring_to_the_record(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dataset = BundledDataset.build()
+    answers = [answer_for(case) for case in dataset.cases]
+    chat = sync_chat_service(FakeProvider(answers))
+    monkeypatch.setattr(BenchmarkChatFactory, "service", lambda self, models: chat)
+    out = tmp_path / "out"
+    code = BenchmarkCli().run(
+        [
+            "run",
+            "--models",
+            "fake-model",
+            "--repeats",
+            "1",
+            "--scoring",
+            "official",
+            "--out",
+            str(out),
+        ]
+    )
+    assert code == 0
+    record = JsonRecord.load((out / "experiment.json").read_text(encoding="utf-8"))
+    assert record.scoring == "official"
+    assert sum(1 for result in record.outcomes if result.execution_accuracy) == 12
+    assert "Scoring: `official`" in (out / "report.md").read_text(encoding="utf-8")
 
 
 def test_cli_run_limit_selects_the_first_cases_in_dataset_order(

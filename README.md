@@ -173,8 +173,25 @@ The benchmark answers the project's second question -- *how strong is the NL2SQL
 algorithm, and how much do models differ?* -- by running the same generation,
 validation and execution path as the service against a bundled SQLite dataset and
 judging answers by **execution accuracy (EX)**: the executed plan's normalized
-result multiset is compared with the gold statement's answer (row order ignored,
-numbers and temporal values canonicalized), never the SQL text.
+answer is compared with the gold statement's answer (numbers and temporal values
+canonicalized), never the SQL text.
+
+Two scoring modes are available, selected with `--scoring {multiset,official}`
+(default `multiset`; the chosen mode is stored in the experiment record's
+`scoring` field, and older records without the field load as `multiset`):
+
+- `multiset` -- rows are compared as a sorted multiset with the projected column
+  order fixed and row order ignored.
+- `official` -- TACO's `result_eq` equivalence: both empty answers are equal,
+  different row or column counts are unequal, predicted columns may be permuted
+  (found by a deterministic exact search over candidate permutations), and rows
+  are compared as a multiset unless the gold SQL contains `order by`
+  (case-insensitive substring test, the same rule TACO uses, whether the clause
+  is in an outer query or a subquery), in which case row order is compared as a
+  sequence. Values use the same canonical tokens as `multiset`, so `7` and `7.0`
+  agree while number and text stay distinct; compared with TACO's raw SQLite
+  equality this differs only in numeric formatting (e.g. `"007"` normalizes to a
+  number), a documented approximation.
 
 ```powershell
 # The chat service is built from the NLQ_LLM_CENTER_* environment (the llm-center
@@ -186,8 +203,8 @@ $env:NLQ_LLM_CENTER_ACCESS_TOKEN='...'
 ```
 
 - `run` writes `experiment.json` (the stable machine record: dataset hash, code
-  version, model bindings, repeats, seed, every outcome and aggregate) and
-  `report.md` into `--out`.
+  version, model bindings, repeats, scoring mode, seed, every outcome and
+  aggregate) and `report.md` into `--out`.
 - `report --record results/experiment.json` re-renders the Markdown report.
 - `list` prints the bundled dataset and its cases.
 
@@ -231,7 +248,8 @@ carries a bounded deadline and output-token budget.
 
 | Field | Meaning |
 |---|---|
-| EX | execution accuracy, the primary metric |
+| EX | execution accuracy, the primary metric, judged under the record's `scoring` mode |
+| Scoring | `multiset` (default) or `official` (TACO `result_eq` equivalence); see above |
 | 95% CI (Wilson) | score interval of the EX proportion; repeats are pooled as independent trials |
 | Attempts | draft parses spent per case (1, or 2 after the repair round) |
 | Error taxonomy | `generation_failed`, `provider_error`, `execution_error`, `unsupported`, `timeout`, `wrong_result` |

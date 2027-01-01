@@ -8,7 +8,9 @@ repair round as production -- links the parsed draft to a semantic request, lets
 the production :class:`~rhosocial.nlq.generation.compiler.PlanCompiler` build the
 expression and executes it through the normal
 :class:`~rhosocial.nlq.engine.executor.PlanExecutor`. The answer it returns is
-compared with the reference answer of the case.
+compared with the reference answer of the case using the selected ``scoring``
+rule (``multiset`` by default, or ``official``; see :mod:`.scoring`), and the
+rule is recorded on the experiment record.
 
 Nothing about the model execution path changes here. The only benchmark-specific
 pieces are around it:
@@ -64,6 +66,7 @@ from .contracts import (
     CaseOutcome,
     ErrorCategory,
     ExperimentRecord,
+    Scoring,
 )
 from .datasets import DatasetLoader
 from .reference import (
@@ -73,6 +76,7 @@ from .reference import (
     ReferenceResult,
 )
 from .report import ModelReportBuilder
+from .scoring import AnswerScorer, OfficialEquivalence
 from .semantics import DatasetCatalog, FeatureLinker
 
 
@@ -230,11 +234,14 @@ class BenchmarkRunner:
         max_rows: int = 1_000,
         statement_timeout_seconds: float = 30.0,
         seed: int = 0,
+        scoring: Scoring = "multiset",
         clock: Clock | None = None,
         database_factory: Callable[[str], ReferenceDatabase] | None = None,
     ) -> None:
         if repeats < 1:
             raise ValueError("repeats must be at least 1")
+        if scoring not in AnswerScorer.MODES:
+            raise ValueError(f"unknown scoring mode {scoring!r}")
         if max_output_tokens < 1:
             raise ValueError("max_output_tokens must be at least 1")
         if deadline_ms < 1:
@@ -252,12 +259,17 @@ class BenchmarkRunner:
         self._max_rows = max_rows
         self._statement_timeout_seconds = statement_timeout_seconds
         self._seed = seed
+        self._scoring: Scoring = scoring
         self._clock: Clock = clock if clock is not None else MonotonicClock()
         self._database_factory = database_factory
 
     @property
     def repeats(self) -> int:
         return self._repeats
+
+    @property
+    def scoring(self) -> Scoring:
+        return self._scoring
 
     def hints(self, models: Sequence[str]) -> tuple[str, ...]:
         """Requested model ids, each validated against the chat catalog."""
@@ -382,6 +394,7 @@ class BenchmarkRunner:
             code_version=__version__,
             model_bindings=bindings,
             repeats=self._repeats,
+            scoring=self._scoring,
             seed=self._seed,
             temperature=self._temperature,
             timestamp=datetime.now(timezone.utc),
@@ -398,8 +411,9 @@ class BenchmarkRunner:
         executor = ReferenceExecutor(backend)
         answers: dict[str, ReferenceResult] = {}
         for case in cases:
-            if case.gold_result is not None:
-                answers[case.id] = case.gold_result
+            stored = case.gold_result
+            if stored is not None and not self.needs_ordered_gold(case, stored):
+                answers[case.id] = stored
                 continue
             try:
                 answers[case.id] = executor.execute(case.gold_sql)
@@ -408,6 +422,22 @@ class BenchmarkRunner:
                     f"gold SQL of case {case.id!r} failed: {type(exc).__name__}: {exc}"
                 ) from exc
         return answers
+
+    def needs_ordered_gold(self, case: BenchmarkCase, stored: ReferenceResult) -> bool:
+        """Whether ``official`` scoring must re-run gold SQL to recover row order.
+
+        A stored ``gold_result`` carries the sorted multiset only. Under the
+        official rule a gold statement containing ``order by`` is compared as an
+        ordered sequence, so the read-only reference executes it once to keep
+        the driver's row order. The other stored columns and rows still agree;
+        the freshly normalized result replaces them.
+        """
+        return (
+            self._scoring == "official"
+            and bool(stored.rows)
+            and not stored.ordered_rows
+            and OfficialEquivalence.order_matters(case.gold_sql)
+        )
 
     def model_outcomes(
         self,
@@ -508,7 +538,7 @@ class BenchmarkRunner:
         if category == "provider_error":
             attempts = min(usage.calls, 2)
         if plan_valid:
-            category, accuracy, detail = self.judge(plan, executor, reference)
+            category, accuracy, detail = self.judge(plan, executor, reference, case.gold_sql)
         latency_ms = max(0.0, (self._clock.now() - started) * 1_000.0)
         if latency_ms > self._case_timeout_seconds * 1_000.0:
             category = "timeout"
@@ -540,6 +570,7 @@ class BenchmarkRunner:
         plan: Any,
         executor: PlanExecutor,
         reference: ReferenceResult,
+        gold_sql: str,
     ) -> tuple[ErrorCategory, bool, str]:
         """Execute the compiled plan and compare; the tuple is category, EX, detail."""
         try:
@@ -552,7 +583,8 @@ class BenchmarkRunner:
             return "execution_error", False, self.short(exc)
         except Exception as exc:  # noqa: BLE001 - a failed execution is a case outcome
             return "execution_error", False, self.short(exc)
-        accuracy = ReferenceResult.from_query_result(result).matches(reference)
+        predicted = ReferenceResult.from_query_result(result)
+        accuracy = AnswerScorer.matches(self._scoring, reference, predicted, gold_sql)
         if not accuracy:
             return "wrong_result", False, "result differs from the reference answer"
         return "none", True, ""

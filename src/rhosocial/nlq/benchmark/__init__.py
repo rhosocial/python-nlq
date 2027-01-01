@@ -14,6 +14,7 @@ from .contracts import (
     ErrorCategory,
     ExperimentRecord,
     ModelReport,
+    Scoring,
 )
 from .datasets import (
     BundledDataset,
@@ -39,8 +40,10 @@ from .scenario import (
     ScenarioManifest,
     ScenarioTarget,
 )
+from .scoring import AnswerScorer, OfficialEquivalence
 
 __all__ = [
+    "AnswerScorer",
     "BenchmarkCase",
     "BenchmarkDataset",
     "BenchmarkEnvironment",
@@ -64,11 +67,13 @@ __all__ = [
     "ModelReportBuilder",
     "PreparedDataset",
     "ReadOnlyPostgresConnection",
+    "OfficialEquivalence",
     "ReadOnlySQLiteConnection",
     "ReferenceDatabase",
     "ReferenceExecutor",
     "ReferenceResult",
     "ResultNormalizer",
+    "Scoring",
     "ScenarioEnvironmentBuilder",
     "ScenarioLoader",
     "ScenarioManifest",

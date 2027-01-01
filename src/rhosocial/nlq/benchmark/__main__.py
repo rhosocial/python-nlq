@@ -29,6 +29,7 @@ from .datasets import BundledDataset, DatasetRegistry
 from .report import JsonRecord, MarkdownReport
 from .runner import BenchmarkEnvironment, BenchmarkRunner
 from .scenario import ScenarioEnvironmentBuilder, ScenarioLoader
+from .scoring import AnswerScorer
 
 
 class BenchmarkChatFactory:
@@ -95,6 +96,16 @@ class BenchmarkCli:
         run.add_argument("--deadline-ms", type=int, default=30_000)
         run.add_argument("--case-timeout", type=float, default=60.0, metavar="SECONDS")
         run.add_argument("--seed", type=int, default=0)
+        run.add_argument(
+            "--scoring",
+            choices=AnswerScorer.MODES,
+            default="multiset",
+            help=(
+                "answer equivalence rule: multiset (default; rows as a multiset, fixed column "
+                "order) or official (TACO result_eq: column order may be permuted, row order "
+                "counts when the gold SQL contains ORDER BY)"
+            ),
+        )
         run.add_argument(
             "--limit",
             type=int,
@@ -180,6 +191,7 @@ class BenchmarkCli:
             deadline_ms=int(args.deadline_ms),
             case_timeout_seconds=float(args.case_timeout),
             seed=int(args.seed),
+            scoring=args.scoring,
         )
         return runner.run(
             dataset,

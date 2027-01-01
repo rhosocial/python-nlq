@@ -8,11 +8,14 @@ dataset content and runs through a dedicated read-only connection (SQLite
 ``mode=ro``, or PostgreSQL with ``default_transaction_read_only=on`` and a
 server-side statement timeout), never through the plan executor.
 
-Comparison is on answers, not SQL text. Both sides are reduced to a multiset of
-rows (row order ignored) whose scalars are canonical tokens: exact numbers
-compare by value regardless of ``int`` / ``float`` / ``Decimal`` / numeric
-string spelling, temporal values by their ISO-8601 form regardless of whether a
-driver returned a date object or text, and text values by their exact string.
+Comparison is on answers, not SQL text. Both sides are reduced to canonical
+row tokens (stored as a sorted multiset in ``rows``, and in driver order in the
+non-serialized ``ordered_rows``) whose scalars are canonical tokens: exact
+numbers compare by value regardless of ``int`` / ``float`` / ``Decimal`` /
+numeric string spelling, temporal values by their ISO-8601 form regardless of
+whether a driver returned a date object or text, and text values by their exact
+string. ``scoring.py`` defines the multiset and official equivalence rules over
+these tokens.
 """
 
 from __future__ import annotations
@@ -29,7 +32,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, Protocol
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from rhosocial.activerecord.backend.base import StorageBackend
 from rhosocial.activerecord.backend.impl.postgres.backend import PostgresBackend
 from rhosocial.activerecord.backend.impl.postgres.config import PostgresConnectionConfig
@@ -119,12 +122,27 @@ class ResultNormalizer:
 
 
 class ReferenceResult(BaseModel):
-    """One normalized answer: column names plus the sorted row multiset."""
+    """One normalized answer: column names, the sorted row multiset and row order.
+
+    ``rows`` is the stable, serialized sorted multiset used by the default
+    ``multiset`` scoring mode and by stored dataset ``gold_result`` values.
+    ``ordered_rows`` keeps the rows in the order the source returned them for
+    the ``official`` scoring mode (which compares sequences when the gold SQL
+    carries ``order by``); it is excluded from serialization so stored records
+    and dataset content hashes stay unchanged, and it falls back to ``rows``
+    when absent.
+    """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     columns: tuple[str, ...] = ()
     rows: tuple[tuple[str, ...], ...] = ()
+    ordered_rows: tuple[tuple[str, ...], ...] = Field(default=(), exclude=True)
+
+    @property
+    def sequence(self) -> tuple[tuple[str, ...], ...]:
+        """The rows in source order, or the stored rows when no order was kept."""
+        return self.ordered_rows if self.ordered_rows else self.rows
 
     def matches(self, other: ReferenceResult) -> bool:
         """Whether two answers are the same multiset of rows."""
@@ -139,9 +157,11 @@ class ReferenceResult(BaseModel):
         """Normalize raw driver rows, taking the column order from the first row."""
         reducer = normalizer if normalizer is not None else ResultNormalizer()
         columns = tuple(str(key) for key in rows[0]) if rows else ()
+        ordered = tuple(reducer.row(tuple(row.get(column) for column in columns)) for row in rows)
         return cls(
             columns=columns,
-            rows=reducer.rows(tuple(row.get(column) for column in columns) for row in rows),
+            rows=tuple(sorted(ordered)),
+            ordered_rows=ordered,
         )
 
     @classmethod
@@ -152,11 +172,13 @@ class ReferenceResult(BaseModel):
     ) -> ReferenceResult:
         """Normalize a plan executor result by its own projected columns."""
         reducer = normalizer if normalizer is not None else ResultNormalizer()
+        ordered = tuple(
+            reducer.row(tuple(row.get(column) for column in result.columns)) for row in result.rows
+        )
         return cls(
             columns=result.columns,
-            rows=reducer.rows(
-                tuple(row.get(column) for column in result.columns) for row in result.rows
-            ),
+            rows=tuple(sorted(ordered)),
+            ordered_rows=ordered,
         )
 
 

@@ -73,13 +73,53 @@ this directory.
 # Model-backed experiment (chat service from NLQ_LLM_CENTER_*).
 .\.venv3.14\Scripts\python.exe -m rhosocial.nlq.benchmark run `
     --scenario benchmarks\taco-austin `
-    --models model-a --repeats 1 --out results-taco
+    --models model-a --repeats 1 --scoring official --out results-taco
 
 # Offline fixture check (manifest, digests, counts); add --smoke to run one
 # case through the real runner with a fake chat Port and the DB coordinates.
 .\.venv3.14\Scripts\python.exe benchmarks\taco-austin\tools\selftest.py
 .\.venv3.14\Scripts\python.exe benchmarks\taco-austin\tools\selftest.py --smoke
 ```
+
+### Scoring modes
+
+`run --scoring {multiset,official}` selects how an answer is judged; the
+default is `multiset`, and the chosen mode is stored in the record's `scoring`
+field (older records without the field load as `multiset`). The report and
+`report.md` state the mode and its rule.
+
+| Mode | Row order | Column order | Rule |
+|---|---|---|---|
+| `multiset` (default) | ignored | must match | sorted row multiset equality |
+| `official` | counts when gold SQL contains `order by` | predicted columns may be permuted | TACO `result_eq` equivalence |
+
+`official` reproduces the equivalence of TACO's
+`experiments/evaluation/exec_eval.py::result_eq`:
+
+- `order_matters = "order by" in gold_sql.lower()` -- a plain case-insensitive
+  substring test on the case's gold SQL, so an `ORDER BY` anywhere in the
+  statement (including inside a subquery) makes row order matter, exactly as in
+  TACO;
+- both answers empty is equal; different row counts or different column counts
+  are unequal;
+- when `order_matters` is false rows compare as a multiset, when true as an
+  ordered sequence;
+- the predicted columns may be permuted relative to the gold columns. The
+  search is exact and deterministic: candidate permutations are pruned by each
+  column's value multiset (or value sequence when order matters) and by the
+  already-assigned row projection, and the lexicographically first valid mapping
+  wins -- no randomness in the outcome or in the chosen permutation;
+- values are compared with the runner's shared canonical tokens
+  (`num:` canonical decimal, `text:` exact, `time:`, `null`, `bool:`, `json:`),
+  so `7` and `7.0` agree while number and text stay distinct. This is a
+  deliberate, documented approximation of TACO's raw SQLite equality: it differs
+  only in numeric formatting (for example the text `"007"` normalizes to the
+  number `7`).
+
+A stored `gold_result` carries the sorted row multiset only; when `official`
+scoring needs row order for a case whose gold SQL contains `order by`, the
+runner re-executes that gold statement once through the read-only reference
+connection to recover the driver's row order.
 
 ## Scope note (honest limits)
 

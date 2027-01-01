@@ -349,7 +349,16 @@ and content hashing only, never an execution path.
 
 - `benchmark/` is a developer tool, not a request path: it drives the normal
   generator, validator and executor, and judges answers by execution accuracy
-  (normalized result multiset), not SQL text.
+  over normalized answers, not SQL text. Two scoring rules exist and the run
+  records the chosen one in `ExperimentRecord.scoring` (default `"multiset"`;
+  old records load with that default): `multiset` compares a sorted row
+  multiset with fixed column order; `official` implements TACO's `result_eq`
+  equivalence (`benchmark/scoring.py`: both empty equal, different row/column
+  counts unequal, predicted columns may be permuted by a deterministic exact
+  search, rows ordered only when the gold SQL contains `order by`, substring
+  test). Both share the reference canonical value tokens (`num:`/`text:`/
+  `time:`/...), a documented approximation of TACO's raw SQLite equality that
+  differs only in numeric formatting (e.g. `"007"` normalizes to a number).
 - Gold SQL executes only through the read-only reference connection
   (`ReadOnlySQLiteConnection`, a SQLite `mode=ro` URI, or
   `ReadOnlyPostgresConnection`, a PostgreSQL session with

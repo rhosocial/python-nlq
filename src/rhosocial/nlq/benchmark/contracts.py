@@ -8,13 +8,16 @@ outcome carries the model hint, the repeat index, the attempt count and the
 observable cost of the call. The experiment record carries judged facts only --
 never model text or result rows -- so two runs can be compared and archived.
 
-Execution accuracy compares *result multisets*, not SQL text: the gold
+Execution accuracy compares normalized *answers*, not SQL text: the gold
 statement runs through a read-only reference connection, the model's compiled
 expression plan runs through the normal executor, and both answers are
-normalized (row order ignored, exact numbers and temporal values canonicalized)
-before they are compared. There is no plan-shape scoring: the plan a model
-writes no longer exists as a private structure to compare, and a case is judged
-by the answer it produced.
+normalized (exact numbers and temporal values canonicalized) before they are
+compared. The default ``multiset`` rule ignores row order and requires the
+projected columns in the same order; the ``official`` rule implements TACO's
+``result_eq`` equivalence (column order may be permuted, row order counts only
+when the gold SQL contains ``order by``). There is no plan-shape scoring: the
+plan a model writes no longer exists as a private structure to compare, and a
+case is judged by the answer it produced.
 """
 
 from __future__ import annotations
@@ -34,6 +37,10 @@ from .reference import ReferenceResult
 
 #: Difficulty buckets the report breaks down by.
 Difficulty = Literal["easy", "medium", "hard"]
+#: How answers are compared: the default row/column-order-fixed multiset, or
+#: TACO's official ``result_eq`` equivalence (column permutation, ordered when
+#: the gold SQL contains ``order by``).
+Scoring = Literal["multiset", "official"]
 #: Why a case did not count as a correct answer; ``none`` means it did.
 ErrorCategory = Literal[
     "none",
@@ -247,6 +254,7 @@ class ExperimentRecord(BaseModel):
     code_version: str = ""
     model_bindings: tuple[str, ...] = ()
     repeats: int = Field(default=1, ge=1)
+    scoring: Scoring = "multiset"
     seed: int = Field(default=0, ge=0)
     temperature: float | None = Field(default=None, ge=0.0, le=2.0)
     timestamp: datetime
