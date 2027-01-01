@@ -853,14 +853,14 @@ class NlqRunService:
                 ValueLookup(
                     source=source,
                     catalog_version=catalog_version,
-                    entity=entity,
+                    entity=request.entity,
                     field=request.field,
                     text=request.text,
                 )
             )
             resolved.append(
                 ResolvedValue(
-                    entity=entity,
+                    entity=request.entity,
                     field=request.field,
                     text=request.text,
                     value=answer.value,

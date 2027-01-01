@@ -23,6 +23,7 @@ from rhosocial.activerecord.backend.impl.sqlite.backend import SQLiteBackend
 from rhosocial.activerecord.backend.impl.sqlite.config import SQLiteConnectionConfig
 
 from ..contracts.schema import SchemaSnapshot
+from ..contracts.semantics import SemanticRelation
 from ..engine.introspection import SchemaIntrospector
 from .contracts import BenchmarkCase, BenchmarkDataset
 
@@ -117,6 +118,49 @@ class BundledDataset:
             " (13, 9, 4, 3, 12.00),"
             " (14, 9, 8, 2, 6.30),"
             " (15, 10, 7, 2, 22.40)"
+        ),
+    )
+
+    RELATIONS: tuple[SemanticRelation, ...] = (
+        SemanticRelation(
+            name="customer",
+            from_entity="orders",
+            to_entity="customers",
+            cardinality="many_to_one",
+            from_fields=("customer_id",),
+            to_fields=("id",),
+        ),
+        SemanticRelation(
+            name="orders",
+            from_entity="customers",
+            to_entity="orders",
+            cardinality="one_to_many",
+            from_fields=("id",),
+            to_fields=("customer_id",),
+        ),
+        SemanticRelation(
+            name="order",
+            from_entity="order_items",
+            to_entity="orders",
+            cardinality="many_to_one",
+            from_fields=("order_id",),
+            to_fields=("id",),
+        ),
+        SemanticRelation(
+            name="product",
+            from_entity="order_items",
+            to_entity="products",
+            cardinality="many_to_one",
+            from_fields=("product_id",),
+            to_fields=("id",),
+        ),
+        SemanticRelation(
+            name="items",
+            from_entity="orders",
+            to_entity="order_items",
+            cardinality="one_to_many",
+            from_fields=("id",),
+            to_fields=("order_id",),
         ),
     )
 
@@ -252,6 +296,7 @@ class BundledDataset:
             dialect=cls.DIALECT,
             schema_sql=cls.SCHEMA_SQL,
             seed_sql=cls.SEED_SQL,
+            relations=cls.RELATIONS,
             cases=cls.CASES,
         )
 

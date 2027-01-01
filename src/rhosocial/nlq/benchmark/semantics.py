@@ -8,13 +8,14 @@ entity per table, one field per column, semantic names equal to the physical
 names of the dataset it owns -- and links a parsed draft to a
 :class:`~rhosocial.nlq.contracts.clarification.LinkedQuery` itself.
 
-Two limits are worth stating, because they are the slice's limits and not the
-harness's convenience:
+A dataset states its relations as typed values; the harness attaches them to
+the derived catalog and links the draft's joins against them. A query shape the
+draft vocabulary cannot express (an outer join, for instance) still has no
+draft and scores as a wrong answer; the harness never invents an expression the
+production compiler would refuse.
 
-* one entity per request: the semantic draft names one entity, so a case that
-  needs a join is not linkable and scores as an unsupported answer;
-* the default aggregation of a measure is ``sum``: the draft is asked for the
-  aggregation it wants, and this default only fills a slot the model left empty.
+The default aggregation of a measure is ``sum``: the draft is asked for the
+aggregation it wants, and this default only fills a slot the model left empty.
 
 The compiled plan still goes through the production compiler, validator and
 executor: the harness only supplies what a deployment would inject.
@@ -22,19 +23,24 @@ executor: the harness only supplies what a deployment would inject.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 from ..contracts.clarification import (
     FieldOrder,
     LinkedFilter,
+    LinkedJoin,
     LinkedMeasure,
     LinkedQuery,
     QueryDraft,
 )
 from ..contracts.schema import ColumnSchema, SchemaSnapshot
+from ..contracts.scope import EntityScope
 from ..contracts.semantics import (
     PhysicalMapping,
     SemanticCatalog,
     SemanticEntity,
     SemanticField,
+    SemanticRelation,
     SemanticValueType,
 )
 
@@ -55,22 +61,34 @@ class DatasetCatalog:
     NUMERIC_KINDS: frozenset[str] = frozenset({"integer", "decimal"})
 
     @classmethod
-    def of(cls, snapshot: SchemaSnapshot) -> SemanticCatalog:
+    def of(
+        cls,
+        snapshot: SchemaSnapshot,
+        relations: Sequence[SemanticRelation] = (),
+    ) -> SemanticCatalog:
         """The whole snapshot as one active catalog, names unchanged."""
         return SemanticCatalog(
             connection_id=0,
             version=1,
             state="active",
-            entities=tuple(cls.entity(table.name, table.columns) for table in snapshot.tables),
+            entities=tuple(
+                cls.entity(table.name, table.columns, relations) for table in snapshot.tables
+            ),
         )
 
     @classmethod
-    def entity(cls, name: str, columns: tuple[ColumnSchema, ...]) -> SemanticEntity:
+    def entity(
+        cls,
+        name: str,
+        columns: tuple[ColumnSchema, ...],
+        relations: Sequence[SemanticRelation] = (),
+    ) -> SemanticEntity:
         """One table as an entity whose fields are its columns."""
         return SemanticEntity(
             name=name,
             label=name,
             fields=tuple(cls.field(name, column) for column in columns),
+            relations=tuple(relation for relation in relations if relation.from_entity == name),
         )
 
     @classmethod
@@ -101,18 +119,60 @@ class FeatureLinker:
     def link(self, draft: QueryDraft, catalog: SemanticCatalog) -> LinkedQuery:
         """The linked request, or ``ValueError`` naming what cannot be linked."""
         entity = self.entity(draft, catalog)
-        dimensions = tuple(field.name for field in draft.fields if field.aggregation is None)
-        measures = tuple(
+        dimensions = [field.name for field in draft.fields if field.aggregation is None]
+        measures = [
             LinkedMeasure(name=field.name, aggregation=field.aggregation)
             for field in draft.fields
             if field.aggregation is not None
-        )
-        if not dimensions and not measures:
+        ]
+        scope = EntityScope.of(entity)
+        joins: list[LinkedJoin] = []
+        for join in draft.joins:
+            relation = self.relation(join.relation, catalog, scope)
+            from_member = scope.member_for_entity(relation.from_entity)
+            target = catalog.entity(relation.to_entity)
+            if from_member is None:
+                raise ValueError(
+                    f"the relation {join.relation!r} is not reachable from the request's scope"
+                )
+            if target is None:
+                raise ValueError(f"the catalog has no entity {relation.to_entity!r}")
+            alias = join.alias or relation.to_entity
+            if scope.member(alias) is not None:
+                raise ValueError(f"the join alias {alias!r} is already in scope")
+            join_dimensions = tuple(
+                field.name for field in join.fields if field.aggregation is None
+            )
+            join_measures = tuple(
+                LinkedMeasure(name=field.name, aggregation=field.aggregation)
+                for field in join.fields
+                if field.aggregation is not None
+            )
+            joins.append(
+                LinkedJoin(
+                    relation=relation.name,
+                    alias=alias,
+                    from_alias=from_member.alias,
+                    from_entity=relation.from_entity,
+                    to_entity=relation.to_entity,
+                    from_fields=relation.from_fields,
+                    to_fields=relation.to_fields,
+                    dimensions=join_dimensions,
+                    measures=join_measures,
+                )
+            )
+            scope = scope.add(alias, target)
+        if (
+            not dimensions
+            and not measures
+            and not any(join.dimensions or join.measures for join in joins)
+        ):
             raise ValueError("the draft projects no field")
         return LinkedQuery(
             entity=entity.name,
-            dimensions=dimensions,
-            measures=measures,
+            dimensions=tuple(dimensions),
+            measures=tuple(measures),
+            joins=tuple(joins),
             filters=tuple(
                 LinkedFilter(field=entry.field, operator=entry.operator, value=entry.value)
                 for entry in draft.filters
@@ -123,7 +183,33 @@ class FeatureLinker:
                 FieldOrder(field=entry.field, direction=entry.direction) for entry in draft.order_by
             ),
             limit=draft.limit or self._limit,
+            distinct=draft.distinct,
+            having=tuple(
+                LinkedFilter(field=entry.field, operator=entry.operator, value=entry.value)
+                for entry in draft.having
+            ),
         )
+
+    def relation(
+        self,
+        name: str,
+        catalog: SemanticCatalog,
+        scope: EntityScope,
+    ) -> SemanticRelation:
+        """The one relation *name* traverses from an entity in scope."""
+        candidates = catalog.relations_named(name)
+        if not candidates:
+            raise ValueError(f"the catalog has no relation {name!r}")
+        reachable = [
+            relation
+            for relation in candidates
+            if scope.member_for_entity(relation.from_entity) is not None
+        ]
+        if not reachable:
+            raise ValueError(f"the relation {name!r} is not reachable from the request's scope")
+        if len(reachable) > 1:
+            raise ValueError(f"the relation {name!r} is ambiguous in scope")
+        return reachable[0]
 
     def entity(self, draft: QueryDraft, catalog: SemanticCatalog) -> SemanticEntity:
         """The one entity the draft names, or the catalog's only one."""

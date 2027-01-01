@@ -225,16 +225,33 @@ class SemanticField(BaseModel):
 
 
 class SemanticRelation(BaseModel):
-    """One relation between two entities, joined on semantic field names."""
+    """One relation between two entities, joined on semantic field names.
+
+    ``name`` is the semantic name a draft uses to traverse the relation; when
+    it is omitted it defaults to the target entity's own name, which is the
+    usual ``orders -> customer`` spelling.
+    """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
+    name: str = Field(min_length=1, max_length=200, pattern=NAME_PATTERN)
     from_entity: str = Field(min_length=1, max_length=200, pattern=NAME_PATTERN)
     to_entity: str = Field(min_length=1, max_length=200, pattern=NAME_PATTERN)
     cardinality: RelationCardinality = "many_to_one"
     #: Field names of the from/to entity the relation joins on (same length).
     from_fields: tuple[str, ...] = Field(min_length=1, max_length=16)
     to_fields: tuple[str, ...] = Field(min_length=1, max_length=16)
+
+    @model_validator(mode="before")
+    @classmethod
+    def fill_name(cls, data: Any) -> Any:
+        """Default an omitted relation name to the target entity name."""
+        if isinstance(data, dict):
+            payload = dict(data)
+            if not payload.get("name"):
+                payload["name"] = payload.get("to_entity", "")
+            return payload
+        return data
 
     @model_validator(mode="after")
     def validate_sides(self) -> SemanticRelation:
@@ -306,7 +323,18 @@ class SemanticCatalog(BaseModel):
             raise ValueError("catalog declares duplicate entity names")
         known = {entity.name: entity for entity in self.entities}
         for entity in self.entities:
+            relation_names: list[str] = []
             for relation in entity.relations:
+                if relation.from_entity != entity.name:
+                    raise ValueError(
+                        f"relation {relation.name!r} is declared on {entity.name!r} "
+                        f"but starts at {relation.from_entity!r}"
+                    )
+                if relation.name in relation_names:
+                    raise ValueError(
+                        f"entity {entity.name!r} declares relation {relation.name!r} twice"
+                    )
+                relation_names.append(relation.name)
                 if relation.from_entity not in known or relation.to_entity not in known:
                     raise ValueError(f"relation of {entity.name!r} names an unknown entity")
                 source = known[relation.from_entity]
@@ -327,12 +355,27 @@ class SemanticCatalog(BaseModel):
                 return entity
         return None
 
+    def relations_named(self, name: str) -> tuple[SemanticRelation, ...]:
+        """Every declared relation carrying the semantic name *name*."""
+        return tuple(
+            relation
+            for entity in self.entities
+            for relation in entity.relations
+            if relation.name == name
+        )
+
+    def relations_of(self, entity_name: str) -> tuple[SemanticRelation, ...]:
+        """Every relation starting at *entity_name*."""
+        entity = self.entity(entity_name)
+        return () if entity is None else tuple(entity.relations)
+
 
 class RelationView(BaseModel):
     """Public projection of one relation: semantic names only."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
+    name: str
     from_entity: str
     to_entity: str
     cardinality: RelationCardinality = "many_to_one"
@@ -342,6 +385,7 @@ class RelationView(BaseModel):
     @classmethod
     def of(cls, relation: SemanticRelation) -> RelationView:
         return cls(
+            name=relation.name,
             from_entity=relation.from_entity,
             to_entity=relation.to_entity,
             cardinality=relation.cardinality,

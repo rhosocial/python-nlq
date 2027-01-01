@@ -46,6 +46,7 @@ ClarificationCode = Literal[
     "relation_not_reachable",
     "missing_join_key",
     "ambiguous_field",
+    "ambiguous_relation",
     "duplicate_join_alias",
     "field_not_in_schema",
     "ambiguous_value",
@@ -117,6 +118,22 @@ class DraftField(BaseModel):
     aggregation: Aggregate | None = None
 
 
+class DraftJoin(BaseModel):
+    """One relation to traverse from the base (or an already joined) entity.
+
+    ``relation`` is a **semantic relation name** from the catalog; ``alias``
+    optionally renames the joined entity in field references and output names
+    (it defaults to the relation's target entity name). ``fields`` selects
+    semantic fields of the joined entity, projected after the base fields.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    relation: str = Field(min_length=1, max_length=200, pattern=NAME_PATTERN)
+    alias: str | None = Field(default=None, min_length=1, max_length=200, pattern=NAME_PATTERN)
+    fields: tuple[DraftField, ...] = Field(default=(), max_length=64)
+
+
 class DraftFilter(BaseModel):
     """One requested filter: semantic field, operator and value."""
 
@@ -153,6 +170,7 @@ class QueryDraft(BaseModel):
 
     entity: str | None = Field(default=None, min_length=1, max_length=200, pattern=NAME_PATTERN)
     fields: tuple[DraftField, ...] = Field(default=(), max_length=64)
+    joins: tuple[DraftJoin, ...] = Field(default=(), max_length=16)
     filters: tuple[DraftFilter, ...] = Field(default=(), max_length=32)
     time_range: TimeRange | None = None
     group_by: tuple[str, ...] = Field(default=(), max_length=32)
@@ -164,7 +182,15 @@ class QueryDraft(BaseModel):
     @model_validator(mode="after")
     def validate_shape(self) -> QueryDraft:
         """Cross-field rules of the draft, stated once where it is built."""
-        aggregates = tuple(entry for entry in self.fields if entry.aggregation is not None)
+        joined_fields = tuple(entry for join in self.joins for entry in join.fields)
+        aggregates = tuple(
+            entry for entry in (*self.fields, *joined_fields) if entry.aggregation is not None
+        )
+        aliases = [join.alias for join in self.joins if join.alias is not None]
+        if len(set(aliases)) != len(aliases):
+            raise ValueError("join aliases must be unique")
+        if self.entity is not None and self.entity in aliases:
+            raise ValueError("a join alias must not shadow the base entity name")
         if self.having:
             if not (self.group_by or aggregates):
                 raise ValueError("having needs group_by or an aggregate field")
@@ -198,11 +224,28 @@ class LinkedFilter(BaseModel):
     value: FilterValue = None
 
 
+class LinkedJoin(BaseModel):
+    """One resolved join: semantic entities, keys and selected fields."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    relation: str = Field(min_length=1, max_length=200, pattern=NAME_PATTERN)
+    alias: str = Field(min_length=1, max_length=200, pattern=NAME_PATTERN)
+    from_alias: str = Field(min_length=1, max_length=200, pattern=NAME_PATTERN)
+    from_entity: str = Field(min_length=1, max_length=200, pattern=NAME_PATTERN)
+    to_entity: str = Field(min_length=1, max_length=200, pattern=NAME_PATTERN)
+    from_fields: tuple[str, ...] = Field(default=(), max_length=16)
+    to_fields: tuple[str, ...] = Field(default=(), max_length=16)
+    dimensions: tuple[str, ...] = Field(default=(), max_length=64)
+    measures: tuple[LinkedMeasure, ...] = Field(default=(), max_length=64)
+
+
 class LinkedQuery(BaseModel):
     """The resolved semantic request: what the query loop will plan.
 
-    It names only semantic objects -- entity, dimensions, measures, filters,
-    time range, grouping, ordering and a limit -- and carries no physical name.
+    It names only semantic objects -- entity, joins, dimensions, measures,
+    filters, time range, grouping, ordering and a limit -- and carries no
+    physical name.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -210,6 +253,7 @@ class LinkedQuery(BaseModel):
     entity: str = Field(min_length=1, max_length=200, pattern=NAME_PATTERN)
     dimensions: tuple[str, ...] = Field(default=(), max_length=64)
     measures: tuple[LinkedMeasure, ...] = Field(default=(), max_length=64)
+    joins: tuple[LinkedJoin, ...] = Field(default=(), max_length=16)
     filters: tuple[LinkedFilter, ...] = Field(default=(), max_length=32)
     time_range: TimeRange | None = None
     group_by: tuple[str, ...] = Field(default=(), max_length=32)
@@ -220,9 +264,13 @@ class LinkedQuery(BaseModel):
 
     @model_validator(mode="after")
     def validate_projection(self) -> LinkedQuery:
-        if not self.dimensions and not self.measures:
+        names = list(self.dimensions)
+        names.extend(measure.name for measure in self.measures)
+        for join in self.joins:
+            names.extend(f"{join.alias}.{name}" for name in join.dimensions)
+            names.extend(f"{join.alias}.{measure.name}" for measure in join.measures)
+        if not names:
             raise ValueError("a linked query projects at least one dimension or measure")
-        names = self.dimensions + tuple(measure.name for measure in self.measures)
         if len(set(names)) != len(names):
             raise ValueError("a field is projected once")
         return self
@@ -382,9 +430,11 @@ __all__ = [
     "DraftAssessment",
     "DraftField",
     "DraftFilter",
+    "DraftJoin",
     "FieldOrder",
     "HAVING_OPERATORS",
     "LinkedFilter",
+    "LinkedJoin",
     "LinkedMeasure",
     "LinkedQuery",
     "QueryDraft",

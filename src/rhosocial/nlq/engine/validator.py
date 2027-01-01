@@ -72,7 +72,11 @@ class PlanValidator:
                 issues.append(
                     PlanIssue(
                         path=reference.slot,
-                        message="the field is mapped to an object this database does not have",
+                        message=(
+                            "the join key is mapped to an object this database does not have"
+                            if reference.slot.startswith("joins")
+                            else "the field is mapped to an object this database does not have"
+                        ),
                     )
                 )
                 continue
@@ -80,7 +84,11 @@ class PlanValidator:
                 issues.append(
                     PlanIssue(
                         path=reference.slot,
-                        message="the field is mapped to a column this database does not have",
+                        message=(
+                            "the join key is mapped to a column this database does not have"
+                            if reference.slot.startswith("joins")
+                            else "the field is mapped to a column this database does not have"
+                        ),
                     )
                 )
         return tuple(issues)

@@ -1,4 +1,4 @@
-# tests/test_benchmark.py
+﻿# tests/test_benchmark.py
 
 """Benchmark harness: dataset integrity, normalization, judging, reports, CLI.
 
@@ -67,8 +67,9 @@ def one_case_dataset(case_id: str = "customer-names") -> BenchmarkDataset:
 
 #: The draft that answers each case the feature vocabulary can express.
 #:
-#: A case that needs a join has no draft: the semantic draft names one entity,
-#: so those cases are not answerable in this slice and score as unsupported.
+#: The dataset declares its relations, so the inner-join cases are answerable.
+#: ``customers-without-orders`` needs an outer join, which the draft vocabulary
+#: does not express yet: its fallback draft answers without the filter.
 FEATURE_ANSWERS: dict[str, dict[str, Any]] = {
     "customer-names": {
         "entity": "customers",
@@ -108,6 +109,37 @@ FEATURE_ANSWERS: dict[str, dict[str, Any]] = {
         "fields": [{"name": "category"}, {"name": "price", "aggregation": "avg"}],
         "group_by": ["category"],
         "order_by": [{"field": "category", "direction": "asc"}],
+    },
+    "orders-per-customer": {
+        "entity": "orders",
+        "fields": [{"name": "id", "aggregation": "count"}],
+        "joins": [{"relation": "customer", "fields": [{"name": "name"}]}],
+        "group_by": ["customers.name"],
+        "order_by": [
+            {"field": "id", "direction": "desc"},
+            {"field": "customers.name", "direction": "asc"},
+        ],
+    },
+    "orders-per-city": {
+        "entity": "orders",
+        "fields": [{"name": "id", "aggregation": "count"}],
+        "joins": [{"relation": "customer", "fields": [{"name": "city"}]}],
+        "group_by": ["customers.city"],
+        "order_by": [
+            {"field": "id", "direction": "desc"},
+            {"field": "customers.city", "direction": "asc"},
+        ],
+    },
+    "qty-per-expensive-product": {
+        "entity": "order_items",
+        "fields": [{"name": "quantity", "aggregation": "sum"}],
+        "joins": [{"relation": "product", "fields": [{"name": "name"}]}],
+        "filters": [{"field": "products.price", "operator": "gt", "value": 10}],
+        "group_by": ["products.name"],
+        "order_by": [
+            {"field": "quantity", "direction": "desc"},
+            {"field": "products.name", "direction": "asc"},
+        ],
     },
     "status-summary": {
         "entity": "orders",
@@ -606,8 +638,8 @@ def test_cli_run_writes_both_renderings(tmp_path: Path, monkeypatch: pytest.Monk
     assert code == 0
     record = JsonRecord.load((out / "experiment.json").read_text(encoding="utf-8"))
     assert len(record.outcomes) == 12
-    # One entity per request is this slice's limit: the four cases that need a
-    # join have no expressible draft, and their wrong answer is recorded as such.
+    # The outer-join case has no draft in this vocabulary; the three inner-join
+    # cases are answered by the join-capable drafts above.
     assert sum(1 for result in record.outcomes if result.execution_accuracy) == len(FEATURE_ANSWERS)
     assert (out / "report.md").read_text(encoding="utf-8").startswith("# NLQ benchmark report")
 

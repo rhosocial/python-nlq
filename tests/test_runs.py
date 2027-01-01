@@ -15,7 +15,9 @@ from __future__ import annotations
 
 import asyncio
 import json
+import sqlite3
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any
 from uuid import UUID
 
@@ -363,6 +365,160 @@ async def test_a_rendered_preview_is_the_dialect_text_of_the_expression(
     assert main.sql.startswith("SELECT ")
     assert main.dialect == "SQLite"
     assert result.sql_preview.support == ()
+
+
+async def test_a_rendered_preview_reflects_the_extended_scalar_shape(
+    target_database: str,
+    store: AsyncNlqRunStore,
+) -> None:
+    runs = service(target_database, store)
+    request = dry_run_request(
+        sql_mode="rendered",
+        features=features(
+            fields=[
+                {"name": "status"},
+                {"name": "id", "aggregation": "count_distinct"},
+            ],
+            filters=[{"field": "status", "operator": "not_in", "value": ["cancelled"]}],
+            group_by=["status"],
+            having=[{"field": "id", "operator": "gt", "value": 0}],
+            distinct=True,
+        ),
+    )
+    result = await runs.dry_run(request, PRINCIPAL)
+    assert result.state == "ready"
+    assert result.sql_preview is not None
+    sql = result.sql_preview.statements[0].sql
+    assert sql.startswith("SELECT DISTINCT ")
+    assert 'COUNT(DISTINCT "orders"."id") AS "id"' in sql
+    assert 'NOT ("orders"."status" IN (?))' in sql
+    assert 'HAVING COUNT(DISTINCT "orders"."id") > ?' in sql
+    assert "cancelled" not in sql
+
+
+def related_catalog() -> SemanticCatalog:
+    """The test catalog plus one order -> customer relation and entity."""
+    return SemanticCatalog.model_validate(
+        {
+            "connection_id": 1,
+            "version": 1,
+            "state": "active",
+            "entities": [
+                {
+                    "name": "order",
+                    "label": "Order",
+                    "fields": [
+                        {
+                            "name": "status",
+                            "label": "Status",
+                            "physical": {"table": "orders", "column": "status"},
+                        },
+                        {
+                            "name": "id",
+                            "label": "Id",
+                            "value_type": "integer",
+                            "physical": {"table": "orders", "column": "id"},
+                        },
+                        {
+                            "name": "customer_id",
+                            "label": "Customer id",
+                            "value_type": "integer",
+                            "physical": {"table": "orders", "column": "customer_id"},
+                        },
+                    ],
+                    "relations": [
+                        {
+                            "name": "customer",
+                            "from_entity": "order",
+                            "to_entity": "customer",
+                            "cardinality": "many_to_one",
+                            "from_fields": ["customer_id"],
+                            "to_fields": ["id"],
+                        }
+                    ],
+                },
+                {
+                    "name": "customer",
+                    "label": "Customer",
+                    "fields": [
+                        {
+                            "name": "id",
+                            "label": "Id",
+                            "value_type": "integer",
+                            "physical": {"table": "customers", "column": "id"},
+                        },
+                        {
+                            "name": "name",
+                            "label": "Name",
+                            "physical": {"table": "customers", "column": "name"},
+                        },
+                    ],
+                },
+            ],
+        }
+    )
+
+
+def joined_database(path: Path) -> str:
+    connection = sqlite3.connect(path)
+    try:
+        connection.executescript("""
+            CREATE TABLE customers (id INTEGER PRIMARY KEY, name TEXT NOT NULL);
+            CREATE TABLE orders (
+                id INTEGER PRIMARY KEY,
+                customer_id INTEGER NOT NULL,
+                status TEXT
+            );
+            INSERT INTO customers (id, name) VALUES (1, 'alice');
+            INSERT INTO orders (id, customer_id, status) VALUES (1, 1, 'paid');
+            """)
+        connection.commit()
+    finally:
+        connection.close()
+    return str(path)
+
+
+async def test_a_join_dry_run_previews_the_join_and_reports_ambiguity(
+    tmp_path: Path,
+    store: AsyncNlqRunStore,
+) -> None:
+    database = joined_database(tmp_path / "joined.db")
+    catalog = related_catalog()
+    runs = service(
+        database,
+        store,
+        snapshots={VERSION: catalog, LATER: catalog},
+        provider=FakeSourceProvider(database=database),
+    )
+    ready = await runs.dry_run(
+        dry_run_request(
+            sql_mode="rendered",
+            features=features(
+                fields=[{"name": "status"}],
+                joins=[{"relation": "customer", "fields": [{"name": "name"}]}],
+                limit=5,
+            ),
+        ),
+        PRINCIPAL,
+    )
+    assert ready.state == "ready"
+    assert ready.sql_preview is not None
+    sql = ready.sql_preview.statements[0].sql
+    assert 'FROM "orders" AS "order" INNER JOIN "customers" AS "customer"' in sql
+    assert '"customer"."name" AS "customer.name"' in sql
+    ambiguous = await runs.dry_run(
+        dry_run_request(
+            features=features(
+                fields=[{"name": "status"}],
+                joins=[{"relation": "customer", "fields": [{"name": "name"}]}],
+                filters=[{"field": "id", "operator": "eq", "value": 1}],
+            )
+        ),
+        PRINCIPAL,
+    )
+    assert ambiguous.state == "needs_input"
+    assert ambiguous.diagnostics[0].code == "ambiguous_field"
+    assert ambiguous.diagnostics[0].candidates == ("order.id", "customer.id")
 
 
 async def test_an_unknown_field_is_a_diagnostic_without_a_plan(

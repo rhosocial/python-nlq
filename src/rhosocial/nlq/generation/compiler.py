@@ -44,6 +44,8 @@ from rhosocial.activerecord.backend.expression import (
     GroupByHavingClause,
     InPredicate,
     IsNullPredicate,
+    JoinClause,
+    JoinType,
     LikeOperator,
     LikePredicate,
     LimitOffsetClause,
@@ -72,9 +74,10 @@ from rhosocial.activerecord.backend.expression.types import (
     TimestampType,
 )
 
-from ..contracts.clarification import HAVING_OPERATORS, LinkedFilter, LinkedQuery
+from ..contracts.clarification import HAVING_OPERATORS, LinkedQuery
 from ..contracts.plan import ExpressionPlan, FilterValue, PlanReference, Scalar
 from ..contracts.schema import SchemaSnapshot
+from ..contracts.scope import EntityScope, ScopeMember
 from ..contracts.semantics import SemanticCatalog, SemanticEntity, SemanticField
 from ..engine.errors import UnsupportedPlanFeatureError
 from ..engine.validator import PlanInvalidError, PlanIssue
@@ -205,17 +208,20 @@ class PlanCompiler:
                     ),
                 )
             )
-        projection = self.projection(linked, entity, issues)
-        references = list(self.projection_references(linked, entity))
-        condition = self.condition(linked, entity, references, issues)
-        grouping = self.grouping(linked, entity, references, issues)
-        ordering = self.ordering(linked, entity, references, issues)
+        scope = self.build_scope(linked, entity, issues)
+        projection = self.projection(linked, scope, issues)
+        references = list(self.projection_references(linked, scope, issues))
+        self.join_references(linked, scope, references, issues)
+        condition = self.condition(linked, scope, references, issues)
+        grouping = self.grouping(linked, scope, references, issues)
+        ordering = self.ordering(linked, scope, references, issues)
         if issues:
             raise PlanInvalidError(tuple(issues))
         row_limit, may_truncate = self.row_cap(linked.limit)
         statement = self.statement(
             linked,
             entity,
+            scope,
             projection=projection,
             condition=condition,
             grouping=grouping,
@@ -242,48 +248,199 @@ class PlanCompiler:
 
         Semantic names are what a caller sees and what an ordering term may
         refer to, so a projected column carries its semantic name as its alias
-        rather than its physical one.
+        rather than its physical one. A joined entity's field is qualified by
+        its join alias so two entities may project the same field name.
         """
-        return list(linked.dimensions) + [measure.name for measure in linked.measures]
+        names = list(linked.dimensions)
+        for join in linked.joins:
+            names.extend(f"{join.alias}.{name}" for name in join.dimensions)
+        names.extend(measure.name for measure in linked.measures)
+        for join in linked.joins:
+            names.extend(f"{join.alias}.{measure.name}" for measure in join.measures)
+        return names
 
-    def projection(
+    def build_scope(
         self,
         linked: LinkedQuery,
         entity: SemanticEntity,
         issues: list[PlanIssue],
-    ) -> list[BaseExpression]:
-        """Every projected column, with the aggregation the request asked for."""
-        expressions: list[BaseExpression] = []
-        for index, name in enumerate(linked.dimensions):
-            field = self.require_field(entity, name, f"fields[{index}]", issues)
-            if field is None:
-                continue
-            expressions.append(self.field_column(field).as_(field.name))
-        offset = len(linked.dimensions)
-        for index, measure in enumerate(linked.measures):
-            field = self.require_field(entity, measure.name, f"fields[{offset + index}]", issues)
-            if field is None:
-                continue
-            if measure.aggregation in self.NUMERIC_ONLY and field.value_type not in {
-                "integer",
-                "decimal",
-            }:
+    ) -> EntityScope:
+        """The base entity plus every joined entity, keyed by its alias."""
+        scope = EntityScope.of(entity)
+        for index, join in enumerate(linked.joins):
+            target = self.catalog.entity(join.to_entity)
+            if target is None:
                 issues.append(
                     PlanIssue(
-                        path=f"fields[{offset + index}]",
-                        message=(
-                            f"aggregate {measure.aggregation!r} needs a numeric field, "
-                            f"{field.name!r} is {field.value_type}"
-                        ),
+                        path=f"joins[{index}]",
+                        message=f"the catalog version has no entity {join.to_entity!r}",
                     )
                 )
                 continue
+            if scope.member(join.alias) is not None:
+                issues.append(
+                    PlanIssue(
+                        path=f"joins[{index}].alias",
+                        message=f"the join alias {join.alias!r} is already in scope",
+                    )
+                )
+                continue
+            scope = scope.add(join.alias, target)
+        return scope
+
+    def join_references(
+        self,
+        linked: LinkedQuery,
+        scope: EntityScope,
+        references: list[PlanReference],
+        issues: list[PlanIssue],
+    ) -> None:
+        """Check every join's key pairs against the catalog and the snapshot."""
+        for index, join in enumerate(linked.joins):
+            from_member = scope.member(join.from_alias)
+            to_member = scope.member(join.alias)
+            if from_member is None or to_member is None:
+                issues.append(
+                    PlanIssue(
+                        path=f"joins[{index}]",
+                        message="the join does not connect two entities in scope",
+                    )
+                )
+                continue
+            if (
+                not join.from_fields
+                or not join.to_fields
+                or len(join.from_fields) != len(join.to_fields)
+            ):
+                issues.append(
+                    PlanIssue(
+                        path=f"joins[{index}]",
+                        message="the relation declares no complete join key pair",
+                    )
+                )
+                continue
+            for from_name, to_name in zip(join.from_fields, join.to_fields, strict=True):
+                from_field = from_member.entity.field(from_name)
+                to_field = to_member.entity.field(to_name)
+                if from_field is None or to_field is None:
+                    issues.append(
+                        PlanIssue(
+                            path=f"joins[{index}]",
+                            message="the join key field is not on its entity",
+                        )
+                    )
+                    continue
+                if not self.mapped(from_field) or not self.mapped(to_field):
+                    issues.append(
+                        PlanIssue(
+                            path=f"joins[{index}]",
+                            message=(
+                                "the join key is mapped to an object this database does not have"
+                            ),
+                        )
+                    )
+                    continue
+                references.append(self.reference(from_field, f"joins[{index}].key"))
+                references.append(self.reference(to_field, f"joins[{index}].key"))
+
+    def join_member(
+        self,
+        scope: EntityScope,
+        alias: str,
+        path: str,
+        issues: list[PlanIssue],
+    ) -> ScopeMember | None:
+        """The scope binding a join declares, or one named issue."""
+        member = scope.member(alias)
+        if member is None:
+            issues.append(PlanIssue(path=path, message=f"the join alias {alias!r} is not in scope"))
+        return member
+
+    def projection(
+        self,
+        linked: LinkedQuery,
+        scope: EntityScope,
+        issues: list[PlanIssue],
+    ) -> list[BaseExpression]:
+        """Every projected column, with the aggregation the request asked for."""
+        expressions: list[BaseExpression] = []
+        base = scope.base
+        for index, name in enumerate(linked.dimensions):
+            field = self.require_field(base.entity, name, f"fields[{index}]", issues)
+            if field is None:
+                continue
+            expressions.append(self.column_for(linked, base, field).as_(field.name))
+        for join_index, join in enumerate(linked.joins):
+            member = self.join_member(scope, join.alias, f"joins[{join_index}]", issues)
+            if member is None:
+                continue
+            for index, name in enumerate(join.dimensions):
+                path = f"joins[{join_index}].fields[{index}]"
+                field = self.require_field(member.entity, name, path, issues)
+                if field is None:
+                    continue
+                output = f"{join.alias}.{field.name}"
+                expressions.append(self.column_for(linked, member, field).as_(output))
+        offset = len(linked.dimensions)
+        for index, measure in enumerate(linked.measures):
+            path = f"fields[{offset + index}]"
+            field = self.require_field(base.entity, measure.name, path, issues)
+            if field is None:
+                continue
+            if not self.aggregate_admissible(measure.aggregation, field, path, issues):
+                continue
             expressions.append(
                 self.aggregate_expression(
-                    measure.aggregation, self.field_column(field), alias=field.name
+                    measure.aggregation,
+                    self.column_for(linked, base, field),
+                    alias=field.name,
                 )
             )
+        for join_index, join in enumerate(linked.joins):
+            member = scope.member(join.alias)
+            if member is None:
+                continue
+            offset = len(join.dimensions)
+            for index, measure in enumerate(join.measures):
+                path = f"joins[{join_index}].fields[{offset + index}]"
+                field = self.require_field(member.entity, measure.name, path, issues)
+                if field is None:
+                    continue
+                if not self.aggregate_admissible(measure.aggregation, field, path, issues):
+                    continue
+                output = f"{join.alias}.{measure.name}"
+                expressions.append(
+                    self.aggregate_expression(
+                        measure.aggregation,
+                        self.column_for(linked, member, field),
+                        alias=output,
+                    )
+                )
         return expressions
+
+    def aggregate_admissible(
+        self,
+        aggregation: str,
+        field: SemanticField,
+        path: str,
+        issues: list[PlanIssue],
+    ) -> bool:
+        """Whether the aggregate is legal over the field's value type."""
+        if aggregation in self.NUMERIC_ONLY and field.value_type not in {
+            "integer",
+            "decimal",
+        }:
+            issues.append(
+                PlanIssue(
+                    path=path,
+                    message=(
+                        f"aggregate {aggregation!r} needs a numeric field, "
+                        f"{field.name!r} is {field.value_type}"
+                    ),
+                )
+            )
+            return False
+        return True
 
     def aggregate_expression(
         self,
@@ -307,66 +464,122 @@ class PlanCompiler:
     def projection_references(
         self,
         linked: LinkedQuery,
-        entity: SemanticEntity,
+        scope: EntityScope,
+        issues: list[PlanIssue],
     ) -> list[PlanReference]:
         """The physical column behind each projected field."""
         references: list[PlanReference] = []
-        names = self.output_names(linked)
-        for index, name in enumerate(names):
-            field = entity.field(name)
+        base = scope.base
+        for index, name in enumerate(linked.dimensions):
+            field = base.entity.field(name)
             if field is not None:
                 references.append(self.reference(field, f"fields[{index}]"))
+        offset = len(linked.dimensions)
+        for index, measure in enumerate(linked.measures):
+            field = base.entity.field(measure.name)
+            if field is not None:
+                references.append(self.reference(field, f"fields[{offset + index}]"))
+        for join_index, join in enumerate(linked.joins):
+            member = scope.member(join.alias)
+            if member is None:
+                continue
+            for index, name in enumerate(join.dimensions):
+                field = member.entity.field(name)
+                if field is not None:
+                    references.append(self.reference(field, f"joins[{join_index}].fields[{index}]"))
+            offset = len(join.dimensions)
+            for index, measure in enumerate(join.measures):
+                field = member.entity.field(measure.name)
+                if field is not None:
+                    references.append(
+                        self.reference(field, f"joins[{join_index}].fields[{offset + index}]")
+                    )
         return references
 
     # ---- filters ------------------------------------------------------------
 
+    def resolve_field(
+        self,
+        scope: EntityScope,
+        reference: str,
+        path: str,
+        issues: list[PlanIssue],
+    ) -> tuple[ScopeMember, SemanticField] | None:
+        """Resolve one semantic field reference against the whole scope."""
+        resolution = scope.resolve(reference)
+        if resolution.found and resolution.field is not None:
+            member = scope.member(resolution.alias)
+            if member is not None:
+                return member, resolution.field
+        if resolution.ambiguous:
+            issues.append(
+                PlanIssue(
+                    path=path,
+                    message=(
+                        f"field {reference!r} is ambiguous across entities; candidates: "
+                        f"{', '.join(resolution.candidates)}"
+                    ),
+                )
+            )
+            return None
+        candidates = ", ".join(resolution.candidates) or "none"
+        issues.append(
+            PlanIssue(
+                path=path,
+                message=(
+                    f"the catalog version has no field {reference!r} in scope; "
+                    f"candidates: {candidates}"
+                ),
+            )
+        )
+        return None
+
     def condition(
         self,
         linked: LinkedQuery,
-        entity: SemanticEntity,
+        scope: EntityScope,
         references: list[PlanReference],
         issues: list[PlanIssue],
     ) -> SQLPredicate | None:
         """Every filter and the time range, combined with ``AND``."""
         predicates: list[SQLPredicate] = []
         for index, entry in enumerate(linked.filters):
-            field = self.require_field(entity, entry.field, f"filters[{index}]", issues)
-            if field is None:
+            path = f"filters[{index}]"
+            resolved = self.resolve_field(scope, entry.field, path, issues)
+            if resolved is None:
                 continue
-            predicate = self.filter_predicate(entity, field, entry, f"filters[{index}]", issues)
+            member, field = resolved
+            predicate = self.operator_predicate(
+                member.entity,
+                field,
+                self.column_for(linked, member, field),
+                entry.operator,
+                entry.value,
+                path,
+                issues,
+            )
             if predicate is not None:
-                references.append(self.reference(field, f"filters[{index}]"))
+                references.append(self.reference(field, path))
                 predicates.append(predicate)
         time_range = linked.time_range
         if time_range is not None:
-            field = self.require_field(entity, time_range.field, "time_range", issues)
-            if field is not None:
+            resolved = self.resolve_field(scope, time_range.field, "time_range", issues)
+            if resolved is not None:
+                member, field = resolved
                 references.append(self.reference(field, "time_range"))
-                predicates.extend(self.range_predicates(field, time_range, issues))
+                predicates.extend(
+                    self.range_predicates(
+                        field,
+                        self.column_for(linked, member, field),
+                        time_range,
+                        issues,
+                    )
+                )
         if not predicates:
             return None
         if len(predicates) == 1:
             return predicates[0]
         return LogicalPredicate(self.dialect, "AND", *predicates)
-
-    def filter_predicate(
-        self,
-        entity: SemanticEntity,
-        field: SemanticField,
-        entry: LinkedFilter,
-        path: str,
-        issues: list[PlanIssue],
-    ) -> SQLPredicate | None:
-        """One filter as the predicate of its operator."""
-        return self.operator_predicate(
-            entity,
-            field,
-            self.field_column(field),
-            entry.operator,
-            entry.value,
-            path,
-            issues,
-        )
 
     def operator_predicate(
         self,
@@ -436,6 +649,7 @@ class PlanCompiler:
     def range_predicates(
         self,
         field: SemanticField,
+        column: BaseExpression,
         time_range: Any,
         issues: list[PlanIssue],
     ) -> list[SQLPredicate]:
@@ -448,7 +662,6 @@ class PlanCompiler:
                 )
             )
             return []
-        column = self.field_column(field)
         predicates: list[SQLPredicate] = []
         if time_range.start is not None:
             predicates.append(
@@ -552,48 +765,49 @@ class PlanCompiler:
     def grouping(
         self,
         linked: LinkedQuery,
-        entity: SemanticEntity,
+        scope: EntityScope,
         references: list[PlanReference],
         issues: list[PlanIssue],
     ) -> GroupByHavingClause | None:
         """Group by the projected dimensions and filter groups with HAVING."""
-        if not linked.measures and not linked.having:
+        aggregated = bool(linked.measures) or any(join.measures for join in linked.joins)
+        if not aggregated and not linked.having:
             if linked.group_by:
                 issues.append(PlanIssue(path="group_by", message="group_by requires an aggregate"))
             return None
-        if not linked.measures and linked.group_by:
+        if not aggregated and linked.group_by:
             issues.append(PlanIssue(path="group_by", message="group_by requires an aggregate"))
             return None
         names = list(linked.dimensions)
+        for join in linked.joins:
+            names.extend(f"{join.alias}.{name}" for name in join.dimensions)
         names.extend(name for name in linked.group_by if name not in names)
         grouped: list[BaseExpression] = []
-        grouped_fields: list[tuple[SemanticField, str]] = []
+        grouped_fields: list[SemanticField] = []
+        seen: set[str] = set()
         for name in names:
-            field = entity.field(name)
-            if field is None:
-                if name in linked.group_by:
-                    issues.append(
-                        PlanIssue(
-                            path=f"group_by[{linked.group_by.index(name)}]",
-                            message=f"the catalog version has no field {name!r}",
-                        )
-                    )
+            path = (
+                f"group_by[{linked.group_by.index(name)}]" if name in linked.group_by else "fields"
+            )
+            resolved = self.resolve_field(scope, name, path, issues)
+            if resolved is None:
                 continue
+            member, field = resolved
             if not self.mapped(field):
                 issues.append(
                     PlanIssue(
-                        path=(
-                            f"group_by[{linked.group_by.index(name)}]"
-                            if name in linked.group_by
-                            else "fields"
-                        ),
+                        path=path,
                         message="the field is mapped to an object this database does not have",
                     )
                 )
                 continue
-            grouped.append(self.field_column(field))
-            grouped_fields.append((field, name))
-        having = self.having_condition(linked, entity, references, issues)
+            key = f"{member.alias}.{field.name}"
+            if key in seen:
+                continue
+            seen.add(key)
+            grouped.append(self.column_for(linked, member, field))
+            grouped_fields.append(field)
+        having = self.having_condition(linked, scope, references, issues)
         if having is not None and not grouped:
             issues.append(
                 PlanIssue(
@@ -607,30 +821,29 @@ class PlanCompiler:
             return None
         if not grouped and having is None:
             return None
-        references.extend(self.reference(field, "group_by") for field, _ in grouped_fields)
+        references.extend(self.reference(field, "group_by") for field in grouped_fields)
         return GroupByHavingClause(self.dialect, group_by=grouped, having=having)
 
     def having_condition(
         self,
         linked: LinkedQuery,
-        entity: SemanticEntity,
+        scope: EntityScope,
         references: list[PlanReference],
         issues: list[PlanIssue],
     ) -> SQLPredicate | None:
         """Every HAVING predicate, each over the aggregate it names."""
         predicates: list[SQLPredicate] = []
-        measures = {measure.name: measure for measure in linked.measures}
+        base_measures = {measure.name: measure for measure in linked.measures}
+        join_measures = {
+            join.alias: {measure.name: measure for measure in join.measures}
+            for join in linked.joins
+        }
         for index, entry in enumerate(linked.having):
             path = f"having[{index}]"
-            field = entity.field(entry.field)
-            if field is None:
-                issues.append(
-                    PlanIssue(
-                        path=path,
-                        message=f"the catalog version has no field {entry.field!r}",
-                    )
-                )
+            resolved = self.resolve_field(scope, entry.field, path, issues)
+            if resolved is None:
                 continue
+            member, field = resolved
             if entry.operator not in HAVING_OPERATORS:
                 issues.append(
                     PlanIssue(
@@ -642,7 +855,10 @@ class PlanCompiler:
                     )
                 )
                 continue
-            measure = measures.get(entry.field)
+            if member.base:
+                measure = base_measures.get(field.name)
+            else:
+                measure = join_measures.get(member.alias, {}).get(field.name)
             if measure is None:
                 issues.append(
                     PlanIssue(
@@ -659,9 +875,11 @@ class PlanCompiler:
                     )
                 )
                 continue
-            aggregate = self.aggregate_expression(measure.aggregation, self.field_column(field))
+            aggregate = self.aggregate_expression(
+                measure.aggregation, self.column_for(linked, member, field)
+            )
             predicate = self.operator_predicate(
-                entity,
+                member.entity,
                 field,
                 aggregate,
                 entry.operator,
@@ -682,7 +900,7 @@ class PlanCompiler:
     def ordering(
         self,
         linked: LinkedQuery,
-        entity: SemanticEntity,
+        scope: EntityScope,
         references: list[PlanReference],
         issues: list[PlanIssue],
     ) -> OrderByClause | None:
@@ -692,20 +910,16 @@ class PlanCompiler:
         projected = set(self.output_names(linked))
         terms: list[tuple[BaseExpression, str]] = []
         for index, entry in enumerate(linked.order_by):
-            field = entity.field(entry.field)
-            if field is None:
-                issues.append(
-                    PlanIssue(
-                        path=f"order_by[{index}]",
-                        message=f"the catalog version has no field {entry.field!r}",
-                    )
-                )
-                continue
+            path = f"order_by[{index}]"
             if entry.field in projected:
-                operand: BaseExpression = Column(self.dialect, entry.field)
-            else:
-                operand = self.field_column(field)
-                references.append(self.reference(field, f"order_by[{index}]"))
+                terms.append((Column(self.dialect, entry.field), entry.direction))
+                continue
+            resolved = self.resolve_field(scope, entry.field, path, issues)
+            if resolved is None:
+                continue
+            member, field = resolved
+            operand = self.column_for(linked, member, field)
+            references.append(self.reference(field, path))
             terms.append((operand, entry.direction))
         if not terms:
             return None
@@ -723,10 +937,69 @@ class PlanCompiler:
         row_limit = min(limit, self._max_rows)
         return row_limit, limit > row_limit
 
+    def from_source(
+        self,
+        linked: LinkedQuery,
+        entity: SemanticEntity,
+        scope: EntityScope,
+    ) -> NamedRelationRef | JoinClause:
+        """The base relation, joined to every entity the request traverses."""
+        if not linked.joins:
+            return self.relation(entity)
+        source: NamedRelationRef | JoinClause = NamedRelationRef(
+            self.dialect,
+            Table(self.dialect, self.table_of(entity), schema_name=self._layout.schema),
+            alias=scope.base.alias,
+        )
+        for join in linked.joins:
+            from_member = scope.member(join.from_alias)
+            to_member = scope.member(join.alias)
+            if from_member is None or to_member is None:
+                continue
+            conditions: list[SQLPredicate] = []
+            for from_name, to_name in zip(join.from_fields, join.to_fields, strict=True):
+                from_field = from_member.entity.field(from_name)
+                to_field = to_member.entity.field(to_name)
+                if from_field is None or to_field is None:
+                    continue
+                conditions.append(
+                    ComparisonPredicate(
+                        self.dialect,
+                        ComparisonOperator.EQ,
+                        self.column_for(linked, from_member, from_field),
+                        self.column_for(linked, to_member, to_field),
+                    )
+                )
+            if not conditions:
+                continue
+            condition = (
+                conditions[0]
+                if len(conditions) == 1
+                else LogicalPredicate(self.dialect, "AND", *conditions)
+            )
+            right = NamedRelationRef(
+                self.dialect,
+                Table(
+                    self.dialect,
+                    self.table_of(to_member.entity),
+                    schema_name=self._layout.schema,
+                ),
+                alias=join.alias,
+            )
+            source = JoinClause(
+                self.dialect,
+                left_table=source,
+                right_table=right,
+                join_type=JoinType.INNER,
+                condition=condition,
+            )
+        return source
+
     def statement(
         self,
         linked: LinkedQuery,
         entity: SemanticEntity,
+        scope: EntityScope,
         *,
         projection: list[BaseExpression],
         condition: SQLPredicate | None,
@@ -738,7 +1011,7 @@ class PlanCompiler:
         return QueryStatement(
             self.dialect,
             select=projection,
-            from_=self.relation(entity),
+            from_=self.from_source(linked, entity, scope),
             where=WhereClause(self.dialect, condition=condition) if condition is not None else None,
             group_by_having=grouping,
             order_by=ordering,
@@ -748,20 +1021,34 @@ class PlanCompiler:
 
     # ---- expression pieces --------------------------------------------------
 
-    def field_column(self, field: SemanticField) -> BaseExpression:
+    def column_for(
+        self,
+        linked: LinkedQuery,
+        member: ScopeMember,
+        field: SemanticField,
+    ) -> BaseExpression:
+        """One field as a column: alias-qualified when the query joins."""
+        return self.field_column(field, alias=member.alias if linked.joins else None)
+
+    def field_column(self, field: SemanticField, *, alias: str | None = None) -> BaseExpression:
         """One semantic field as a quoted column of the dialect.
 
         A layout that declares a read cast for the physical column answers a
         cast node instead of the bare column, so a ``text`` column the import
         typed conservatively is aggregated, filtered and compared as the type
-        the field says it holds -- without rewriting a stored row.
+        the field says it holds -- without rewriting a stored row. When the
+        query joins, the column is qualified by the entity's alias instead of
+        its physical table name.
         """
-        column = Column(
-            self.dialect,
-            field.physical.column,
-            table=field.physical.table,
-            schema_name=self._layout.schema,
-        )
+        if alias is not None:
+            column = Column(self.dialect, field.physical.column, table=alias)
+        else:
+            column = Column(
+                self.dialect,
+                field.physical.column,
+                table=field.physical.table,
+                schema_name=self._layout.schema,
+            )
         cast = self._layout.cast_of(field.physical.table, field.physical.column)
         if cast is None:
             return column

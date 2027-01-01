@@ -65,6 +65,15 @@ class DraftPromptBuilder:
      "aggregation": null | "count" | "sum" | "avg" | "min" | "max"
                     | "count_distinct"}
   ],
+  "joins": [
+    {"relation": "<semantic relation>",
+     "alias": null | "<alias>",
+     "fields": [
+       {"name": "<semantic field of the joined entity>",
+        "aggregation": null | "count" | "sum" | "avg" | "min" | "max"
+                       | "count_distinct"}
+     ]}
+  ],
   "filters": [
     {"field": "<semantic field>",
      "operator": "eq" | "ne" | "lt" | "le" | "gt" | "ge" | "in" | "not_in"
@@ -98,6 +107,9 @@ Rules:
 - A draft is allowed to be partial: omit (or null) every slot the question does
   not state. Do not guess a value the question does not give.
 - Leave "entity" out only when the question names no entity at all.
+- Join through the relations the catalog lists for an entity; a joined field is
+  selected in that join's "fields". Refer to a field that several entities share
+  with "alias.field"; an unqualified shared name is ambiguous.
 - An aggregation is only meaningful on a measure; leave it null for a dimension,
   except "count_distinct", which any field may take.
 - A filter operator must be one the field allows; "in", "not_in" and "between"
@@ -136,6 +148,12 @@ Rules:
                 lines.append(
                     f"  - {field.name} ({field.kind}, {field.value_type}; "
                     f"operators: {operators}{labels}{unit})"
+                )
+            for relation in entity.relations:
+                lines.append(
+                    f"  -> relation {relation.name} to {relation.to_entity} "
+                    f"({relation.cardinality}; on {', '.join(relation.from_fields)} = "
+                    f"{', '.join(relation.to_fields)})"
                 )
         return "\n".join(lines)
 

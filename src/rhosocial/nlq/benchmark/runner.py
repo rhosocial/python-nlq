@@ -18,9 +18,10 @@ pieces are around it:
   usage, cost and bindings of every served call;
 * the gold statement runs through the read-only reference connection, never
   through the plan executor;
-* :mod:`rhosocial.nlq.benchmark.semantics` derives the dataset's own catalog and
-  links one draft to one entity, because a dataset owns its schema and there is
-  no deployed catalog to link against.
+* :mod:`rhosocial.nlq.benchmark.semantics` derives the dataset's own catalog
+  (with the relations the dataset declares) and links the draft against it,
+  because a dataset owns its schema and there is no deployed catalog to link
+  against.
 
 A case that exceeds its wall-clock budget is recorded as a timeout with no
 accuracy: a late answer is not an answer within the budget, the same rule the
@@ -303,7 +304,7 @@ class BenchmarkRunner:
             seed=self._seed if "seed" in supported else None,
             deadline_ms=self._deadline_ms,
         )
-        catalog = DatasetCatalog.of(schema)
+        catalog = DatasetCatalog.of(schema, dataset.relations)
         parser = DraftParser(
             ModelConversation(
                 metered,

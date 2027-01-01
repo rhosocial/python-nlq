@@ -18,6 +18,13 @@ import pytest
 from pydantic import ValidationError
 
 from rhosocial.nlq.contracts.errors import SemanticCatalogNotFoundError
+from rhosocial.nlq.contracts.semantics import (
+    PhysicalMapping,
+    SemanticCatalog,
+    SemanticEntity,
+    SemanticField,
+    SemanticRelation,
+)
 from rhosocial.nlq.integrations.json_catalog import CatalogDocument, JsonCatalogProvider
 from rhosocial.nlq.integrations.taco import TacoCatalog
 
@@ -79,6 +86,70 @@ def test_an_environment_variable_names_the_file(tmp_path: Path) -> None:
     provider = JsonCatalogProvider.from_environ({"NLQ_WALK_CATALOG_PATH": str(path)})
     assert provider.path == path
     assert provider.document().catalog_version == TacoCatalog.VERSION
+
+
+def related_document() -> CatalogDocument:
+    """A tiny published catalog that declares one relation with its keys."""
+    catalog = SemanticCatalog(
+        connection_id=2,
+        version=3,
+        state="active",
+        entities=(
+            SemanticEntity(
+                name="order",
+                label="Order",
+                fields=(
+                    SemanticField(
+                        name="customer_id",
+                        label="Customer id",
+                        value_type="integer",
+                        physical=PhysicalMapping(table="orders", column="customer_id"),
+                    ),
+                ),
+                relations=(
+                    SemanticRelation(
+                        name="customer",
+                        from_entity="order",
+                        to_entity="customer",
+                        cardinality="many_to_one",
+                        from_fields=("customer_id",),
+                        to_fields=("id",),
+                    ),
+                ),
+            ),
+            SemanticEntity(
+                name="customer",
+                label="Customer",
+                fields=(
+                    SemanticField(
+                        name="id",
+                        label="Id",
+                        value_type="integer",
+                        physical=PhysicalMapping(table="customers", column="id"),
+                    ),
+                ),
+            ),
+        ),
+    )
+    return CatalogDocument.of(source=SOURCE, catalog_version="with-relations", catalog=catalog)
+
+
+async def test_a_relation_survives_the_published_document(tmp_path: Path) -> None:
+    path = tmp_path / "related.json"
+    related_document().write(path)
+    provider = JsonCatalogProvider(path)
+    served = await provider.snapshot(SOURCE, "with-relations")
+    entity = served.entity("order")
+    assert entity is not None
+    relation = entity.relations[0]
+    assert relation.name == "customer"
+    assert relation.from_entity == "order"
+    assert relation.to_entity == "customer"
+    assert relation.cardinality == "many_to_one"
+    assert relation.from_fields == ("customer_id",)
+    assert relation.to_fields == ("id",)
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    assert raw["catalog"]["entities"][0]["relations"][0]["name"] == "customer"
 
 
 def test_an_unreadable_or_corrupt_file_is_a_typed_refusal(tmp_path: Path) -> None:

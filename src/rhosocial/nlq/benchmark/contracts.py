@@ -28,6 +28,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ..contracts.query import QueryDefinition
+from ..contracts.semantics import SemanticRelation
 
 #: Difficulty buckets the report breaks down by.
 Difficulty = Literal["easy", "medium", "hard"]
@@ -75,6 +76,8 @@ class BenchmarkDataset(BaseModel):
     dialect: str = Field(default="sqlite", min_length=1, max_length=64)
     schema_sql: tuple[str, ...] = Field(min_length=1)
     seed_sql: tuple[str, ...] = ()
+    #: The catalog relations the dataset declares over its own tables/columns.
+    relations: tuple[SemanticRelation, ...] = ()
     cases: tuple[BenchmarkCase, ...] = Field(min_length=1)
 
     @model_validator(mode="after")
