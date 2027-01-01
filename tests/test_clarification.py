@@ -384,3 +384,18 @@ def test_parse_repairs_once_then_refuses(
     )
     with pytest.raises(QueryGenerationFailedError):
         refusing.parse("what did we sell?", catalog())
+
+
+def test_order_by_nulls_survives_the_link() -> None:
+    draft = QueryDraft(
+        entity="sale",
+        fields=(DraftField(name="state"), DraftField(name="revenue")),
+        order_by=(FieldOrder(field="revenue", direction="desc", nulls="last"),),
+        limit=20,
+    )
+    assessment = assess(draft)
+    assert assessment.ready is True
+    linked = assessment.resolved
+    assert linked is not None
+    assert linked.order_by[0].direction == "desc"
+    assert linked.order_by[0].nulls == "last"

@@ -187,7 +187,8 @@ class FeatureLinker:
             time_range=draft.time_range,
             group_by=draft.group_by,
             order_by=tuple(
-                FieldOrder(field=entry.field, direction=entry.direction) for entry in draft.order_by
+                FieldOrder(field=entry.field, direction=entry.direction, nulls=entry.nulls)
+                for entry in draft.order_by
             ),
             limit=draft.limit or self._limit,
             distinct=draft.distinct,

@@ -234,6 +234,10 @@ and content hashing only, never an execution path.
   `COUNT(DISTINCT ...)` and `HAVING` through the framework's expressions. Outer
   joins leave their missing side NULL even for NOT NULL columns, so the
   validator checks existence only and never assumes matched columns are non-null;
+  an ordering term (`FieldOrder`) may carry `nulls: "first" | "last"` (omitted =
+  engine default); the compiler emits the framework's `OrderByItem(..., nulls=...)`
+  only where the dialect's `supports_nulls_first_last()` is true and otherwise
+  raises a plan issue at `order_by[i].nulls` (no `CASE`/`IS NULL` emulation);
   an empty answer is still `answered_empty`, whose meaning depends on the join
   (no matching row for an inner join, no unmatched base row at all for a left
   join, and none needed for an anti-match `IS NULL` filter). An assessment issue

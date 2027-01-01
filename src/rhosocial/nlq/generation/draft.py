@@ -89,7 +89,8 @@ class DraftPromptBuilder:
     "end": null | "<ISO date or timestamp>"
   },
   "group_by": ["<semantic field>"],
-  "order_by": [{"field": "<semantic field>", "direction": "asc" | "desc"}],
+  "order_by": [{"field": "<semantic field>", "direction": "asc" | "desc",
+                "nulls": null | "first" | "last"}],
   "limit": null | <1..1000>,
   "distinct": false,
   "having": [
@@ -124,6 +125,9 @@ Rules:
 - A time range applies to one temporal field and needs a start or an end.
 - "having" filters groups by an aggregated field, so it needs a "group_by" or an
   aggregated field; it only allows the comparison operators and "between".
+- "nulls" is only for when the question explicitly asks where NULLs sort ("first"
+  or "last"); omit it (or null) to use the engine default. Engines without
+  native NULLS FIRST/LAST refuse the request, so do not invent it.
 - "distinct" applies to the projected rows; with an aggregate it needs a
   "group_by".
 - Reply with the JSON object only: no prose, no markdown fences."""

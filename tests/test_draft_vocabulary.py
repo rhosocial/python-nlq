@@ -11,6 +11,7 @@ import pytest
 from rhosocial.nlq.contracts.clarification import (
     DraftField,
     DraftFilter,
+    FieldOrder,
     QueryDraft,
 )
 from rhosocial.nlq.contracts.schema import SchemaSnapshot, TableSchema
@@ -330,3 +331,76 @@ def test_the_validator_words_a_having_reference_by_its_slot() -> None:
     )
     paths = [issue.path for issue in PlanValidator(drifted).validate(plan)]
     assert "having[0]" in paths
+
+
+def test_order_by_nulls_compiles_and_renders_native_sql() -> None:
+    """SQLite 3.45 supports NULLS FIRST/LAST, so the request renders natively."""
+    plan = sample_plan(
+        dimensions=("status",),
+        order_by=({"field": "status", "direction": "desc", "nulls": "last"},),
+    )
+    rendered = plan.render()[0]
+    assert 'ORDER BY "status" DESC NULLS LAST' in rendered.sql
+    assert rendered.parameters == (100,)
+
+    first = sample_plan(
+        dimensions=("status",),
+        order_by=({"field": "status", "direction": "asc", "nulls": "first"},),
+    ).render()[0]
+    assert 'ORDER BY "status" ASC NULLS FIRST' in first.sql
+
+
+def test_order_by_nulls_is_refused_where_the_dialect_lacks_the_syntax() -> None:
+    """No native syntax means a refusal at the semantic slot, never an emulation."""
+    from rhosocial.activerecord.backend.impl.sqlite.dialect import SQLiteDialect
+
+    from rhosocial.nlq.generation.compiler import PlanCompiler
+
+    class _NoNullsOrder(SQLiteDialect):
+        def supports_nulls_first_last(self) -> bool:
+            return False
+
+    linked = sample_linked(
+        dimensions=("status",),
+        order_by=({"field": "status", "direction": "desc", "nulls": "last"},),
+    )
+    with pytest.raises(PlanInvalidError) as caught:
+        PlanCompiler(
+            _NoNullsOrder(version=(3, 45, 0)),
+            sample_catalog(),
+            sample_schema(),
+            source="warehouse",
+            catalog_version="1",
+        ).compile(linked)
+    assert [issue.path for issue in caught.value.issues] == ["order_by[0].nulls"]
+
+    # Omitting the placement stays legal on the same dialect (engine default).
+    plain = sample_linked(
+        dimensions=("status",),
+        order_by=({"field": "status", "direction": "desc"},),
+    )
+    plan = PlanCompiler(
+        _NoNullsOrder(version=(3, 45, 0)),
+        sample_catalog(),
+        sample_schema(),
+        source="warehouse",
+        catalog_version="1",
+    ).compile(plain)
+    assert 'ORDER BY "status" DESC' in plan.render()[0].sql
+    assert "NULLS" not in plan.render()[0].sql
+
+
+def test_field_order_nulls_is_a_closed_literal() -> None:
+    from pydantic import ValidationError
+
+    assert FieldOrder(field="status", nulls="first").nulls == "first"
+    assert FieldOrder(field="status").nulls is None
+    with pytest.raises(ValidationError):
+        FieldOrder.model_validate({"field": "status", "nulls": "middle"})
+    draft = QueryDraft.model_validate(
+        {
+            "entity": "order",
+            "order_by": [{"field": "status", "direction": "desc", "nulls": "last"}],
+        }
+    )
+    assert draft.order_by[0].nulls == "last"

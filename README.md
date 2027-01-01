@@ -530,7 +530,13 @@ explicit alias distinct from the base entity name: bare field names stay with
 the base, while `alias.field` reads the joined side. Outer joins leave their
 missing side NULL regardless of the schema's NOT NULL declarations, so the
 validator checks object existence only and never assumes matched columns are
-non-null.
+non-null. An ordering term may also carry an explicit NULL placement
+(`nulls: "first" | "last"`, omitted = the engine's own default): the compiler
+renders it through the framework's `OrderByItem` only when the dialect's
+`supports_nulls_first_last()` says yes (PostgreSQL, Oracle, Snowflake, Firebird,
+ClickHouse, SQLite >= 3.30, BigQuery), and otherwise reports a plan issue at
+`order_by[i].nulls` -- it never emulates the placement with `CASE` or `IS NULL`
+sort keys.
 
 `ready` is exactly the absence of `missing`, `ambiguous`, `conflicts` and
 `unsupported`. An issue is a typed record -- slot path, reason code, candidate

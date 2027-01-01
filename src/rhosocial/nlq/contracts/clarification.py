@@ -87,13 +87,23 @@ JoinKind = Literal["inner", "left", "right", "full"]
 HAVING_OPERATORS: tuple[OperatorName, ...] = ("eq", "ne", "lt", "le", "gt", "ge", "between")
 
 
+#: The closed NULL-placement vocabulary an ordering term may ask for.
+#:
+#: ``first`` / ``last`` spell ``NULLS FIRST`` / ``NULLS LAST``; ``None`` leaves
+#: the placement to the engine's own default. Whether a dialect accepts the
+#: explicit form is the dialect's capability, checked at compile time -- the
+#: expression layer never emulates it.
+NullsOrder = Literal["first", "last"]
+
+
 class FieldOrder(BaseModel):
-    """One ordering term: a semantic field and a direction."""
+    """One ordering term: a semantic field, a direction and an optional NULL placement."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     field: str = Field(min_length=1, max_length=200, pattern=NAME_PATTERN)
     direction: Direction = "asc"
+    nulls: NullsOrder | None = None
 
 
 class TimeRange(BaseModel):

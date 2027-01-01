@@ -51,6 +51,7 @@ from rhosocial.activerecord.backend.expression import (
     LimitOffsetClause,
     LogicalPredicate,
     OrderByClause,
+    OrderByItem,
     Parameter,
     QueryStatement,
     WhereClause,
@@ -74,7 +75,7 @@ from rhosocial.activerecord.backend.expression.types import (
     TimestampType,
 )
 
-from ..contracts.clarification import HAVING_OPERATORS, LinkedQuery
+from ..contracts.clarification import HAVING_OPERATORS, FieldOrder, LinkedQuery
 from ..contracts.plan import ExpressionPlan, FilterValue, PlanReference, Scalar
 from ..contracts.schema import SchemaSnapshot
 from ..contracts.scope import EntityScope, ScopeMember
@@ -950,11 +951,23 @@ class PlanCompiler:
         if not linked.order_by:
             return None
         projected = set(self.output_names(linked))
-        terms: list[tuple[BaseExpression, str]] = []
+        terms: list[BaseExpression | tuple[BaseExpression, str]] = []
         for index, entry in enumerate(linked.order_by):
             path = f"order_by[{index}]"
+            if entry.nulls is not None and not self.nulls_ordering_supported():
+                issues.append(
+                    PlanIssue(
+                        path=f"{path}.nulls",
+                        message=(
+                            f"the {self._dialect.name} dialect does not support "
+                            "explicit NULLS FIRST/LAST in ORDER BY; omit the nulls "
+                            "placement to use the engine default"
+                        ),
+                    )
+                )
+                continue
             if entry.field in projected:
-                terms.append((Column(self.dialect, entry.field), entry.direction))
+                terms.append(self.order_term(Column(self.dialect, entry.field), entry))
                 continue
             resolved = self.resolve_field(scope, entry.field, path, issues)
             if resolved is None:
@@ -962,10 +975,28 @@ class PlanCompiler:
             member, field = resolved
             operand = self.column_for(linked, member, field)
             references.append(self.reference(field, path))
-            terms.append((operand, entry.direction))
+            terms.append(self.order_term(operand, entry))
         if not terms:
             return None
         return OrderByClause(self.dialect, expressions=terms)
+
+    def nulls_ordering_supported(self) -> bool:
+        """Whether the dialect renders explicit ``NULLS FIRST/LAST`` natively.
+
+        The capability comes from the dialect's own ``supports_nulls_first_last``
+        method; the expression layer refuses the request where it is false
+        instead of emulating it, so the plan is rejected here, by name.
+        """
+        capability = getattr(self._dialect, "supports_nulls_first_last", None)
+        return bool(capability()) if callable(capability) else False
+
+    def order_term(
+        self, operand: BaseExpression, entry: FieldOrder
+    ) -> BaseExpression | tuple[BaseExpression, str]:
+        """One ORDER BY term: a pair, or an item when NULL placement is asked."""
+        if entry.nulls is None:
+            return (operand, entry.direction)
+        return OrderByItem(self.dialect, operand, entry.direction, entry.nulls)
 
     def row_cap(self, limit: int) -> tuple[int, bool]:
         """The rows this plan may keep, and whether the cap cut its own limit.
