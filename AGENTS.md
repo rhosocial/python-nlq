@@ -357,27 +357,31 @@ and content hashing only, never an execution path.
   schema-scoped `search_path`). The model execution path still executes only
   validated plans: never route a gold statement through `PlanExecutor`, and
   never give the reference connection a write path.
-- Datasets are typed data (`BenchmarkDataset` with schema, seed, declared
-  relations and cases); a new one is a value plus one `DatasetRegistry` entry.
-  The bundled dataset declares its relations, so every case -- including the
+- Datasets are typed data: the bundled in-process SQLite fixture
+  (`--dataset bundled`; `DatasetRegistry` has only that entry), or an external
+  scenario directory (`--scenario DIR`, `benchmark/scenario.py`). A scenario
+  directory carries `scenario.json` (`ScenarioManifest`: name, description,
+  source, catalog version, relative dataset/catalog paths, target kind), a typed
+  dataset document (`ExternalDatasetDocument`: name, dialect `sqlite`/`postgres`,
+  cases, optional DDL and `content_sha256`) and a catalog document
+  (`CatalogDocument`, whose optional typed `layout` states the schema and
+  per-column read casts and is covered by its `content_sha256`).
+  `ScenarioLoader` validates all three files and digests;
+  `ScenarioEnvironmentBuilder` builds the read-only reference connection,
+  narrowed schema snapshot, catalog and layout (a `postgres` target takes its
+  coordinates from `NLQ_WALK_SOURCE_*` and its schema from the layout; a
+  `sqlite` target names a file relative to the scenario directory).
+- The package carries no dataset-specific code or names: importing a raw
+  dataset, rewriting identifiers, executing gold statements and generating the
+  catalog belong to the fixture tooling beside a scenario (the worked example is
+  `benchmarks/taco-austin/`, with its own `README.md` and `tools/`). The
+  catalog document's layout is also served by `JsonCatalogProvider.layout` so a
+  deployment can pass the same provider as `NlqRunService(..., layouts=...)`.
+- The bundled dataset declares its relations, so every case -- including the
   left-join anti-match `customers-without-orders` -- is answerable by the draft
   vocabulary and judged by execution accuracy.
   The experiment record is stable JSON and must stay reproducible (dataset hash,
   code version, model bindings, repeats, seed, temperature, timestamp).
-- The imported TACO City of Austin dataset is loaded from its query JSON
-  directory by `TacoDatasetLoader`: gold identifiers are rewritten to the
-  imported lower-cased/truncated PostgreSQL names, every runnable gold statement
-  is executed once on the read-only reference and its normalized answer stored
-  as the case's `gold_result`, and a statement that fails on the imported schema
-  is an explicitly skipped case with its failure kind (never a wrong result).
-  A non-SQLite dataset is run with a `BenchmarkEnvironment` (reference database,
-  narrowed schema snapshot, published catalog, layout) -- the CLI builds one
-  from `--dataset taco-austin --dataset-dir DIR` and the environment's
-  `NLQ_WALK_SOURCE_*` coordinates. The catalog version
-  `taco-benchmark-2027-01-01` publishes the ten benchmark entities and the
-  relations derived from the gold JOIN conditions
-  (`integrations/taco/benchmark_catalog.py`); the four-entity
-  `taco-2027-01-01` version remains available.
 - No model is hardcoded: `--models` names catalog ids, and the chat service is
   built from the `NLQ_LLM_CENTER_BASE_URL` / `NLQ_LLM_CENTER_ACCESS_TOKEN`
   environment by the CLI only.

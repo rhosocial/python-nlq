@@ -6,6 +6,12 @@ The CLI is wiring only: it parses typed arguments, builds the chat Port over
 the configured llm-center REST deployment (``NLQ_LLM_CENTER_*`` settings, whose
 credential is an injected secret), calls :class:`BenchmarkRunner` and writes the
 two renderings of the record. No model is hardcoded: ``--models`` is the list.
+
+Two dataset shapes reach the same runner: the tiny bundled SQLite fixture
+(``--dataset bundled``, the default) and an external scenario directory
+(``--scenario DIR``) whose manifest, catalog document and dataset document are
+validated by :class:`ScenarioLoader` and whose read-only reference target is
+built by :class:`ScenarioEnvironmentBuilder`.
 """
 
 from __future__ import annotations
@@ -18,12 +24,11 @@ from typing import Any
 from ..app.config import NlqConfig
 from ..app.providers.llm_center import LlmCenterChatProvider
 from ..contracts.completion import ChatCatalog, ChatModel, ChatPort
-from ..integrations.postgres_source import PostgresSourceSettings
 from .contracts import BenchmarkSelection
 from .datasets import BundledDataset, DatasetRegistry
 from .report import JsonRecord, MarkdownReport
 from .runner import BenchmarkEnvironment, BenchmarkRunner
-from .taco import TacoBenchmark, TacoDatasetLoad
+from .scenario import ScenarioEnvironmentBuilder, ScenarioLoader
 
 
 class BenchmarkChatFactory:
@@ -60,18 +65,22 @@ class BenchmarkCli:
         )
         commands = parser.add_subparsers(dest="command", required=True)
         run = commands.add_parser("run", help="run one experiment and write its record")
-        run.add_argument(
+        source = run.add_mutually_exclusive_group()
+        source.add_argument(
             "--dataset",
             default=BundledDataset.NAME,
             choices=DatasetRegistry.names(),
-            help="dataset to run (default: bundled)",
+            help="bundled in-process dataset to run (default: bundled)",
         )
-        run.add_argument(
-            "--dataset-dir",
+        source.add_argument(
+            "--scenario",
             type=Path,
             default=None,
             metavar="DIR",
-            help="TACO natural-language query directory (required for taco-austin)",
+            help=(
+                "external scenario directory (scenario.json naming the catalog and dataset "
+                "documents); overrides --dataset"
+            ),
         )
         run.add_argument(
             "--models",
@@ -153,14 +162,12 @@ class BenchmarkCli:
         """Build the dataset, environment and chat Port, then run the record."""
         dataset_name = str(args.dataset)
         environment: BenchmarkEnvironment | None = None
-        if dataset_name == DatasetRegistry.TACO_AUSTIN:
-            loaded, environment = self.taco_setup(args)
+        if args.scenario is not None:
+            loaded, environment = self.scenario_setup(Path(args.scenario))
             dataset = loaded.dataset
-            report = loaded.report
             print(
-                f"TACO dataset: {report.cases} runnable cases, "
-                f"{len(report.skipped)} skipped "
-                f"({', '.join(f'{k}={v}' for k, v in report.failures.items()) or 'none'})"
+                f"scenario {loaded.manifest.name}: {len(dataset.cases)} runnable cases "
+                f"({dataset.dialect})"
             )
         else:
             dataset = DatasetRegistry.resolve(dataset_name)
@@ -181,21 +188,11 @@ class BenchmarkCli:
             selection=self.selection(args),
         )
 
-    def taco_setup(self, args: argparse.Namespace) -> tuple[TacoDatasetLoad, BenchmarkEnvironment]:
-        """Load the TACO dataset against the environment's PostgreSQL source."""
-        directory = args.dataset_dir
-        if directory is None:
-            raise ValueError("--dataset-dir DIR is required for --dataset taco-austin")
-        settings = PostgresSourceSettings.from_environ()
-        if settings is None:
-            raise ValueError(
-                "local reference coordinates are not configured: set "
-                "NLQ_WALK_SOURCE_HOST / DATABASE / USER (and the other "
-                "NLQ_WALK_SOURCE_* variables)"
-            )
-        benchmark = TacoBenchmark(Path(directory), settings)
-        loaded = benchmark.load()
-        return loaded, benchmark.environment()
+    def scenario_setup(self, directory: Path) -> tuple[Any, BenchmarkEnvironment]:
+        """Load the scenario directory and build its read-only environment."""
+        scenario = ScenarioLoader().load(directory)
+        environment = ScenarioEnvironmentBuilder().build(scenario)
+        return scenario, environment
 
     def report_command(self, args: argparse.Namespace) -> int:
         """Print the Markdown report of one saved record."""

@@ -302,26 +302,26 @@ class BundledDataset:
 
 
 class DatasetRegistry:
-    """The datasets this build knows by name."""
+    """The in-process datasets this build knows by name.
 
-    #: The TACO import, loaded from its query directory against PostgreSQL.
-    TACO_AUSTIN = "taco-austin"
+    Only the bundled SQLite fixture lives in the package; every other dataset
+    is an external scenario directory loaded through
+    :class:`~rhosocial.nlq.benchmark.scenario.ScenarioLoader`.
+    """
 
     @classmethod
     def names(cls) -> tuple[str, ...]:
-        return (BundledDataset.NAME, cls.TACO_AUSTIN)
+        return (BundledDataset.NAME,)
 
     @classmethod
     def resolve(cls, name: str) -> BenchmarkDataset:
-        """One dataset by name, or a refusal naming the known ones."""
+        """One in-process dataset by name, or a refusal naming the known ones."""
         if name == BundledDataset.NAME:
             return BundledDataset.build()
-        if name == cls.TACO_AUSTIN:
-            raise ValueError(
-                f"dataset {name!r} is loaded from a directory against PostgreSQL; "
-                "use TacoDatasetLoader or the benchmark run command with --dataset-dir"
-            )
-        raise ValueError(f"unknown dataset {name!r}; known: {', '.join(cls.names())}")
+        raise ValueError(
+            f"unknown dataset {name!r}; known: {', '.join(cls.names())} "
+            "(use --scenario DIR for an external scenario)"
+        )
 
 
 class PreparedDataset(BaseModel):

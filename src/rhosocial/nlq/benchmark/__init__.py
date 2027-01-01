@@ -31,13 +31,13 @@ from .reference import (
 )
 from .report import JsonRecord, MarkdownReport, ModelReportBuilder, WilsonScore
 from .runner import BenchmarkEnvironment, BenchmarkRunner, MeteredChatPort, MeteredUsage
-from .taco import (
-    SkippedCase,
-    TacoBenchmark,
-    TacoDatasetLoad,
-    TacoDatasetLoader,
-    TacoIdentifierMap,
-    TacoLoadReport,
+from .scenario import (
+    ExternalDatasetDocument,
+    LoadedScenario,
+    ScenarioEnvironmentBuilder,
+    ScenarioLoader,
+    ScenarioManifest,
+    ScenarioTarget,
 )
 
 __all__ = [
@@ -54,7 +54,9 @@ __all__ = [
     "DifficultyReport",
     "ErrorCategory",
     "ExperimentRecord",
+    "ExternalDatasetDocument",
     "JsonRecord",
+    "LoadedScenario",
     "MarkdownReport",
     "MeteredChatPort",
     "MeteredUsage",
@@ -67,11 +69,9 @@ __all__ = [
     "ReferenceExecutor",
     "ReferenceResult",
     "ResultNormalizer",
-    "SkippedCase",
-    "TacoBenchmark",
-    "TacoDatasetLoad",
-    "TacoDatasetLoader",
-    "TacoIdentifierMap",
-    "TacoLoadReport",
+    "ScenarioEnvironmentBuilder",
+    "ScenarioLoader",
+    "ScenarioManifest",
+    "ScenarioTarget",
     "WilsonScore",
 ]

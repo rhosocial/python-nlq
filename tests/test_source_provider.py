@@ -1,4 +1,4 @@
-# tests/test_source_provider.py
+﻿# tests/test_source_provider.py
 
 """The read-only PostgreSQL source provider: coordinates in, session out.
 
@@ -112,7 +112,7 @@ def test_an_unknown_ssl_mode_is_refused_by_the_model() -> None:
 
 def provider(**overrides: str) -> AsyncPostgresSourceProvider:
     return AsyncPostgresSourceProvider.from_environ(
-        "taco",
+        "panel",
         purpose="imported dataset",
         entities=("order",),
         catalog_version="2027-01-01",
@@ -138,12 +138,12 @@ def test_a_configured_source_describes_semantics_and_never_reach() -> None:
 
 
 async def test_an_unconfigured_source_hands_back_the_page_not_a_connection() -> None:
-    source = AsyncPostgresSourceProvider.from_environ("taco", environ={})
+    source = AsyncPostgresSourceProvider.from_environ("panel", environ={})
     descriptor = source.descriptor_value()
     assert descriptor.configured is False
     assert descriptor.configuration_task_url == "/admin/connections"
     with pytest.raises(SourceNotConfiguredError):
-        await source.open("taco")
+        await source.open("panel")
 
 
 async def test_an_unknown_source_is_a_typed_refusal() -> None:
@@ -156,7 +156,7 @@ async def test_an_unknown_source_is_a_typed_refusal() -> None:
 
 async def test_the_listing_reports_one_source() -> None:
     descriptors = await provider().descriptors()
-    assert [descriptor.source for descriptor in descriptors] == ["taco"]
+    assert [descriptor.source for descriptor in descriptors] == ["panel"]
 
 
 # ---- the opt-in live check ---------------------------------------------------
@@ -180,8 +180,8 @@ LIVE = live_settings()
 async def test_a_live_session_is_opened_read_only_with_its_statement_budget() -> None:
     """The server reports the session read-only and its own statement timeout."""
     assert LIVE is not None
-    source = AsyncPostgresSourceProvider.from_environ("taco", entities=("order",))
-    session = await source.open("taco")
+    source = AsyncPostgresSourceProvider.from_environ("panel", entities=("order",))
+    session = await source.open("panel")
     try:
         backend = session.backend
         answer = await backend.execute(

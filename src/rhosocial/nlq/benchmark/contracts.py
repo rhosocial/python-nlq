@@ -62,7 +62,7 @@ class BenchmarkCase(BaseModel):
     id: str = Field(min_length=1, max_length=100, pattern=r"^[a-z][a-z0-9-]*$")
     question: str = Field(min_length=1, max_length=4_000)
     gold_sql: str = Field(min_length=1, max_length=20_000)
-    difficulty: Difficulty
+    difficulty: Difficulty = "medium"
     tags: tuple[str, ...] = ()
     gold_result: ReferenceResult | None = None
 
