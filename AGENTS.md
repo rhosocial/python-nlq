@@ -17,9 +17,10 @@ of `python-llm-center`, `python-activerecord` or `python-agentplane`; it depends
 ## The one rule that shapes everything
 
 The model never produces executable SQL, a physical name or a query structure. It produces a
-semantic draft (`QueryDraft`: entity, fields, filters, time range, grouping, ordering, limit,
-all by semantic name) over the published catalog. The clarify stage links that draft to an
-immutable catalog version (`LinkedQuery`), and `generation/compiler.py` compiles it, deterministically,
+semantic draft (`QueryDraft`: entity, joins, fields, filters, time range, grouping, having,
+distinct, ordering, limit, all by semantic name) over the published catalog. The clarify stage
+links that draft to an immutable catalog version (`LinkedQuery`), and `generation/compiler.py`
+compiles it, deterministically,
 into a typed `rhosocial.activerecord` expression (`ExpressionPlan`: a `QueryStatement` built
 against the connection's dialect, its projection names, the objects it reads and a content
 hash). Nothing here is an AST of our own invention: the plan *is* the expression. The
@@ -215,16 +216,23 @@ and content hashing only, never an execution path.
 - The two-stage pipeline is clarify -> run. `ClarificationService` links a
   `QueryDraft` against the published catalog version the request names (fetched from
   the injected snapshot provider and filtered for the caller) and the schema
-  snapshot, deterministically: unknown entity/field `unsupported`, no field
-  `missing`, a several-label enum value `ambiguous` through the same bounded
-  `resolve` lookup, inverted time range / conflicting equalities / disallowed
-  operator / aggregate on a dimension `conflicts`, defaults `assumptions`; ready
-  is exactly the absence of the first four. An assessment issue never names a
-  physical table or column. A ready draft runs through `QueryRun`: compile, validate
-  the expression's references, execute read-only -- one deterministic pass, with no
-  model in it, so a run is replayable; an empty answer is `answered_empty` and a
-  request the catalog or the schema cannot compile is a `CannotAnswer` carrying its
-  semantic slots. The trace (one round: hash, issues, rows, elapsed) goes on the
+  snapshot, deterministically: unknown entity/field or unknown/unreachable relation
+  or missing join key `unsupported`, a field name shared across joined entities
+  without an alias `ambiguous` with qualified candidates, no field `missing`, a
+  several-label enum value `ambiguous` through the same bounded `resolve` lookup,
+  inverted time range / conflicting equalities / disallowed operator / aggregate
+  on a dimension / HAVING on a non-aggregated field `conflicts`, defaults
+  `assumptions`; ready is exactly the absence of the first four. A draft may name
+  catalog relations in `joins` (relation name, optional alias, selected fields);
+  the compiler emits one typed inner join per relation with its declared keys and
+  qualifies every column by alias, plus `SELECT DISTINCT`, `NOT IN`,
+  `IS NOT NULL`, `COUNT(DISTINCT ...)` and `HAVING` through the framework's
+  expressions. An assessment issue never names a physical table or column. A
+  ready draft runs through `QueryRun`: compile, validate the expression's
+  references, execute read-only -- one deterministic pass, with no model in it, so
+  a run is replayable; an empty answer is `answered_empty` and a request the
+  catalog or the schema cannot compile is a `CannotAnswer` carrying its semantic
+  slots. The trace (one round: hash, issues, rows, elapsed) goes on the
   execution row only. The execution row records the linked request -- the semantic
   artifact -- never a statement, a physical name or a plan object; the plan hash
   binds the compiled expression.
@@ -314,10 +322,10 @@ and content hashing only, never an execution path.
   (`ReadOnlySQLiteConnection`, a SQLite `mode=ro` URI). The model execution path
   still executes only validated plans: never route a gold statement through
   `PlanExecutor`, and never give the reference connection a write path.
-- Datasets are typed data (`BenchmarkDataset` with schema, seed and cases); a new
-  one is a value plus one `DatasetRegistry` entry. The experiment record is
-  stable JSON and must stay reproducible (dataset hash, code version, model
-  bindings, repeats, seed, temperature, timestamp).
+- Datasets are typed data (`BenchmarkDataset` with schema, seed, declared
+  relations and cases); a new one is a value plus one `DatasetRegistry` entry.
+  The experiment record is stable JSON and must stay reproducible (dataset hash,
+  code version, model bindings, repeats, seed, temperature, timestamp).
 - No model is hardcoded: `--models` names catalog ids, and the chat service is
   built from the `LLM_CENTER_*` environment by the CLI only.
 

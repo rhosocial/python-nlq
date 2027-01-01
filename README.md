@@ -10,8 +10,9 @@ Natural language query service for databases, built on the RhoSocial stack:
   CLI shells and the console manifest).
 
 The model never executes anything and never writes a query. It produces a
-semantic draft (an entity, fields, filters, a time range, grouping, ordering and
-a limit, all by semantic name); the application links that draft to the immutable
+semantic draft (an entity, its joined relations, fields, filters, a time range,
+grouping, having, distinct, ordering and a limit, all by semantic name); the
+application links that draft to the immutable
 catalog version, **compiles it into a typed `rhosocial.activerecord` expression**
 (the dialect renders the statement), validates the expression against the
 introspected schema and executes it on a read-only connection with bound
@@ -218,10 +219,12 @@ A dataset is typed data, not a file format: construct a
 difficulty and tags), then register its name in `DatasetRegistry`. `DatasetLoader` materializes it into a temporary
 SQLite database through the activerecord backend and introspects the schema back,
 so gold SQL and the compiled plans must agree with the same schema the service
-sees. The harness derives the dataset's catalog from that snapshot
-(`benchmark/semantics.py`), links one draft to one entity and lets the
-production compiler build the plan -- a case that needs a join is not linkable
-in this slice.
+sees. The harness derives the dataset's catalog from that snapshot and the
+dataset's declared relations (`benchmark/semantics.py`), links the draft
+(including its inner joins) and lets the production compiler build the plan.
+The bundled dataset declares its relations, so its three inner-join cases are
+answerable; the one outer-join case (`customers-without-orders`) has no draft
+shape yet because the vocabulary has no outer join.
 
 ## Service layer
 
@@ -416,10 +419,32 @@ schema; `nlq.query` then runs a ready draft through a bounded query loop, and
 anything.
 
 ```python
-from rhosocial.nlq.contracts.clarification import DraftField, QueryDraft
+from rhosocial.nlq.contracts.clarification import (
+    DraftField,
+    DraftFilter,
+    DraftJoin,
+    QueryDraft,
+)
 from rhosocial.nlq.contracts.query import QueryRequest
 
 draft = QueryDraft(entity="order", fields=(DraftField(name="status"),), limit=20)
+
+# A joined request with a grouped aggregate, HAVING and DISTINCT.
+joined = QueryDraft(
+    entity="order",
+    fields=(DraftField(name="status"),),
+    joins=(
+        DraftJoin(
+            relation="customer",
+            fields=(DraftField(name="id", aggregation="count_distinct"),),
+        ),
+    ),
+    filters=(DraftFilter(field="status", operator="not_in", value=["cancelled"]),),
+    group_by=("status",),
+    having=(DraftFilter(field="customer.id", operator="gt", value=0),),
+    distinct=True,
+    limit=20,
+)
 
 answer = queries.query(
     QueryRequest(
@@ -441,10 +466,23 @@ default filled in. It is deterministic -- the assessment never calls a model
 | Rule | Group |
 |---|---|
 | unknown entity or field | `unsupported` (with semantic candidates) |
+| unknown relation, relation not reachable from the base entity, missing join key metadata | `unsupported` (with reachable relation candidates) |
+| a field name shared across joined entities without an alias | `ambiguous` (with qualified candidates) |
 | no field selected | `missing` |
 | an enum value matching several labels | `ambiguous` (through the same bounded `resolve` lookup) |
-| time range starting after it ends, one field required to equal two values, an operator the field does not allow, an aggregate on a dimension, a value of the wrong type | `conflicts` |
+| time range starting after it ends, one field required to equal two values, an operator the field does not allow, an aggregate on a dimension, a HAVING test on a non-aggregated field, a value of the wrong type | `conflicts` |
 | a defaulted limit, an absent time range, a defaulted measure aggregation, a derived grouping | `assumptions` (never block) |
+
+Drafts stay scalar and semantic: the extended vocabulary adds `not_in`,
+`is_not_null` and `count_distinct`, `distinct`, `having` over a closed operator
+subset, and `joins` naming a catalog relation (with an optional alias and the
+fields selected from the joined entity). Cross-field rules live in the models:
+`having` needs `group_by` or an aggregated field, `distinct` with aggregates
+needs `group_by`, and a relation is traversed only from an entity in scope. The
+compiler emits one typed inner join per declared relation, qualifies every
+column with its alias, and renders `SELECT DISTINCT`, `NOT (... IN ...)`,
+`IS NOT NULL`, `COUNT(DISTINCT ...)` and `HAVING` through the framework's
+expression nodes; no SQL text is written by hand.
 
 `ready` is exactly the absence of `missing`, `ambiguous`, `conflicts` and
 `unsupported`. An issue is a typed record -- slot path, reason code, candidate
@@ -868,7 +906,10 @@ plan, so no stored row is rewritten and no `search_path` is needed.
 `JsonCatalogProvider` serves one immutable catalog version from the JSON file
 `NLQ_WALK_CATALOG_PATH` names. The document carries its source, its version and
 a `content_sha256` recomputed and compared on load: a file that moved without
-its digest moving is refused before any service sees it.
+its digest moving is refused before any service sees it. An entity may declare
+relations in the document (`name`, `from_entity`, `to_entity`, `cardinality`,
+`from_fields`, `to_fields`); the catalog snapshot validates that both ends and
+every key field exist, and the compiler builds the typed join from those keys.
 
 ## Terminology
 
@@ -879,7 +920,7 @@ field. Documentation spells them as "industry term (our name)".
 |---|---|---|
 | semantic layer | semantic catalog | Entities, dimensions, measures and their mapping to physical columns |
 | entity / dimension / measure | entity / attribute / measure | The semantic objects a request can name |
-| logical plan (IR) | `QueryDraft` / `LinkedQuery` | The semantic request: entity, fields, filters, grouping, ordering, limit |
+| logical plan (IR) | `QueryDraft` / `LinkedQuery` | The semantic request: entity, joins (relations/keys/aliases), fields, filters, grouping, having, distinct, ordering, limit |
 | physical plan | `ExpressionPlan` | The compiled read-only activerecord expression, its projection names, the objects it reads and its content hash |
 | connection (named connection) | `connection` | A registered database connection; inherited from rhosocial-activerecord's named connections. Analogy: "data source" |
 | named query | `named query` | A stored, authorizable query definition; inherited from rhosocial-activerecord. Analogy: "saved query" |
