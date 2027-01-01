@@ -1306,6 +1306,10 @@ class WebRoutes:
         return self._session_codec.verify(request.cookies.get(SessionCookie.NAME))
 
     def language_tag(self, request: Request) -> str:
+        """The language of this response: an explicit ``?lang=`` override, else cookie, header."""
+        explicit = request.query_params.get("lang")
+        if explicit:
+            return self._i18n.match(explicit) or "en"
         return self._i18n.resolve(
             cookie=request.cookies.get(WebI18n.LANGUAGE_COOKIE),
             accept_language=request.headers.get("accept-language"),

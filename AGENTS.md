@@ -410,6 +410,11 @@ and content hashing only, never an execution path.
   skills -- and calls `AsyncQueryService.query` with the session principal. Its
   form asks for the `source` and `catalog_version` the answer links against,
   required exactly as on the REST body.
+- Language: an explicit `?lang=<tag>` query parameter on any page overrides the
+  cookie and `Accept-Language` for that request; otherwise the cookie wins, then
+  `Accept-Language`, then `en` (`zh-*` normalizes to `zh-CN`, `pt-BR`/`es` family
+  maps to `es`, `de-DE` falls back to `en`). Arabic pages carry `dir="rtl"`. The
+  top-bar switcher persists the choice through `/language` and redirects back.
 - Pages authorize on the server: anonymous goes to `/login`, a missing scope
   renders the 403 page. `/admin/connections` needs `nlq.connections:admin` (the
   credential write also needs a fresh `auth_time`), `/admin/executions` needs

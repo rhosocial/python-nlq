@@ -24,6 +24,10 @@ The UI language was Simplified Chinese because the browser negotiated `zh-CN`.
 
 ## Findings from the walkthrough
 
+0. (2027-01-01, real-HTTP walkthrough) An explicit `?lang=<tag>` query parameter on
+   any page now overrides the language cookie and `Accept-Language` for that
+   request (still falling back to `es` for `pt-BR` and to `en` for `de-DE`), so a
+   page URL can carry its language without first visiting `/language`.
 1. The connection registration form shows host/port/database/schema/user/password
    for every backend, including SQLite. Backend-specific fields should hide when
    they do not apply.

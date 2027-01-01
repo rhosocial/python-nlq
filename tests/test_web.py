@@ -637,6 +637,42 @@ async def test_language_switch_sets_the_cookie(
         assert hostile.headers["location"] == "/"
 
 
+@pytest.mark.parametrize(
+    ("requested", "tag", "direction", "heading"),
+    [
+        ("zh-CN", "zh-CN", "ltr", "NLQ 门户"),
+        ("ar", "ar", "rtl", "بوابة NLQ"),
+        ("pt-BR", "es", "ltr", None),
+        ("de-DE", "en", "ltr", "NLQ portal"),
+    ],
+)
+async def test_an_explicit_lang_query_parameter_selects_the_page_language(
+    async_storage: AsyncNlqStorageModule,
+    cipher: CredentialCipher,
+    requested: str,
+    tag: str,
+    direction: str,
+    heading: str | None,
+) -> None:
+    """``?lang=`` on any page overrides the cookie/header for that request."""
+    identity = make_identity()
+    app = build_app(
+        storage=async_storage,
+        cipher=cipher,
+        identity_provider=FakeIdentityProvider(identity),
+    )
+    session = make_session(identity)
+    async with web_client(app, session=session) as client:
+        client.cookies.set(WebI18n.LANGUAGE_COOKIE, "fr")
+        response = await client.get(f"/?lang={requested}")
+    assert response.status_code == 200
+    assert f'<html lang="{tag}" dir="{direction}">' in response.text
+    if heading is not None:
+        assert heading in response.text
+    # The override is per request: the stored language cookie is untouched.
+    assert client.cookies.get(WebI18n.LANGUAGE_COOKIE) == "fr"
+
+
 # ---- authorization ----------------------------------------------------------
 
 
