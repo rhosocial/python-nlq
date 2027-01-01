@@ -137,6 +137,9 @@ class _JobFields:
     ``question`` holds the sealed question (AES-GCM envelope) when the content
     policy retains it, and is empty when it is omitted; ``question_fingerprint``
     is always the digest, so an omitted question can still be correlated.
+    ``source`` and ``catalog_version`` are the published catalog the submitter
+    named: the worker links against exactly that version, never against what a
+    deployment publishes later.
     """
 
     execution_id: int | None = None
@@ -146,6 +149,8 @@ class _JobFields:
     connection_id: int = 0
     question: Annotated[str, UseSqlType(TextType())] = ""
     question_fingerprint: Annotated[str, UseSqlType(VarCharType(length=64))] = ""
+    source: Annotated[str, UseSqlType(VarCharType(length=200))] = ""
+    catalog_version: Annotated[str, UseSqlType(VarCharType(length=200))] = ""
     model_hint: Annotated[str, UseSqlType(VarCharType(length=200))] = ""
     state: Annotated[str, UseSqlType(VarCharType(length=16))] = "queued"
     lease_until: Annotated[datetime | None, UseSqlType(DateTimeType())] = None

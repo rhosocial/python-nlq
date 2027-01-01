@@ -406,3 +406,9 @@ msgstr "وضع SSL"
 
 msgid "SSL root certificate"
 msgstr "الشهادة الجذرية لـ SSL"
+
+msgid "Catalog version"
+msgstr "إصدار الفهرس"
+
+msgid "Source"
+msgstr "المصدر"

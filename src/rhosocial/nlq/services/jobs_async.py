@@ -71,6 +71,8 @@ class AsyncJobService:
             connection_id=target.id,
             question=self._sealer.seal(submission.question, principal),
             question_fingerprint=JobContentSealer.fingerprint(submission.question),
+            source=submission.source,
+            catalog_version=submission.catalog_version,
             model_hint=submission.model or "",
         )
         return JobMapping.view(record)

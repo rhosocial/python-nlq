@@ -63,6 +63,7 @@ from ..generation.parsing import GenerationFacts
 from ..models.module import NlqStorageModule
 from ..models.records import NlqExecutionRecord, NlqQueryRecord
 from .backends import ResolvedConnection
+from .catalogs import SnapshotReader
 from .clarification import ClarificationService
 from .connections import ConnectionService
 from .query_run import QueryRun
@@ -90,6 +91,7 @@ class QueryService:
         default_model: str | None = None,
         max_output_tokens: int = 2_048,
         clarifications: ClarificationService | None = None,
+        catalogs: SnapshotReader | None = None,
         run: QueryRun | None = None,
         retention: ResultRetention | None = None,
     ) -> None:
@@ -104,7 +106,7 @@ class QueryService:
             if clarifications is not None
             else ClarificationService(
                 connections,
-                storage,
+                catalogs=catalogs,
                 chat=chat,
                 default_model=default_model,
                 max_output_tokens=max_output_tokens,
@@ -288,12 +290,12 @@ class QueryService:
         successful or empty answer is recorded like any other execution, with
         the linked request and the plan hash on the row.
         """
-        catalog = self.visible_catalog(target.id, principal)
+        catalog = self.catalog(request, principal)
         assessment = self._clarifications.assess(
             features,
             catalog=catalog,
             snapshot=snapshot,
-            lookup=self._clarifications.lookup(target.name, principal),
+            lookup=self._clarifications.lookup(target.name, catalog, principal),
         )
         if not assessment.ready or assessment.resolved is None:
             self.record_failure(
@@ -426,7 +428,7 @@ class QueryService:
         """
         if request.question is None:
             raise QueryGenerationFailedError("the request carries no question", details={})
-        catalog = self.visible_catalog(target.id, principal)
+        catalog = self.catalog(request, principal)
         parsed = self._clarifications.parse(
             request.question,
             catalog,
@@ -455,14 +457,9 @@ class QueryService:
         """
         return linked.model_dump(mode="json", exclude_none=True) if linked is not None else {}
 
-    def visible_catalog(
-        self, connection_id: int, principal: PrincipalKey | None
-    ) -> SemanticCatalog:
-        """The active catalog, trimmed to what this caller may see."""
-        catalog = self._clarifications.active_catalog(connection_id)
-        if principal is None:
-            return catalog
-        return self._clarifications.visible_catalog(catalog, principal)
+    def catalog(self, request: QueryRequest, principal: PrincipalKey) -> SemanticCatalog:
+        """The published version this request names, trimmed to what it may see."""
+        return self._clarifications.snapshot(request.source, request.catalog_version, principal)
 
     @staticmethod
     def assemble(rows: list[dict[str, Any]], max_rows: int, elapsed_ms: float) -> QueryResult:

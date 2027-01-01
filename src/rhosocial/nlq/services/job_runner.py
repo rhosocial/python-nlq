@@ -82,6 +82,8 @@ class JobRunner:
                 QueryRequest(
                     question=question,
                     connection=connection.name,
+                    source=str(job.source),
+                    catalog_version=str(job.catalog_version),
                     model=job.model_hint or None,
                 ),
                 principal,
@@ -168,6 +170,8 @@ class AsyncJobRunner:
                 QueryRequest(
                     question=question,
                     connection=connection.name,
+                    source=str(job.source),
+                    catalog_version=str(job.catalog_version),
                     model=job.model_hint or None,
                 ),
                 principal,

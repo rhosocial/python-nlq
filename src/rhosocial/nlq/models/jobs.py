@@ -253,6 +253,8 @@ class JobRepository:
         connection_id: int,
         question: str,
         question_fingerprint: str,
+        source: str,
+        catalog_version: str,
         model_hint: str = "",
         estimated_rows: int | None = None,
         estimated_cost: Decimal | None = None,
@@ -274,6 +276,8 @@ class JobRepository:
                     record = NlqJobRecord(**self.job_fields(principal, connection_id))
                     record.question = question
                     record.question_fingerprint = question_fingerprint
+                    record.source = source
+                    record.catalog_version = catalog_version
                     record.model_hint = model_hint
                     record.state = "queued"
                     record.estimated_rows = estimated_rows
@@ -612,6 +616,8 @@ class AsyncJobRepository:
         connection_id: int,
         question: str,
         question_fingerprint: str,
+        source: str,
+        catalog_version: str,
         model_hint: str = "",
         estimated_rows: int | None = None,
         estimated_cost: Decimal | None = None,
@@ -627,6 +633,8 @@ class AsyncJobRepository:
                     record = AsyncNlqJobRecord(**JobRepository.job_fields(principal, connection_id))
                     record.question = question
                     record.question_fingerprint = question_fingerprint
+                    record.source = source
+                    record.catalog_version = catalog_version
                     record.model_hint = model_hint
                     record.state = "queued"
                     record.estimated_rows = estimated_rows

@@ -13,23 +13,14 @@ import json
 
 from rhosocial.nlq.contracts.clarification import LinkedFilter, LinkedQuery, QueryRunResult
 from rhosocial.nlq.contracts.connection import ConnectionRegistration, ConnectionSettings
-from rhosocial.nlq.contracts.principal import PrincipalKey
-from rhosocial.nlq.contracts.semantics import (
-    ActivateInput,
-    ReviewInput,
-    SemanticCatalog,
-    SuggestionInput,
-)
+from rhosocial.nlq.contracts.semantics import SemanticCatalog
 from rhosocial.nlq.models.module import AsyncNlqStorageModule, NlqStorageModule
 from rhosocial.nlq.services.connections import ConnectionService
 from rhosocial.nlq.services.connections_async import AsyncConnectionService
 from rhosocial.nlq.services.query_run import QueryRun
 from rhosocial.nlq.services.query_run_async import AsyncQueryRun
-from rhosocial.nlq.services.semantics import SemanticService
-from rhosocial.nlq.services.semantics_async import AsyncSemanticService
 from rhosocial.nlq.storage.cipher import CredentialCipher
-
-PRINCIPAL = PrincipalKey(issuer="https://id.example", subject="user-1")
+from support import target_catalog
 
 
 def registration(target_database: str) -> ConnectionRegistration:
@@ -43,23 +34,10 @@ def registration(target_database: str) -> ConnectionRegistration:
 def active_catalog(
     storage: NlqStorageModule, cipher: CredentialCipher, target_database: str
 ) -> tuple[ConnectionService, SemanticCatalog]:
-    """Register the target, publish its suggested catalog, return the catalog."""
+    """Register the target and return the published catalog it runs over."""
     connections = ConnectionService(storage, cipher)
     connections.register(registration(target_database))
-    semantics = SemanticService(connections, storage)
-    draft = semantics.suggest(SuggestionInput(connection="warehouse"), PRINCIPAL)
-    semantics.review(
-        ReviewInput(
-            connection="warehouse",
-            version=draft.version,
-            entity=draft.entities[0].name,
-            decision="approve",
-        ),
-        PRINCIPAL,
-    )
-    semantics.activate(ActivateInput(connection="warehouse", version=draft.version), PRINCIPAL)
-    target = connections.resolve("warehouse")
-    return connections, semantics.active_catalog(target.id)
+    return connections, target_catalog()
 
 
 async def async_active_catalog(
@@ -68,22 +46,7 @@ async def async_active_catalog(
     """The asynchronous twin of :func:`active_catalog`."""
     connections = AsyncConnectionService(storage, cipher)
     await connections.register(registration(target_database))
-    semantics = AsyncSemanticService(connections, storage)
-    draft = await semantics.suggest(SuggestionInput(connection="warehouse"), PRINCIPAL)
-    await semantics.review(
-        ReviewInput(
-            connection="warehouse",
-            version=draft.version,
-            entity=draft.entities[0].name,
-            decision="approve",
-        ),
-        PRINCIPAL,
-    )
-    await semantics.activate(
-        ActivateInput(connection="warehouse", version=draft.version), PRINCIPAL
-    )
-    target = await connections.resolve("warehouse")
-    return connections, await semantics.active_catalog(target.id)
+    return connections, target_catalog()
 
 
 def linked_query(

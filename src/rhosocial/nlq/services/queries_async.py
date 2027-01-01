@@ -55,6 +55,7 @@ from ..generation.parsing import GenerationFacts
 from ..models.module import AsyncNlqStorageModule
 from ..models.records import AsyncNlqExecutionRecord, AsyncNlqQueryRecord
 from .backends import ResolvedConnection
+from .catalogs import CatalogProvider
 from .clarification_async import AsyncClarificationService
 from .connections_async import AsyncConnectionService
 from .query_run_async import AsyncQueryRun
@@ -82,6 +83,7 @@ class AsyncQueryService:
         default_model: str | None = None,
         max_output_tokens: int = 2_048,
         clarifications: AsyncClarificationService | None = None,
+        catalogs: CatalogProvider | None = None,
         run: AsyncQueryRun | None = None,
         retention: AsyncResultRetention | None = None,
     ) -> None:
@@ -96,7 +98,7 @@ class AsyncQueryService:
             if clarifications is not None
             else AsyncClarificationService(
                 connections,
-                storage,
+                catalogs=catalogs,
                 chat=chat,
                 default_model=default_model,
                 max_output_tokens=max_output_tokens,
@@ -277,12 +279,12 @@ class AsyncQueryService:
         facts: GenerationFacts | None,
     ) -> QueryAnswer:
         """Assess one semantic request, compile it, execute and record it."""
-        catalog = await self.visible_catalog(target.id, principal)
+        catalog = await self.catalog(request, principal)
         assessment = await self._clarifications.assess(
             features,
             catalog=catalog,
             snapshot=snapshot,
-            lookup=self._clarifications.lookup(target.name, principal),
+            lookup=self._clarifications.lookup(target.name, catalog, principal),
         )
         if not assessment.ready or assessment.resolved is None:
             await self.record_failure(
@@ -415,7 +417,7 @@ class AsyncQueryService:
         """
         if request.question is None:
             raise QueryGenerationFailedError("the request carries no question", details={})
-        catalog = await self.visible_catalog(target.id, principal)
+        catalog = await self.catalog(request, principal)
         parsed = await self._clarifications.parse(
             request.question,
             catalog,
@@ -444,14 +446,11 @@ class AsyncQueryService:
         """
         return linked.model_dump(mode="json", exclude_none=True) if linked is not None else {}
 
-    async def visible_catalog(
-        self, connection_id: int, principal: PrincipalKey | None
-    ) -> SemanticCatalog:
-        """The active catalog, trimmed to what this caller may see."""
-        catalog = await self._clarifications.active_catalog(connection_id)
-        if principal is None:
-            return catalog
-        return self._clarifications.visible_catalog(catalog, principal)
+    async def catalog(self, request: QueryRequest, principal: PrincipalKey) -> SemanticCatalog:
+        """The published version this request names, trimmed to what it may see."""
+        return await self._clarifications.snapshot(
+            request.source, request.catalog_version, principal
+        )
 
     @staticmethod
     def assemble(rows: list[dict[str, Any]], max_rows: int, elapsed_ms: float) -> QueryResult:

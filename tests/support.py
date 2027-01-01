@@ -37,6 +37,7 @@ from rhosocial.nlq.contracts.completion import (
     ChatCompletionRequest,
     ChatModel,
 )
+from rhosocial.nlq.contracts.errors import SemanticCatalogNotFoundError
 from rhosocial.nlq.contracts.plan import ExpressionPlan
 from rhosocial.nlq.contracts.principal import PrincipalKey
 from rhosocial.nlq.contracts.schema import ColumnSchema, SchemaSnapshot, TableSchema
@@ -160,6 +161,96 @@ def sample_catalog() -> SemanticCatalog:
                 },
             ],
         }
+    )
+
+
+def target_catalog() -> SemanticCatalog:
+    """A published catalog version over :func:`create_target_database`'s tables."""
+    return SemanticCatalog.model_validate(
+        {
+            "connection_id": 1,
+            "version": 1,
+            "state": "active",
+            "entities": [
+                {
+                    "name": "order",
+                    "label": "Order",
+                    "fields": [
+                        {
+                            "name": "id",
+                            "label": "Id",
+                            "value_type": "integer",
+                            "physical": {"table": "orders", "column": "id"},
+                        },
+                        {
+                            "name": "customer",
+                            "label": "Customer",
+                            "value_type": "text",
+                            "physical": {"table": "orders", "column": "customer"},
+                        },
+                        {
+                            "name": "status",
+                            "label": "Status",
+                            "value_type": "text",
+                            "physical": {"table": "orders", "column": "status"},
+                        },
+                        {
+                            "name": "amount",
+                            "label": "Amount",
+                            "kind": "measure",
+                            "value_type": "decimal",
+                            "aggregation": "sum",
+                            "physical": {"table": "orders", "column": "total"},
+                        },
+                    ],
+                }
+            ],
+        }
+    )
+
+
+#: The source and the published version every legacy-path test links against.
+PUBLISHED_SOURCE = "warehouse"
+PUBLISHED_VERSION = "2027-01-01"
+
+
+class FakeSnapshotProvider:
+    """The deployment's published catalog versions, answered synchronously.
+
+    The synchronous twin of :class:`FakeAsyncSnapshotProvider`: the same
+    documents, the same ``(source, version)`` lookup and the same refusal, so the
+    two request tracks can be driven by one description of the deployment.
+    """
+
+    def __init__(self, versions: dict[tuple[str, str], SemanticCatalog] | None = None) -> None:
+        self.versions = dict(versions or {})
+        self.asked: list[tuple[str, str]] = []
+
+    def publish(self, source: str, version: str, catalog: SemanticCatalog) -> None:
+        self.versions[(source, version)] = catalog
+
+    def snapshot(self, source: str, version: str) -> SemanticCatalog:
+        self.asked.append((source, version))
+        published = self.versions.get((source, version))
+        if published is None:
+            raise SemanticCatalogNotFoundError(
+                "this deployment publishes no such catalog version",
+                details={"source": source, "version": version},
+            )
+        return published
+
+
+class FakeAsyncSnapshotProvider(FakeSnapshotProvider):
+    """The asynchronous twin of :class:`FakeSnapshotProvider`."""
+
+    async def snapshot(self, source: str, version: str) -> SemanticCatalog:
+        return super().snapshot(source, version)
+
+
+def published_snapshots(catalog: SemanticCatalog | None = None) -> FakeSnapshotProvider:
+    """One deployment publishing :func:`target_catalog` under the fixed version."""
+    return FakeSnapshotProvider(
+        {(PUBLISHED_SOURCE, PUBLISHED_VERSION): catalog or target_catalog()}
     )
 
 

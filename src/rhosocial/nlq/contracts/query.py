@@ -16,8 +16,8 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from .clarification import QueryDraft
-from .inputs import NlqInput
 from .principal import PrincipalKey
+from .semantics import CatalogSnapshotInput
 
 #: Kinds of stored named query. ``features`` is a reviewed semantic request --
 #: entity, fields, filters, time range, grouping, ordering and a limit -- that
@@ -117,18 +117,24 @@ class NamedQueryList(BaseModel):
     total: int = Field(default=0, ge=0)
 
 
-class QueryRequest(NlqInput):
+class QueryRequest(CatalogSnapshotInput):
     """One request, aimed at a connection or a named query.
 
     Exactly one of ``question`` (natural language) or ``draft`` (a semantic
     draft the clarify stage assesses first) is named; a draft always targets a
     connection, never a stored named query.
+
+    ``source`` and ``catalog_version`` name the published catalog this request
+    links against -- the same two scalars the preparation surface takes. They
+    are required even where the answer needs no linking (a reviewed
+    administrator statement): a request states which published version it acts
+    under, and this service keeps no catalog of its own to fall back on.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     question: str | None = Field(default=None, min_length=1, max_length=4_000)
-    #: A semantic draft: assessed against the active catalog, then run by the loop.
+    #: A semantic draft: assessed against the published catalog, then run.
     draft: QueryDraft | None = None
     #: Target a connection by name, or a stored named query -- exactly one.
     connection: str | None = Field(default=None, min_length=1, max_length=200)

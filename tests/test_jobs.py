@@ -17,24 +17,29 @@ from rhosocial.nlq.contracts.errors import (
 )
 from rhosocial.nlq.contracts.job import JobLimits, JobSubmission, JobView
 from rhosocial.nlq.contracts.principal import PrincipalKey
-from rhosocial.nlq.contracts.semantics import ActivateInput, ReviewInput, SuggestionInput
 from rhosocial.nlq.models.jobs import AsyncJobRepository, JobTimes
 from rhosocial.nlq.models.module import AsyncNlqStorageModule, NlqStorageModule
 from rhosocial.nlq.models.records import AsyncNlqJobRecord, NlqJobRecord
 from rhosocial.nlq.services.connections import ConnectionService
 from rhosocial.nlq.services.connections_async import AsyncConnectionService
-from rhosocial.nlq.services.job_runner import AsyncJobRunner
+from rhosocial.nlq.services.job_runner import AsyncJobRunner, JobRunner
 from rhosocial.nlq.services.jobs import JobService
 from rhosocial.nlq.services.jobs_async import AsyncJobService
+from rhosocial.nlq.services.queries import QueryService
 from rhosocial.nlq.services.queries_async import AsyncQueryService
-from rhosocial.nlq.services.semantics import SemanticService
-from rhosocial.nlq.services.semantics_async import AsyncSemanticService
 from rhosocial.nlq.storage.cipher import CredentialCipher
 from support import (
     PRINCIPAL,
+    PUBLISHED_SOURCE,
+    PUBLISHED_VERSION,
     FakeAsyncProvider,
+    FakeAsyncSnapshotProvider,
+    FakeProvider,
     async_chat_service,
     invalid_draft_answer,
+    published_snapshots,
+    sync_chat_service,
+    target_catalog,
     valid_draft_answer,
 )
 
@@ -56,7 +61,6 @@ async def async_jobs(
 ) -> AsyncJobService:
     connections = AsyncConnectionService(storage, cipher)
     await connections.register(registration(target_database))
-    await publish_catalog(connections, storage)
     return AsyncJobService(connections, storage, cipher)
 
 
@@ -67,48 +71,16 @@ def sync_jobs(
 ) -> JobService:
     connections = ConnectionService(storage, cipher)
     connections.register(registration(target_database))
-    publish_sync_catalog(connections, storage)
     return JobService(connections, storage, cipher)
 
 
-async def publish_catalog(
-    connections: AsyncConnectionService, storage: AsyncNlqStorageModule
-) -> None:
-    """Suggest, review and publish the catalog of the registered target."""
-    semantics = AsyncSemanticService(connections, storage)
-    draft = await semantics.suggest(SuggestionInput(connection="warehouse"), PRINCIPAL)
-    await semantics.review(
-        ReviewInput(
-            connection="warehouse",
-            version=draft.version,
-            entity=draft.entities[0].name,
-            decision="approve",
-        ),
-        PRINCIPAL,
-    )
-    await semantics.activate(
-        ActivateInput(connection="warehouse", version=draft.version), PRINCIPAL
-    )
-
-
-def publish_sync_catalog(connections: ConnectionService, storage: NlqStorageModule) -> None:
-    """The synchronous twin of :func:`publish_catalog`."""
-    semantics = SemanticService(connections, storage)
-    draft = semantics.suggest(SuggestionInput(connection="warehouse"), PRINCIPAL)
-    semantics.review(
-        ReviewInput(
-            connection="warehouse",
-            version=draft.version,
-            entity=draft.entities[0].name,
-            decision="approve",
-        ),
-        PRINCIPAL,
-    )
-    semantics.activate(ActivateInput(connection="warehouse", version=draft.version), PRINCIPAL)
-
-
 def submission(question: str = "list orders") -> JobSubmission:
-    return JobSubmission(connection="warehouse", question=question)
+    return JobSubmission(
+        connection="warehouse",
+        question=question,
+        source=PUBLISHED_SOURCE,
+        catalog_version=PUBLISHED_VERSION,
+    )
 
 
 async def wait_for_state(
@@ -301,7 +273,14 @@ async def test_runner_executes_a_job_through_the_query_service(
 ) -> None:
     jobs = await async_jobs(async_storage, cipher, target_database)
     provider = FakeAsyncProvider([valid_draft_answer()])
-    queries = AsyncQueryService(jobs.connections, async_chat_service(provider), async_storage)
+    queries = AsyncQueryService(
+        jobs.connections,
+        async_chat_service(provider),
+        async_storage,
+        catalogs=FakeAsyncSnapshotProvider(
+            {(PUBLISHED_SOURCE, PUBLISHED_VERSION): target_catalog()}
+        ),
+    )
     runner = AsyncJobRunner(jobs, queries)
     view = await jobs.submit(submission(), PRINCIPAL)
     assert await runner.run_once() == 1
@@ -320,7 +299,14 @@ async def test_runner_records_a_failed_job(
 ) -> None:
     jobs = await async_jobs(async_storage, cipher, target_database)
     provider = FakeAsyncProvider([invalid_draft_answer(), invalid_draft_answer()])
-    queries = AsyncQueryService(jobs.connections, async_chat_service(provider), async_storage)
+    queries = AsyncQueryService(
+        jobs.connections,
+        async_chat_service(provider),
+        async_storage,
+        catalogs=FakeAsyncSnapshotProvider(
+            {(PUBLISHED_SOURCE, PUBLISHED_VERSION): target_catalog()}
+        ),
+    )
     runner = AsyncJobRunner(jobs, queries)
     view = await jobs.submit(submission(), PRINCIPAL)
     assert await runner.run_once() == 1
@@ -336,7 +322,14 @@ async def test_runner_loop_starts_and_stops(
 ) -> None:
     jobs = await async_jobs(async_storage, cipher, target_database)
     provider = FakeAsyncProvider([valid_draft_answer()])
-    queries = AsyncQueryService(jobs.connections, async_chat_service(provider), async_storage)
+    queries = AsyncQueryService(
+        jobs.connections,
+        async_chat_service(provider),
+        async_storage,
+        catalogs=FakeAsyncSnapshotProvider(
+            {(PUBLISHED_SOURCE, PUBLISHED_VERSION): target_catalog()}
+        ),
+    )
     runner = AsyncJobRunner(jobs, queries, poll_interval=0.01)
     view = await jobs.submit(submission(), PRINCIPAL)
     await runner.start()
@@ -367,6 +360,30 @@ def test_sync_lifecycle_matches(
         record = NlqJobRecord.query().where(NlqJobRecord.c.id == view.id).one()
     assert record is not None
     assert record.execution_id == 3
+
+
+def test_sync_runner_links_the_version_the_job_names(
+    storage: NlqStorageModule,
+    cipher: CredentialCipher,
+    target_database: str,
+) -> None:
+    """The synchronous worker builds its request from the job's own scalars."""
+    jobs = sync_jobs(storage, cipher, target_database)
+    provider = FakeProvider([valid_draft_answer()])
+    queries = QueryService(
+        jobs.connections,
+        sync_chat_service(provider),
+        storage,
+        catalogs=published_snapshots(),
+    )
+    runner = JobRunner(jobs, queries)
+    view = jobs.submit(submission(), PRINCIPAL)
+    assert runner.run_once() == 1
+    done = jobs.status(view.id, PRINCIPAL)
+    assert done.state == "succeeded"
+    assert done.execution_id is not None
+    assert queries.get_execution(done.execution_id).status == "succeeded"
+    assert len(provider.calls) == 1
 
 
 def test_sync_quota_is_enforced(

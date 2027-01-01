@@ -145,7 +145,13 @@ TASK_PAGE_REFUSALS: tuple[type[Exception], ...] = tuple(
 
 
 class QueryForm(BaseModel):
-    """What the playground form last submitted, echoed back."""
+    """What the playground form last submitted, echoed back.
+
+    ``source`` and ``catalog_version`` name the published catalog the question
+    links against, exactly as the REST body does: this service keeps no catalog
+    of its own, so the playground asks for the version it should read rather
+    than assuming one.
+    """
 
     model_config = ConfigDict(extra="ignore", frozen=True)
 
@@ -153,6 +159,8 @@ class QueryForm(BaseModel):
     connection: str = ""
     query: str = ""
     model: str = ""
+    source: str = ""
+    catalog_version: str = ""
 
     def request(self) -> QueryRequest:
         """The typed request; its own validators decide what is acceptable."""
@@ -161,6 +169,8 @@ class QueryForm(BaseModel):
             connection=self.connection.strip() or None,
             query=self.query.strip() or None,
             model=self.model.strip() or None,
+            source=self.source.strip(),
+            catalog_version=self.catalog_version.strip(),
         )
 
 

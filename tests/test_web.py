@@ -32,11 +32,9 @@ from rhosocial.nlq.contracts.connection import (
 from rhosocial.nlq.contracts.execution import ExecutionList, ExecutionView
 from rhosocial.nlq.contracts.principal import PrincipalKey
 from rhosocial.nlq.contracts.query import QueryAnswer
-from rhosocial.nlq.contracts.semantics import ActivateInput, ReviewInput, SuggestionInput
 from rhosocial.nlq.models.module import AsyncNlqStorageModule
 from rhosocial.nlq.services.connections_async import AsyncConnectionService
 from rhosocial.nlq.services.queries_async import AsyncQueryService
-from rhosocial.nlq.services.semantics_async import AsyncSemanticService
 from rhosocial.nlq.storage.cipher import CredentialCipher
 from rhosocial.nlq.web.csrf import CsrfProtector
 from rhosocial.nlq.web.i18n import WebI18n
@@ -53,7 +51,14 @@ from rhosocial.nlq.web.session import (
     SessionCookie,
     WebSession,
 )
-from support import FakeAsyncProvider, async_chat_service
+from support import (
+    PUBLISHED_SOURCE,
+    PUBLISHED_VERSION,
+    FakeAsyncProvider,
+    FakeAsyncSnapshotProvider,
+    async_chat_service,
+    target_catalog,
+)
 
 WEB_KEY = "nlq-web-session-key-0123456789abcdef"
 ISSUER = "https://id.example.test/realms/rhosocial"
@@ -154,7 +159,12 @@ def build_app(
 ) -> NlqApp:
     connections = AsyncConnectionService(storage, cipher)
     queries = AsyncQueryService(
-        connections, async_chat_service(provider or FakeAsyncProvider([])), storage
+        connections,
+        async_chat_service(provider or FakeAsyncProvider([])),
+        storage,
+        catalogs=FakeAsyncSnapshotProvider(
+            {(PUBLISHED_SOURCE, PUBLISHED_VERSION): target_catalog()}
+        ),
     )
     return NlqApp.build(
         config=config or make_config(),
@@ -176,23 +186,6 @@ def web_client(app: NlqApp, *, session: WebSession | None = None) -> httpx.Async
     return client
 
 
-async def publish_catalog(app: NlqApp, connection: str = "warehouse") -> None:
-    """Publish the catalog of the registered target, as a deployment would."""
-    owner = PrincipalKey(issuer=ISSUER, subject="owner")
-    semantics = AsyncSemanticService(app.connections, app.storage)
-    draft = await semantics.suggest(SuggestionInput(connection=connection), owner)
-    await semantics.review(
-        ReviewInput(
-            connection=connection,
-            version=draft.version,
-            entity=draft.entities[0].name,
-            decision="approve",
-        ),
-        owner,
-    )
-    await semantics.activate(ActivateInput(connection=connection, version=draft.version), owner)
-
-
 async def register_connection(
     app: NlqApp,
     target_database: str,
@@ -208,9 +201,6 @@ async def register_connection(
             credential=ConnectionCredential(username=READER, password=SECRET),
         )
     )
-    # A question is parsed against the semantic layer, so the playground needs
-    # a published catalog: publish the suggested one, as a deployment would.
-    await publish_catalog(app, name)
 
 
 def plan_answer() -> str:
@@ -795,6 +785,8 @@ async def test_playground_answers_one_question(
             data={
                 "question": "list orders",
                 "connection": "warehouse",
+                "source": PUBLISHED_SOURCE,
+                "catalog_version": PUBLISHED_VERSION,
                 "csrf_token": session.csrf_token,
             },
         )
@@ -833,6 +825,8 @@ async def test_playground_reports_a_normalized_error(
             data={
                 "question": "list orders",
                 "connection": "warehouse",
+                "source": PUBLISHED_SOURCE,
+                "catalog_version": PUBLISHED_VERSION,
                 "csrf_token": session.csrf_token,
             },
         )
@@ -855,7 +849,12 @@ async def test_playground_requires_a_target(
     async with web_client(app, session=session) as client:
         response = await client.post(
             "/query",
-            data={"question": "list orders", "csrf_token": session.csrf_token},
+            data={
+                "question": "list orders",
+                "source": PUBLISHED_SOURCE,
+                "catalog_version": PUBLISHED_VERSION,
+                "csrf_token": session.csrf_token,
+            },
         )
     assert response.status_code == 200
     assert "invalid_request" in response.text
@@ -966,6 +965,8 @@ async def test_executions_are_principal_scoped(
             data={
                 "question": "list orders",
                 "connection": "warehouse",
+                "source": PUBLISHED_SOURCE,
+                "catalog_version": PUBLISHED_VERSION,
                 "csrf_token": owner_session.csrf_token,
             },
         )
@@ -1007,6 +1008,8 @@ async def test_execution_detail_shows_metadata_not_rows(
             data={
                 "question": "list orders",
                 "connection": "warehouse",
+                "source": PUBLISHED_SOURCE,
+                "catalog_version": PUBLISHED_VERSION,
                 "csrf_token": session.csrf_token,
             },
         )

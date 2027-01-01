@@ -67,8 +67,8 @@ def test_named_queries_cover_every_declared_field() -> None:
 def test_provisioning_and_migration_are_idempotent(storage: NlqStorageModule) -> None:
     assert storage.missing_tables() == ()
     assert storage.migration_versions() == set()
-    assert storage.migrate() == (1, 2, 3, 4, 5, 6, 7, 8, 9)
-    assert storage.migration_versions() == {1, 2, 3, 4, 5, 6, 7, 8, 9}
+    assert storage.migrate() == (1, 2, 3, 4, 5, 6, 7, 8, 9, 10)
+    assert storage.migration_versions() == {1, 2, 3, 4, 5, 6, 7, 8, 9, 10}
     assert storage.migrate() == ()
     assert storage.ping() is True
 
@@ -80,7 +80,7 @@ def test_migration_creates_the_result_table(storage: NlqStorageModule) -> None:
         NlqSchema.drop_tables(backend, tuple(NlqTables.model_for(table) for table in result_tables))
         backend.introspector.clear_cache()
     assert set(storage.missing_tables()) == set(result_tables)
-    assert storage.migrate() == (1, 2, 3, 4, 5, 6, 7, 8, 9)
+    assert storage.migrate() == (1, 2, 3, 4, 5, 6, 7, 8, 9, 10)
     assert storage.missing_tables() == ()
 
 
@@ -104,8 +104,8 @@ async def test_async_provisioning_matches_the_sync_one(
     async_storage: AsyncNlqStorageModule,
 ) -> None:
     assert await async_storage.missing_tables() == ()
-    assert await async_storage.migrate() == (1, 2, 3, 4, 5, 6, 7, 8, 9)
-    assert await async_storage.migration_versions() == {1, 2, 3, 4, 5, 6, 7, 8, 9}
+    assert await async_storage.migrate() == (1, 2, 3, 4, 5, 6, 7, 8, 9, 10)
+    assert await async_storage.migration_versions() == {1, 2, 3, 4, 5, 6, 7, 8, 9, 10}
     assert await async_storage.migrate() == ()
     assert await async_storage.ping() is True
 

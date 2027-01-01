@@ -20,14 +20,18 @@ from rhosocial.nlq.app.scopes import NlqScopes
 from rhosocial.nlq.contracts.job import JobLimits
 from rhosocial.nlq.contracts.principal import PrincipalKey
 from rhosocial.nlq.contracts.query import QueryRequest
-from rhosocial.nlq.contracts.semantics import ActivateInput, ReviewInput, SuggestionInput
 from rhosocial.nlq.models.module import AsyncNlqStorageModule
 from rhosocial.nlq.services.connections_async import AsyncConnectionService
 from rhosocial.nlq.services.jobs_async import AsyncJobService
 from rhosocial.nlq.services.queries_async import AsyncQueryService
-from rhosocial.nlq.services.semantics_async import AsyncSemanticService
 from rhosocial.nlq.storage.cipher import CredentialCipher
-from support import FakeAsyncProvider, async_chat_service, valid_draft_answer
+from support import (
+    PUBLISHED_SOURCE,
+    PUBLISHED_VERSION,
+    FakeAsyncProvider,
+    async_chat_service,
+    valid_draft_answer,
+)
 
 SECRET = "top-secret-password"
 
@@ -71,9 +75,11 @@ def build_app(
     target_database: str | None = None,
 ) -> NlqApp:
     connections = AsyncConnectionService(storage, cipher)
-    queries = AsyncQueryService(connections, async_chat_service(provider), storage)
-    jobs = AsyncJobService(connections, storage, cipher)
     catalogs = FakeCatalogProvider({VERSION: catalog()}) if target_database else None
+    queries = AsyncQueryService(
+        connections, async_chat_service(provider), storage, catalogs=catalogs
+    )
+    jobs = AsyncJobService(connections, storage, cipher)
     source_provider = FakeSourceProvider(database=target_database) if target_database else None
     resolver = {
         "token-full": FULL,
@@ -133,36 +139,6 @@ async def register_connection(
     return payload
 
 
-async def publish_catalog(nlq: NlqApp, *, connection: str = "warehouse") -> int:
-    """Draft, approve and publish the stored catalog of one connection.
-
-    The stored catalog has no action: the legacy ``nlq.query``
-    pipeline still links against it, so a test seeds it the way a deployment's
-    own tooling would -- through the service, with an explicit principal. The
-    read-only discovery actions do not read it; they answer the catalog version
-    a source provider published.
-    """
-    assert nlq.connections is not None and nlq.storage is not None
-    semantics = AsyncSemanticService(nlq.connections, nlq.storage)
-    principal = PrincipalKey(issuer="https://id.example", subject="user-1")
-    draft = await semantics.suggest(SuggestionInput(connection=connection), principal)
-    for entity in draft.entities:
-        await semantics.review(
-            ReviewInput(
-                connection=connection,
-                version=draft.version,
-                entity=entity.name,
-                decision="approve",
-            ),
-            principal,
-        )
-    active = await semantics.activate(
-        ActivateInput(connection=connection, version=draft.version), principal
-    )
-    assert active.state == "active"
-    return draft.version
-
-
 async def test_manifest_and_doctor() -> None:
     nlq = NlqApp.build(config=config())
     manifest = nlq.manifest
@@ -208,9 +184,13 @@ async def test_scope_enforcement_on_every_action(
 ) -> None:
     http, nlq = client
     await register_connection(http, target_database)
-    await publish_catalog(nlq)
     # Query: refused without the scope, served with it.
-    query_body = {"question": "list orders", "connection": "warehouse"}
+    query_body = {
+        "question": "list orders",
+        "connection": "warehouse",
+        "source": PUBLISHED_SOURCE,
+        "catalog_version": PUBLISHED_VERSION,
+    }
     refused = await http.post("/v1/query", json=query_body, headers=bearer("token-none"))
     assert refused.status_code == 403
     served = await http.post("/v1/query", json=query_body, headers=bearer("token-query"))
@@ -258,12 +238,13 @@ async def test_query_answer_is_typed_and_carries_no_sql_or_schema(
 ) -> None:
     http, nlq = client
     await register_connection(http, target_database)
-    await publish_catalog(nlq)
     response = await http.post(
         "/v1/query",
         json={
             "question": "list orders",
             "connection": "warehouse",
+            "source": PUBLISHED_SOURCE,
+            "catalog_version": PUBLISHED_VERSION,
             "idempotency_key": "rest-1",
         },
         headers=bearer("token-query"),
@@ -330,7 +311,12 @@ async def test_job_endpoints_are_scoped_and_principal_filtered(
 ) -> None:
     http, _ = client
     await register_connection(http, target_database)
-    body = {"connection": "warehouse", "question": "list orders"}
+    body = {
+        "connection": "warehouse",
+        "question": "list orders",
+        "source": PUBLISHED_SOURCE,
+        "catalog_version": PUBLISHED_VERSION,
+    }
     refused = await http.post("/v1/jobs", json=body, headers=bearer("token-query"))
     assert refused.status_code == 403
     submitted = await http.post("/v1/jobs", json=body, headers=bearer("token-jobs"))
@@ -410,7 +396,12 @@ async def test_over_quota_is_a_429_with_retry_after(
     await nlq.jobs.configure_limits(
         PrincipalKey.from_identity(JOBS_ONLY), JobLimits(max_concurrent=1)
     )
-    body = {"connection": "warehouse", "question": "list orders"}
+    body = {
+        "connection": "warehouse",
+        "question": "list orders",
+        "source": PUBLISHED_SOURCE,
+        "catalog_version": PUBLISHED_VERSION,
+    }
     first = await http.post("/v1/jobs", json=body, headers=bearer("token-jobs"))
     assert first.status_code == 200, first.text
     second = await http.post("/v1/jobs", json=body, headers=bearer("token-jobs"))
@@ -428,9 +419,13 @@ async def test_draft_query_surface(
 ) -> None:
     http, nlq = client
     await register_connection(http, target_database)
-    await publish_catalog(nlq)
 
-    body = {"connection": "warehouse", "draft": {"entity": "order", "fields": [{"name": "status"}]}}
+    body = {
+        "connection": "warehouse",
+        "draft": {"entity": "order", "fields": [{"name": "status"}]},
+        "source": PUBLISHED_SOURCE,
+        "catalog_version": PUBLISHED_VERSION,
+    }
     both = dict(body, question="list orders")
     with pytest.raises(ValueError):
         QueryRequest.model_validate(both)

@@ -438,12 +438,14 @@ class SemanticInput(NlqInput):
 
 
 class CatalogSnapshotInput(NlqInput):
-    """Base of the discovery requests: a source and one published version.
+    """Base of every request that links against one published catalog version.
 
-    Both are scalars a caller names: a source, and the opaque version label its
-    data owner published. Neither is a connection, an address or a physical name,
-    and the catalog itself is fetched from the injected provider, never from
-    this application's storage.
+    Both fields are scalars a caller names: a source, and the opaque version
+    label its data owner published. Neither is a connection, an address or a
+    physical name, and the catalog itself is fetched from the injected provider,
+    never from this application's storage. The discovery requests build on this
+    base, and so do the query requests: no request of this service links against
+    a catalog it wrote itself.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -482,10 +484,9 @@ class ResolveInput(CatalogSnapshotInput):
 class ActiveValueInput(SemanticInput):
     """The same value lookup, through the active catalog of one connection.
 
-    This is the stored catalog's own read path, which the legacy
-    ``nlq.query`` pipeline still links against while it moves
-    onto preparation. It names a connection, not a published version, because
-    that is what the stored catalog is addressed by.
+    This is the stored catalog's own read path, which the storage-level service
+    still carries until the module goes; no request path of this application
+    links against a stored catalog any more.
     """
 
     entity: str = Field(min_length=1, max_length=200)

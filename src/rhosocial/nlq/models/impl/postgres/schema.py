@@ -582,6 +582,8 @@ def create_nlq_jobs(dialect: Any, *, if_not_exists: bool = True) -> CreateTableS
             NlqColumns.integer(dialect, "connection_id"),
             NlqColumns.text(dialect, "question"),
             NlqColumns.string(dialect, "question_fingerprint", 64),
+            NlqColumns.string(dialect, "source", 200),
+            NlqColumns.string(dialect, "catalog_version", 200),
             NlqColumns.string(dialect, "model_hint", 200),
             NlqColumns.string(dialect, "state", 16),
             NlqColumns.moment(dialect, "lease_until", nullable=True),
@@ -932,6 +934,29 @@ def add_nlq_task_runs_annotations(dialect: Any) -> AlterTableStatement:
     )
 
 
+def add_nlq_jobs_source(dialect: Any) -> AlterTableStatement:
+    """``ALTER TABLE nlq_jobs ADD COLUMN source`` (migration 10).
+
+    The published catalog a job links against. A job queued before the column
+    existed names no version, and the worker that claims it answers
+    ``semantic_catalog_not_found`` instead of borrowing one.
+    """
+    return AlterTableStatement(
+        dialect,
+        NlqObjects.table(dialect, "nlq_jobs"),
+        AddColumnAction(dialect, column=NlqColumns.string(dialect, "source", 200)),
+    )
+
+
+def add_nlq_jobs_catalog_version(dialect: Any) -> AlterTableStatement:
+    """``ALTER TABLE nlq_jobs ADD COLUMN catalog_version`` (migration 10)."""
+    return AlterTableStatement(
+        dialect,
+        NlqObjects.table(dialect, "nlq_jobs"),
+        AddColumnAction(dialect, column=NlqColumns.string(dialect, "catalog_version", 200)),
+    )
+
+
 def create_nlq_index(
     dialect: Any,
     *,
@@ -1007,6 +1032,8 @@ class NlqDDL:
                 ("nlq_executions", "rounds"): add_nlq_executions_rounds,
                 ("nlq_executions", "trace"): add_nlq_executions_trace,
                 ("nlq_task_runs", "annotations"): add_nlq_task_runs_annotations,
+                ("nlq_jobs", "source"): add_nlq_jobs_source,
+                ("nlq_jobs", "catalog_version"): add_nlq_jobs_catalog_version,
             }
         )
     )

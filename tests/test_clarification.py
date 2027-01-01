@@ -354,7 +354,6 @@ def test_parse_uses_the_fake_provider_and_semantic_names_only(
     provider = FakeProvider([DRAFT_ANSWER])
     service = ClarificationService(
         ConnectionService(storage, cipher),
-        storage,
         chat=sync_chat_service(provider),
     )
     parsed = service.parse("what did we sell?", catalog())
@@ -375,14 +374,12 @@ def test_parse_repairs_once_then_refuses(
     provider = FakeProvider(["not json", DRAFT_ANSWER])
     service = ClarificationService(
         ConnectionService(storage, cipher),
-        storage,
         chat=sync_chat_service(provider),
     )
     assert service.parse("what did we sell?", catalog()).draft.entity == "sale"
     assert len(provider.calls) == 2
     refusing = ClarificationService(
         ConnectionService(storage, cipher),
-        storage,
         chat=sync_chat_service(FakeProvider(["not json", "still not json"])),
     )
     with pytest.raises(QueryGenerationFailedError):

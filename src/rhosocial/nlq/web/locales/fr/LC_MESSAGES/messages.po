@@ -211,3 +211,9 @@ msgstr "Mode SSL"
 
 msgid "SSL root certificate"
 msgstr "Certificat racine SSL"
+
+msgid "Catalog version"
+msgstr "Version du catalogue"
+
+msgid "Source"
+msgstr "Source"

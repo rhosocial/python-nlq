@@ -17,22 +17,25 @@ from rhosocial.nlq.contracts.query import (
     QueryDefinition,
     QueryRequest,
 )
-from rhosocial.nlq.contracts.semantics import ActivateInput, ReviewInput, SuggestionInput
 from rhosocial.nlq.models.module import AsyncNlqStorageModule, NlqStorageModule
 from rhosocial.nlq.models.records import AsyncNlqExecutionRecord, NlqExecutionRecord
 from rhosocial.nlq.services.connections import ConnectionService
 from rhosocial.nlq.services.connections_async import AsyncConnectionService
 from rhosocial.nlq.services.queries import QueryService
 from rhosocial.nlq.services.queries_async import AsyncQueryService
-from rhosocial.nlq.services.semantics import SemanticService
 from rhosocial.nlq.storage.cipher import CredentialCipher
 from support import (
     PRINCIPAL,
+    PUBLISHED_SOURCE,
+    PUBLISHED_VERSION,
     FakeAsyncProvider,
+    FakeAsyncSnapshotProvider,
     FakeProvider,
     async_chat_service,
     invalid_draft_answer,
+    published_snapshots,
     sync_chat_service,
+    target_catalog,
     valid_draft_answer,
 )
 
@@ -45,22 +48,6 @@ def registration(target_database: str) -> ConnectionRegistration:
     )
 
 
-def publish_catalog(connections: ConnectionService, storage: NlqStorageModule) -> None:
-    """Suggest, review and publish the catalog of the registered target."""
-    semantics = SemanticService(connections, storage)
-    draft = semantics.suggest(SuggestionInput(connection="warehouse"), PRINCIPAL)
-    semantics.review(
-        ReviewInput(
-            connection="warehouse",
-            version=draft.version,
-            entity=draft.entities[0].name,
-            decision="approve",
-        ),
-        PRINCIPAL,
-    )
-    semantics.activate(ActivateInput(connection="warehouse", version=draft.version), PRINCIPAL)
-
-
 def sync_query_service(
     storage: NlqStorageModule,
     cipher: CredentialCipher,
@@ -69,8 +56,12 @@ def sync_query_service(
 ) -> QueryService:
     connections = ConnectionService(storage, cipher)
     connections.register(registration(target_database))
-    publish_catalog(connections, storage)
-    return QueryService(connections, sync_chat_service(provider), storage)
+    return QueryService(
+        connections,
+        sync_chat_service(provider),
+        storage,
+        catalogs=published_snapshots(),
+    )
 
 
 async def async_query_service(
@@ -81,28 +72,14 @@ async def async_query_service(
 ) -> AsyncQueryService:
     connections = AsyncConnectionService(storage, cipher)
     await connections.register(registration(target_database))
-    await _async_publish(connections, storage)
-    return AsyncQueryService(connections, async_chat_service(provider), storage)
-
-
-async def _async_publish(connections: AsyncConnectionService, storage: AsyncNlqStorageModule):
-    from rhosocial.nlq.services.semantics_async import AsyncSemanticService
-
-    semantics = AsyncSemanticService(connections, storage)
-    draft = await semantics.suggest(SuggestionInput(connection="warehouse"), PRINCIPAL)
-    await semantics.review(
-        ReviewInput(
-            connection="warehouse",
-            version=draft.version,
-            entity=draft.entities[0].name,
-            decision="approve",
+    return AsyncQueryService(
+        connections,
+        async_chat_service(provider),
+        storage,
+        catalogs=FakeAsyncSnapshotProvider(
+            {(PUBLISHED_SOURCE, PUBLISHED_VERSION): target_catalog()}
         ),
-        PRINCIPAL,
     )
-    await semantics.activate(
-        ActivateInput(connection="warehouse", version=draft.version), PRINCIPAL
-    )
-    return semantics
 
 
 def execution_by_key(storage: NlqStorageModule, key: str) -> NlqExecutionRecord:
@@ -120,7 +97,13 @@ def test_query_happy_path_records_one_execution(
     provider = FakeProvider([valid_draft_answer()])
     service = sync_query_service(storage, cipher, provider, target_database)
     answer = service.query(
-        QueryRequest(question="list orders", connection="warehouse", idempotency_key="k1"),
+        QueryRequest(
+            question="list orders",
+            connection="warehouse",
+            source=PUBLISHED_SOURCE,
+            catalog_version=PUBLISHED_VERSION,
+            idempotency_key="k1",
+        ),
         PRINCIPAL,
     )
     assert answer.columns == ("status",)
@@ -156,7 +139,11 @@ def test_idempotent_replay_returns_the_recorded_execution(
     provider = FakeProvider([valid_draft_answer()])
     service = sync_query_service(storage, cipher, provider, target_database)
     request = QueryRequest(
-        question="list orders", connection="warehouse", idempotency_key="same-key"
+        question="list orders",
+        connection="warehouse",
+        source=PUBLISHED_SOURCE,
+        catalog_version=PUBLISHED_VERSION,
+        idempotency_key="same-key",
     )
     first = service.query(request, PRINCIPAL)
     second = service.query(request, PRINCIPAL)
@@ -177,7 +164,12 @@ def test_disabled_connection_is_refused_without_calling_the_model(
     service.connections.disable("warehouse")
     with pytest.raises(ConnectionDisabledError):
         service.query(
-            QueryRequest(question="list orders", connection="warehouse"),
+            QueryRequest(
+                question="list orders",
+                connection="warehouse",
+                source=PUBLISHED_SOURCE,
+                catalog_version=PUBLISHED_VERSION,
+            ),
             PRINCIPAL,
         )
     assert provider.calls == []
@@ -192,7 +184,13 @@ def test_an_unparseable_question_is_refused_and_recorded_as_failed(
     service = sync_query_service(storage, cipher, provider, target_database)
     with pytest.raises(QueryGenerationFailedError):
         service.query(
-            QueryRequest(question="list orders", connection="warehouse", idempotency_key="bad"),
+            QueryRequest(
+                question="list orders",
+                connection="warehouse",
+                source=PUBLISHED_SOURCE,
+                catalog_version=PUBLISHED_VERSION,
+                idempotency_key="bad",
+            ),
             PRINCIPAL,
         )
     record = execution_by_key(storage, "bad")
@@ -218,7 +216,15 @@ def test_named_admin_statement_executes_without_the_model(
         ),
         PRINCIPAL,
     )
-    answer = service.query(QueryRequest(question="paid orders", query="paid-orders"), PRINCIPAL)
+    answer = service.query(
+        QueryRequest(
+            question="paid orders",
+            query="paid-orders",
+            source=PUBLISHED_SOURCE,
+            catalog_version=PUBLISHED_VERSION,
+        ),
+        PRINCIPAL,
+    )
     assert answer.columns == ("id", "status")
     assert answer.row_count == 2
     assert provider.calls == []
@@ -252,7 +258,15 @@ def test_named_features_execute_without_the_model(
         ),
         PRINCIPAL,
     )
-    answer = service.query(QueryRequest(question="first two", query="first-two"), PRINCIPAL)
+    answer = service.query(
+        QueryRequest(
+            question="first two",
+            query="first-two",
+            source=PUBLISHED_SOURCE,
+            catalog_version=PUBLISHED_VERSION,
+        ),
+        PRINCIPAL,
+    )
     assert answer.row_count == 2
     assert provider.calls == []
 
@@ -278,7 +292,15 @@ def test_a_named_request_is_assessed_against_the_target(
         PRINCIPAL,
     )
     with pytest.raises(QueryGenerationFailedError):
-        service.query(QueryRequest(question="broken", query="broken"), PRINCIPAL)
+        service.query(
+            QueryRequest(
+                question="broken",
+                query="broken",
+                source=PUBLISHED_SOURCE,
+                catalog_version=PUBLISHED_VERSION,
+            ),
+            PRINCIPAL,
+        )
     assert provider.calls == []
 
 
@@ -290,7 +312,13 @@ async def test_async_query_happy_path_records_one_execution(
     provider = FakeAsyncProvider([valid_draft_answer()])
     service = await async_query_service(async_storage, cipher, provider, target_database)
     answer = await service.query(
-        QueryRequest(question="list orders", connection="warehouse", idempotency_key="a1"),
+        QueryRequest(
+            question="list orders",
+            connection="warehouse",
+            source=PUBLISHED_SOURCE,
+            catalog_version=PUBLISHED_VERSION,
+            idempotency_key="a1",
+        ),
         PRINCIPAL,
     )
     assert answer.row_count == 3
@@ -314,7 +342,13 @@ async def test_async_replay_skips_the_model(
 ) -> None:
     provider = FakeAsyncProvider([valid_draft_answer()])
     service = await async_query_service(async_storage, cipher, provider, target_database)
-    request = QueryRequest(question="list orders", connection="warehouse", idempotency_key="again")
+    request = QueryRequest(
+        question="list orders",
+        connection="warehouse",
+        source=PUBLISHED_SOURCE,
+        catalog_version=PUBLISHED_VERSION,
+        idempotency_key="again",
+    )
     first = await service.query(request, PRINCIPAL)
     second = await service.query(request, PRINCIPAL)
     assert second.execution_id == first.execution_id
@@ -332,7 +366,12 @@ async def test_async_disabled_connection_is_refused(
     await service.connections.disable("warehouse")
     with pytest.raises(ConnectionDisabledError):
         await service.query(
-            QueryRequest(question="list orders", connection="warehouse"),
+            QueryRequest(
+                question="list orders",
+                connection="warehouse",
+                source=PUBLISHED_SOURCE,
+                catalog_version=PUBLISHED_VERSION,
+            ),
             PRINCIPAL,
         )
     assert provider.calls == []

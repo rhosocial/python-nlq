@@ -174,7 +174,12 @@ async def test_end_to_end_read_only_query(
     provider = FakeAsyncProvider([answer_json])
     queries = AsyncQueryService(tracker, async_chat_service(provider), async_storage)
     answer = await queries.query(
-        QueryRequest(question="how many repositories are tracked?", connection="tracker"),
+        QueryRequest(
+            question="how many repositories are tracked?",
+            connection="tracker",
+            source="tracker",
+            catalog_version="live",
+        ),
         PRINCIPAL,
     )
     assert answer.columns == ("repositories",)

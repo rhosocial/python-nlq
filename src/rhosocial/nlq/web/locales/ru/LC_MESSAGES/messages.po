@@ -211,3 +211,9 @@ msgstr "Режим SSL"
 
 msgid "SSL root certificate"
 msgstr "Корневой сертификат SSL"
+
+msgid "Catalog version"
+msgstr "Версия каталога"
+
+msgid "Source"
+msgstr "Источник"

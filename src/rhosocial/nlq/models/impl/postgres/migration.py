@@ -170,6 +170,14 @@ class NlqMigrations:
             version=9,
             name="data-source configuration is a one-action user task",
         ),
+        NlqMigration(
+            version=10,
+            name="a job names the published catalog version it links against",
+            add_columns=(
+                ("nlq_jobs", "source"),
+                ("nlq_jobs", "catalog_version"),
+            ),
+        ),
     )
 
     @classmethod

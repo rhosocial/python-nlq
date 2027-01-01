@@ -406,3 +406,9 @@ msgstr "SSL 模式"
 
 msgid "SSL root certificate"
 msgstr "SSL 根证书"
+
+msgid "Catalog version"
+msgstr "目录版本"
+
+msgid "Source"
+msgstr "数据源"

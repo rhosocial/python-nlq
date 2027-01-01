@@ -13,6 +13,12 @@
     <input id="query" name="query" type="text" value="{{ form.query }}">
   </div>
   <div class="field-row">
+    <label for="source">{{ _("Source") }}</label>
+    <input id="source" name="source" type="text" value="{{ form.source }}" placeholder="warehouse" required>
+    <label for="catalog_version">{{ _("Catalog version") }}</label>
+    <input id="catalog_version" name="catalog_version" type="text" value="{{ form.catalog_version }}" required>
+  </div>
+  <div class="field-row">
     <label for="model">{{ _("Model (optional)") }}</label>
     <input id="model" name="model" type="text" value="{{ form.model }}">
   </div>

@@ -22,7 +22,9 @@ are built on it, and both are trimmed for the caller:
 Both ports are asynchronous, so this service is too: it has no synchronous twin
 because it would have nothing to run synchronously. The asymmetry is the
 dependency's (``CatalogProvider.snapshot`` and ``AsyncSourceProvider.open`` are
-async-only), not a missing implementation.
+async-only), not a missing implementation. The synchronous request track needs
+no *service* here -- only the version itself -- so it reads
+:class:`SnapshotReader`, the synchronous twin of the provider port.
 """
 
 from __future__ import annotations
@@ -72,6 +74,23 @@ class CatalogProvider(Protocol):
     """
 
     async def snapshot(self, source: str, version: str) -> SemanticCatalog:
+        """The immutable catalog version of one source."""
+        ...
+
+
+class SnapshotReader(Protocol):
+    """The same published snapshots, answered synchronously.
+
+    The synchronous track of the request path (``QueryService`` behind a
+    synchronous storage module, and the synchronous job runner) has no coroutine
+    to await ``CatalogProvider.snapshot`` in, so it takes this twin of the port
+    with the same method name and the same contract. A provider that is a plain
+    read -- the published JSON document, for instance -- implements both; a
+    deployment whose provider is only asynchronous answers the synchronous track
+    with ``semantic_catalog_not_found`` instead of guessing a version.
+    """
+
+    def snapshot(self, source: str, version: str) -> SemanticCatalog:
         """The immutable catalog version of one source."""
         ...
 
@@ -218,4 +237,4 @@ class AsyncCatalogService:
         return field
 
 
-__all__ = ["AsyncCatalogService", "CatalogProvider", "DEFAULT_RESOLVE_SCAN_LIMIT"]
+__all__ = ["AsyncCatalogService", "CatalogProvider", "DEFAULT_RESOLVE_SCAN_LIMIT", "SnapshotReader"]

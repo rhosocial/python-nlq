@@ -18,6 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from .inputs import NlqInput
 from .principal import PrincipalKey
+from .semantics import CatalogSnapshotInput
 
 #: Lifecycle of one job. ``queued`` and ``running`` hold a concurrency slot;
 #: every other state is terminal and releases it.
@@ -36,8 +37,14 @@ class JobLimits(BaseModel):
     priority: int = Field(default=0, ge=-1_000, le=1_000)
 
 
-class JobSubmission(NlqInput):
-    """A request to run one question in the background."""
+class JobSubmission(CatalogSnapshotInput):
+    """A request to run one question in the background.
+
+    ``source`` and ``catalog_version`` are stored with the job, because the
+    worker that runs it later must link against exactly the published version
+    the submitter named -- never against whatever a deployment publishes by the
+    time the job is claimed.
+    """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
