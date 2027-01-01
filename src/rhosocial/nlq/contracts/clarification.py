@@ -42,6 +42,11 @@ ClarificationCode = Literal[
     "unknown_group_field",
     "unknown_order_field",
     "unknown_time_field",
+    "unknown_relation",
+    "relation_not_reachable",
+    "missing_join_key",
+    "ambiguous_field",
+    "duplicate_join_alias",
     "field_not_in_schema",
     "ambiguous_value",
     "conflicting_values",
@@ -49,6 +54,8 @@ ClarificationCode = Literal[
     "duplicate_filter",
     "operator_not_allowed",
     "aggregate_on_dimension",
+    "having_on_dimension",
+    "having_operator_not_allowed",
     "time_range_inverted",
     "time_range_type",
     "invalid_between",
@@ -66,6 +73,9 @@ ClarificationCode = Literal[
 
 #: How one bounded run ended.
 QueryRunOutcome = Literal["succeeded", "answered_empty", "cannot_answer"]
+
+#: The closed operator subset a ``having`` predicate may use.
+HAVING_OPERATORS: tuple[OperatorName, ...] = ("eq", "ne", "lt", "le", "gt", "ge", "between")
 
 
 class FieldOrder(BaseModel):
@@ -119,12 +129,14 @@ class DraftFilter(BaseModel):
     @model_validator(mode="after")
     def validate_value(self) -> DraftFilter:
         """The value shape the operator demands, exactly as the plan demands it."""
-        if self.operator == "is_null":
+        if self.operator in {"is_null", "is_not_null"}:
             if self.value is not None:
-                raise ValueError("is_null takes no value")
+                raise ValueError(f"{self.operator} takes no value")
         elif self.value is None:
             raise ValueError(f"operator {self.operator!r} requires a value")
-        if self.operator in {"in", "between"} and not isinstance(self.value, (list, tuple)):
+        if self.operator in {"in", "not_in", "between"} and not isinstance(
+            self.value, (list, tuple)
+        ):
             raise ValueError(f"{self.operator} takes a list of values")
         return self
 
@@ -146,6 +158,25 @@ class QueryDraft(BaseModel):
     group_by: tuple[str, ...] = Field(default=(), max_length=32)
     order_by: tuple[FieldOrder, ...] = Field(default=(), max_length=16)
     limit: int | None = Field(default=None, ge=1, le=1_000)
+    distinct: bool = False
+    having: tuple[DraftFilter, ...] = Field(default=(), max_length=32)
+
+    @model_validator(mode="after")
+    def validate_shape(self) -> QueryDraft:
+        """Cross-field rules of the draft, stated once where it is built."""
+        aggregates = tuple(entry for entry in self.fields if entry.aggregation is not None)
+        if self.having:
+            if not (self.group_by or aggregates):
+                raise ValueError("having needs group_by or an aggregate field")
+            for entry in self.having:
+                if entry.operator not in HAVING_OPERATORS:
+                    raise ValueError(
+                        f"having does not allow operator {entry.operator!r}; allowed: "
+                        f"{', '.join(HAVING_OPERATORS)}"
+                    )
+        if self.distinct and aggregates and not self.group_by:
+            raise ValueError("distinct with aggregates needs a group_by")
+        return self
 
 
 class LinkedMeasure(BaseModel):
@@ -184,6 +215,8 @@ class LinkedQuery(BaseModel):
     group_by: tuple[str, ...] = Field(default=(), max_length=32)
     order_by: tuple[FieldOrder, ...] = Field(default=(), max_length=16)
     limit: int = Field(default=100, ge=1, le=1_000)
+    distinct: bool = False
+    having: tuple[LinkedFilter, ...] = Field(default=(), max_length=32)
 
     @model_validator(mode="after")
     def validate_projection(self) -> LinkedQuery:
@@ -350,6 +383,7 @@ __all__ = [
     "DraftField",
     "DraftFilter",
     "FieldOrder",
+    "HAVING_OPERATORS",
     "LinkedFilter",
     "LinkedMeasure",
     "LinkedQuery",

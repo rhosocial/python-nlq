@@ -94,9 +94,9 @@ def test_the_catalog_reaches_the_prompt_and_rows_never_do() -> None:
     assert "Semantic catalog (version 1)" in text
     assert "- order (Order)" in text
     assert (
-        "status (dimension, text; operators: eq,ne,contains,starts_with,ends_with,in,is_null)"
-        in (text)
-    )
+        "status (dimension, text; operators: "
+        "eq,ne,contains,starts_with,ends_with,in,not_in,is_null,is_not_null)"
+    ) in text
     assert "Question: list orders" in text
     assert "customers" not in text
     assert "created_at" not in text

@@ -62,13 +62,16 @@ class DraftPromptBuilder:
   "entity": null | "<semantic entity>",
   "fields": [
     {"name": "<semantic field>",
-     "aggregation": null | "count" | "sum" | "avg" | "min" | "max"}
+     "aggregation": null | "count" | "sum" | "avg" | "min" | "max"
+                    | "count_distinct"}
   ],
   "filters": [
     {"field": "<semantic field>",
-     "operator": "eq" | "ne" | "lt" | "le" | "gt" | "ge" | "in" | "contains"
-                 | "starts_with" | "ends_with" | "between" | "is_null",
-     "value": <one scalar, or a list for "in" / "between", omitted for "is_null">}
+     "operator": "eq" | "ne" | "lt" | "le" | "gt" | "ge" | "in" | "not_in"
+                 | "contains" | "starts_with" | "ends_with" | "between"
+                 | "is_null" | "is_not_null",
+     "value": <one scalar, a list for "in" / "not_in" / "between",
+               omitted for "is_null" / "is_not_null">}
   ],
   "time_range": null | {
     "field": "<temporal semantic field>",
@@ -77,21 +80,34 @@ class DraftPromptBuilder:
   },
   "group_by": ["<semantic field>"],
   "order_by": [{"field": "<semantic field>", "direction": "asc" | "desc"}],
-  "limit": null | <1..1000>
+  "limit": null | <1..1000>,
+  "distinct": false,
+  "having": [
+    {"field": "<aggregated semantic field>",
+     "operator": "eq" | "ne" | "lt" | "le" | "gt" | "ge" | "between",
+     "value": <one scalar, or a list for "between">}
+  ]
 }"""
 
     #: What a draft means and how it must be used.
     RULES = """\
 Rules:
-- Every name is a semantic name from the catalog: an entity, or one of its fields.
-  Never invent a field and never write a database table or column name.
+- Every name is a semantic name from the catalog: an entity, a relation, or one
+  of their fields. Never invent a field and never write a database table or
+  column name.
 - A draft is allowed to be partial: omit (or null) every slot the question does
   not state. Do not guess a value the question does not give.
 - Leave "entity" out only when the question names no entity at all.
-- An aggregation is only meaningful on a measure; leave it null for a dimension.
-- A filter operator must be one the field allows; "in" and "between" take a list,
-  "is_null" takes no value, every other operator takes one scalar.
+- An aggregation is only meaningful on a measure; leave it null for a dimension,
+  except "count_distinct", which any field may take.
+- A filter operator must be one the field allows; "in", "not_in" and "between"
+  take a list, "is_null" and "is_not_null" take no value, every other operator
+  takes one scalar.
 - A time range applies to one temporal field and needs a start or an end.
+- "having" filters groups by an aggregated field, so it needs a "group_by" or an
+  aggregated field; it only allows the comparison operators and "between".
+- "distinct" applies to the projected rows; with an aggregate it needs a
+  "group_by".
 - Reply with the JSON object only: no prose, no markdown fences."""
 
     def system_prompt(self) -> str:

@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 from .clarification import (
+    HAVING_OPERATORS,
     CannotAnswer,
     ClarificationCode,
     ClarificationIssue,
@@ -179,6 +180,7 @@ __all__ = [
     "ExpressionPlan",
     "FieldKind",
     "FieldOrder",
+    "HAVING_OPERATORS",
     "FieldView",
     "FilterValue",
     "IdempotentReplayFailedError",

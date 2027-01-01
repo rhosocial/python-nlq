@@ -61,6 +61,7 @@ from rhosocial.activerecord.backend.expression import (
 from rhosocial.activerecord.backend.expression.bases import BaseExpression, SQLPredicate
 from rhosocial.activerecord.backend.expression.objects import Table
 from rhosocial.activerecord.backend.expression.sources import NamedRelationRef
+from rhosocial.activerecord.backend.expression.statements.dql import SelectModifier
 from rhosocial.activerecord.backend.expression.types import (
     BigIntType,
     BooleanType,
@@ -71,7 +72,7 @@ from rhosocial.activerecord.backend.expression.types import (
     TimestampType,
 )
 
-from ..contracts.clarification import LinkedFilter, LinkedQuery
+from ..contracts.clarification import HAVING_OPERATORS, LinkedFilter, LinkedQuery
 from ..contracts.plan import ExpressionPlan, FilterValue, PlanReference, Scalar
 from ..contracts.schema import SchemaSnapshot
 from ..contracts.semantics import SemanticCatalog, SemanticEntity, SemanticField
@@ -277,9 +278,31 @@ class PlanCompiler:
                     )
                 )
                 continue
-            factory = self.AGGREGATES[measure.aggregation]
-            expressions.append(factory(self.dialect, self.field_column(field), alias=field.name))
+            expressions.append(
+                self.aggregate_expression(
+                    measure.aggregation, self.field_column(field), alias=field.name
+                )
+            )
         return expressions
+
+    def aggregate_expression(
+        self,
+        aggregation: str,
+        operand: BaseExpression,
+        *,
+        alias: str | None = None,
+    ) -> BaseExpression:
+        """The aggregate node for one linked aggregation, typed by the dialect."""
+        if aggregation == "count_distinct":
+            return count(self.dialect, operand, is_distinct=True, alias=alias)
+        factory = self.AGGREGATES.get(aggregation)
+        if factory is None:
+            raise UnsupportedPlanFeatureError(
+                path="fields",
+                feature=f"aggregate {aggregation!r}",
+                reason=f"the compiler has no aggregate node for {aggregation!r}",
+            )
+        return factory(self.dialect, operand, alias=alias)
 
     def projection_references(
         self,
@@ -335,8 +358,27 @@ class PlanCompiler:
         issues: list[PlanIssue],
     ) -> SQLPredicate | None:
         """One filter as the predicate of its operator."""
-        column = self.field_column(field)
-        operator = entry.operator
+        return self.operator_predicate(
+            entity,
+            field,
+            self.field_column(field),
+            entry.operator,
+            entry.value,
+            path,
+            issues,
+        )
+
+    def operator_predicate(
+        self,
+        entity: SemanticEntity,
+        field: SemanticField,
+        column: BaseExpression,
+        operator: str,
+        value: FilterValue,
+        path: str,
+        issues: list[PlanIssue],
+    ) -> SQLPredicate | None:
+        """One predicate over an already-built operand (a column or an aggregate)."""
         if operator not in field.allowed_operators:
             issues.append(
                 PlanIssue(
@@ -348,16 +390,19 @@ class PlanCompiler:
                 )
             )
             return None
-        if operator == "is_null":
-            return IsNullPredicate(self.dialect, column)
-        if operator == "in":
-            values = self.sequence_values(entry.value, path, issues)
+        if operator in {"is_null", "is_not_null"}:
+            return IsNullPredicate(self.dialect, column, is_not=operator == "is_not_null")
+        if operator in {"in", "not_in"}:
+            values = self.sequence_values(value, path, issues)
             if values is None:
                 return None
-            resolved = tuple(self.resolved_value(entity, field, value) for value in values)
-            return InPredicate(self.dialect, column, self.parameter(resolved))
+            resolved = tuple(self.resolved_value(entity, field, item) for item in values)
+            membership = InPredicate(self.dialect, column, self.parameter(resolved))
+            if operator == "not_in":
+                return LogicalPredicate(self.dialect, "NOT", membership)
+            return membership
         if operator == "between":
-            values = self.sequence_values(entry.value, path, issues, length=2)
+            values = self.sequence_values(value, path, issues, length=2)
             if values is None:
                 return None
             low, high = values
@@ -368,7 +413,7 @@ class PlanCompiler:
                 self.parameter(self.resolved_value(entity, field, high)),
             )
         if operator in self.PATTERNS:
-            text = self.text_value(entry.value, path, issues)
+            text = self.text_value(value, path, issues)
             if text is None:
                 return None
             prefix, suffix = self.PATTERNS[operator]
@@ -378,14 +423,14 @@ class PlanCompiler:
                 column,
                 self.parameter(f"{prefix}{text}{suffix}"),
             )
-        value = self.scalar_value(entity, field, entry.value, path, issues)
-        if value is _UNBOUND:
+        scalar = self.scalar_value(entity, field, value, path, issues)
+        if scalar is _UNBOUND:
             return None
         return ComparisonPredicate(
             self.dialect,
             self.COMPARISONS[operator],
             column,
-            self.parameter(value),
+            self.parameter(scalar),
         )
 
     def range_predicates(
@@ -466,7 +511,7 @@ class PlanCompiler:
         *,
         length: int | None = None,
     ) -> list[Scalar] | None:
-        """The list a ``in`` / ``between`` operator needs, checked."""
+        """The list an ``in`` / ``not_in`` / ``between`` operator needs, checked."""
         if not isinstance(value, (list, tuple)) or not value:
             issues.append(
                 PlanIssue(
@@ -511,14 +556,18 @@ class PlanCompiler:
         references: list[PlanReference],
         issues: list[PlanIssue],
     ) -> GroupByHavingClause | None:
-        """Group by the projected dimensions when the request aggregates."""
-        if not linked.measures:
+        """Group by the projected dimensions and filter groups with HAVING."""
+        if not linked.measures and not linked.having:
             if linked.group_by:
                 issues.append(PlanIssue(path="group_by", message="group_by requires an aggregate"))
+            return None
+        if not linked.measures and linked.group_by:
+            issues.append(PlanIssue(path="group_by", message="group_by requires an aggregate"))
             return None
         names = list(linked.dimensions)
         names.extend(name for name in linked.group_by if name not in names)
         grouped: list[BaseExpression] = []
+        grouped_fields: list[tuple[SemanticField, str]] = []
         for name in names:
             field = entity.field(name)
             if field is None:
@@ -530,15 +579,105 @@ class PlanCompiler:
                         )
                     )
                 continue
+            if not self.mapped(field):
+                issues.append(
+                    PlanIssue(
+                        path=(
+                            f"group_by[{linked.group_by.index(name)}]"
+                            if name in linked.group_by
+                            else "fields"
+                        ),
+                        message="the field is mapped to an object this database does not have",
+                    )
+                )
+                continue
             grouped.append(self.field_column(field))
-        if not grouped:
+            grouped_fields.append((field, name))
+        having = self.having_condition(linked, entity, references, issues)
+        if having is not None and not grouped:
+            issues.append(
+                PlanIssue(
+                    path="having",
+                    message=(
+                        "HAVING needs at least one grouped field; the expression layer "
+                        "groups and filters in one clause"
+                    ),
+                )
+            )
             return None
-        references.extend(
-            self.reference(field, "group_by")
-            for field in (entity.field(name) for name in names)
-            if field is not None
-        )
-        return GroupByHavingClause(self.dialect, group_by=grouped)
+        if not grouped and having is None:
+            return None
+        references.extend(self.reference(field, "group_by") for field, _ in grouped_fields)
+        return GroupByHavingClause(self.dialect, group_by=grouped, having=having)
+
+    def having_condition(
+        self,
+        linked: LinkedQuery,
+        entity: SemanticEntity,
+        references: list[PlanReference],
+        issues: list[PlanIssue],
+    ) -> SQLPredicate | None:
+        """Every HAVING predicate, each over the aggregate it names."""
+        predicates: list[SQLPredicate] = []
+        measures = {measure.name: measure for measure in linked.measures}
+        for index, entry in enumerate(linked.having):
+            path = f"having[{index}]"
+            field = entity.field(entry.field)
+            if field is None:
+                issues.append(
+                    PlanIssue(
+                        path=path,
+                        message=f"the catalog version has no field {entry.field!r}",
+                    )
+                )
+                continue
+            if entry.operator not in HAVING_OPERATORS:
+                issues.append(
+                    PlanIssue(
+                        path=f"{path}.operator",
+                        message=(
+                            f"having does not allow operator {entry.operator!r}; "
+                            f"allowed: {', '.join(HAVING_OPERATORS)}"
+                        ),
+                    )
+                )
+                continue
+            measure = measures.get(entry.field)
+            if measure is None:
+                issues.append(
+                    PlanIssue(
+                        path=path,
+                        message=f"{entry.field!r} is not an aggregated field of this request",
+                    )
+                )
+                continue
+            if not self.mapped(field):
+                issues.append(
+                    PlanIssue(
+                        path=path,
+                        message="the field is mapped to an object this database does not have",
+                    )
+                )
+                continue
+            aggregate = self.aggregate_expression(measure.aggregation, self.field_column(field))
+            predicate = self.operator_predicate(
+                entity,
+                field,
+                aggregate,
+                entry.operator,
+                entry.value,
+                path,
+                issues,
+            )
+            if predicate is None:
+                continue
+            references.append(self.reference(field, path))
+            predicates.append(predicate)
+        if not predicates:
+            return None
+        if len(predicates) == 1:
+            return predicates[0]
+        return LogicalPredicate(self.dialect, "AND", *predicates)
 
     def ordering(
         self,
@@ -604,6 +743,7 @@ class PlanCompiler:
             group_by_having=grouping,
             order_by=ordering,
             limit_offset=LimitOffsetClause(self.dialect, limit=fetch_limit),
+            select_modifier=SelectModifier.DISTINCT if linked.distinct else None,
         )
 
     # ---- expression pieces --------------------------------------------------

@@ -38,7 +38,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from rhosocial.activerecord.backend.expression import QueryStatement
 
 #: Aggregate functions a linked measure may request.
-Aggregate: TypeAlias = Literal["count", "sum", "avg", "min", "max"]
+Aggregate: TypeAlias = Literal["count", "sum", "avg", "min", "max", "count_distinct"]
 #: Sort direction of one ordering term.
 Direction: TypeAlias = Literal["asc", "desc"]
 #: A bound scalar. Floats are deliberately absent: money and ids stay exact.

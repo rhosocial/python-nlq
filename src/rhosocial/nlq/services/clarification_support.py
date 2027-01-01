@@ -35,6 +35,7 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..contracts.clarification import (
+    HAVING_OPERATORS,
     ClarificationCode,
     ClarificationIssue,
     DraftAssessment,
@@ -112,6 +113,7 @@ class DraftAssessor:
             self.check_time_range(draft, entity, snapshot, conflicts, unsupported)
             self.check_grouping(draft, entity, snapshot, conflicts, unsupported)
             self.check_ordering(draft, entity, snapshot, unsupported)
+            self.check_having(draft, entity, snapshot, conflicts, unsupported)
             self.derive_grouping(draft, entity, assumptions)
         if draft.limit is None:
             assumptions.append(
@@ -204,7 +206,7 @@ class DraftAssessor:
             seen.add(entry.name)
             self.check_mapping(slot, snapshot, field, unsupported)
             if entry.aggregation is not None:
-                if field.kind == "dimension":
+                if field.kind == "dimension" and entry.aggregation != "count_distinct":
                     conflicts.append(
                         self.issue(
                             f"{slot}.aggregation",
@@ -415,6 +417,64 @@ class DraftAssessor:
                 continue
             self.check_mapping(slot, snapshot, field, unsupported)
 
+    def check_having(
+        self,
+        draft: QueryDraft,
+        entity: SemanticEntity,
+        snapshot: SchemaSnapshot,
+        conflicts: list[ClarificationIssue],
+        unsupported: list[ClarificationIssue],
+    ) -> None:
+        """Every having predicate names an aggregated field and a closed operator."""
+        if not draft.having:
+            return
+        aggregated = self.aggregated_names(draft, entity)
+        for index, entry in enumerate(draft.having):
+            slot = f"having[{index}]"
+            if entry.operator not in HAVING_OPERATORS:
+                conflicts.append(
+                    self.issue(
+                        f"{slot}.operator",
+                        "having_operator_not_allowed",
+                        f"having does not allow operator {entry.operator!r}",
+                        allowed_operators=HAVING_OPERATORS,
+                    )
+                )
+            field = entity.field(entry.field)
+            if field is None:
+                unsupported.append(self.unknown_field(slot, entity, entry.field))
+                continue
+            self.check_mapping(slot, snapshot, field, unsupported)
+            if entry.field not in aggregated:
+                conflicts.append(
+                    self.issue(
+                        slot,
+                        "having_on_dimension",
+                        f"{field.name!r} is not aggregated; having tests an aggregate",
+                    )
+                )
+            self.check_value_shape(slot, entry.operator, entry.value, conflicts)
+            problem = self.value_problem(field, entry.value)
+            if problem is not None:
+                conflicts.append(
+                    self.issue(
+                        f"{slot}.value",
+                        "value_type_mismatch",
+                        f"the value of {field.name!r} {problem}",
+                    )
+                )
+
+    def aggregated_names(self, draft: QueryDraft, entity: SemanticEntity) -> set[str]:
+        """The projected fields an aggregate (explicit or default) stands behind."""
+        names: set[str] = set()
+        for entry in draft.fields:
+            field = entity.field(entry.name)
+            if field is None:
+                continue
+            if entry.aggregation is not None or field.kind == "measure":
+                names.add(field.name)
+        return names
+
     def derive_grouping(
         self,
         draft: QueryDraft,
@@ -464,7 +524,7 @@ class DraftAssessor:
             field = entity.field(entry.name)
             if field is None:
                 continue
-            if field.kind == "measure":
+            if self.is_aggregated(entry, field):
                 aggregation = entry.aggregation or field.aggregation
                 if aggregation is not None:
                     measures.append(LinkedMeasure(name=field.name, aggregation=aggregation))
@@ -487,13 +547,26 @@ class DraftAssessor:
                 FieldOrder(field=entry.field, direction=entry.direction) for entry in draft.order_by
             ),
             limit=draft.limit if draft.limit is not None else self.DEFAULT_LIMIT,
+            distinct=draft.distinct,
+            having=tuple(
+                LinkedFilter(field=entry.field, operator=entry.operator, value=entry.value)
+                for entry in draft.having
+            ),
         )
 
+    @classmethod
+    def is_aggregated(cls, entry: Any, field: SemanticField) -> bool:
+        """Whether a draft field projects an aggregate expression."""
+        return entry.aggregation is not None or field.kind == "measure"
+
     def needs_grouping(self, draft: QueryDraft, entity: SemanticEntity) -> bool:
-        """Whether the draft projects both a dimension and a measure."""
-        kinds = {
-            field.kind for entry in draft.fields if (field := entity.field(entry.name)) is not None
-        }
+        """Whether the draft projects both an unaggregated field and one aggregated."""
+        kinds: set[str] = set()
+        for entry in draft.fields:
+            field = entity.field(entry.name)
+            if field is None:
+                continue
+            kinds.add("measure" if self.is_aggregated(entry, field) else "dimension")
         return kinds == {"dimension", "measure"}
 
     # ---- small shared answers ----------------------------------------------
@@ -515,13 +588,13 @@ class DraftAssessor:
                         "between needs exactly two values",
                     )
                 )
-        elif operator == "in":
+        elif operator in {"in", "not_in"}:
             if not isinstance(value, (list, tuple)) or not value:
                 conflicts.append(
                     self.issue(
                         f"{slot}.value",
                         "invalid_in",
-                        "in needs at least one value",
+                        f"{operator} needs at least one value",
                     )
                 )
 

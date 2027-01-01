@@ -211,7 +211,7 @@ def test_operator_not_allowed_carries_the_allowed_set() -> None:
     assert codes(assessment.conflicts) == {"operator_not_allowed"}
     issue = assessment.conflicts[0]
     assert issue.slot == "filters[0].operator"
-    assert issue.allowed_operators == ("eq", "ne", "in", "is_null")
+    assert issue.allowed_operators == ("eq", "ne", "in", "not_in", "is_null", "is_not_null")
 
 
 def test_aggregate_on_dimension_is_a_conflict() -> None:
