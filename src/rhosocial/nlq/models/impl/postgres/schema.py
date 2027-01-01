@@ -429,10 +429,15 @@ class NlqObjects:
     (``schema_name=``) of :class:`Table` / :class:`Index`, never text glued onto
     a name.
 
-    A **table** carries the application schema. An **index** does not, and that
-    is not an oversight: ``CREATE INDEX`` takes a bare identifier and places the
-    index in the schema that owns the table, so a qualified index name is a
-    syntax error the server rejects rather than a place the caller can choose.
+    A **table** and an **index** both declare the application schema -- an index
+    is an object of that namespace, not of its table's: ``CREATE INDEX ix ON
+    nlq.t`` names two objects in two namespaces, and ``DROP INDEX nlq.ix`` needs
+    the schema to address the index at all. ``CREATE INDEX`` is the one position
+    where the schema cannot be written (the statement creates the index in its
+    table's schema and a qualified name there is a syntax error), so the
+    dialect's formatter omits that level there and keeps it everywhere else.
+    The declaration therefore states where the index lives; the formatter
+    decides which of the two spellings its grammar wants.
     """
 
     @staticmethod
@@ -442,8 +447,8 @@ class NlqObjects:
 
     @staticmethod
     def index(dialect: Any, name: str) -> IndexObject:
-        """One of this application's indexes, named bare (its table places it)."""
-        return IndexObject(dialect, name, schema_name=None)
+        """One of this application's indexes, in the application schema."""
+        return IndexObject(dialect, name, schema_name=NlqSchemaPlacement.qualified_for(dialect))
 
 
 # ---- named queries -----------------------------------------------------------
@@ -938,15 +943,21 @@ def create_nlq_index(
 ) -> CreateIndexStatement:
     """One ``CREATE INDEX``; ``columns`` is the comma-separated column list.
 
-    The **table** carries the application schema; the **index name** does not.
-    That is the engine's grammar rather than a shortcut: ``CREATE INDEX`` takes a
-    bare identifier and creates the index in the schema that owns the table, so a
-    qualified name there is a syntax error -- the server answers
-    ``syntax error at or near "."`` for ``CREATE INDEX "nlq"."ix" ON ...``. The
-    index still lives in ``nlq`` (PostgreSQL places it beside its table); naming
-    it bare is the only spelling that says so. Indexes stay idempotent
-    (``IF NOT EXISTS``) because provisioning and every migration step ask for
-    them again; a repeated run adds nothing.
+    Both the **index** and its **table** declare the application schema
+    (``NlqObjects`` states it once for each); the rendered statement writes the
+    schema on the table and leaves the index name bare. That is the framework's
+    formatter answering this statement position, not a shortcut here:
+    ``CREATE INDEX`` takes a bare identifier and creates the index in the schema
+    that owns the table, so a qualified name there is a syntax error (the server
+    answers ``syntax error at or near "."`` for ``CREATE INDEX "nlq"."ix" ON
+    ...``). The framework guarantees the split -- the index keeps its declared
+    schema and the `CREATE INDEX` position renders it unqualified -- because
+    ``supports_create_index_schema_qualification()`` is per-statement-position
+    and defaults to ``False``; its guard is
+    ``feature/backend/core/test_create_index_schema_qualification.py`` in
+    ``rhosocial-activerecord``. Indexes stay idempotent (``IF NOT EXISTS``)
+    because provisioning and every migration step ask for them again; a
+    repeated run adds nothing.
     """
     return CreateIndexStatement(
         dialect,

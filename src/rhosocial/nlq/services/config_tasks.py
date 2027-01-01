@@ -42,7 +42,6 @@ row is written on the connection its caller already holds.
 from __future__ import annotations
 
 import hashlib
-import json
 import secrets
 from datetime import datetime, timezone
 from typing import Any, Protocol
@@ -290,17 +289,16 @@ class ConfigTaskRows:
 
     @staticmethod
     def payload(value: Any) -> ConfigTaskOutcome:
-        """One stored outcome as its typed model; unreadable reads as failed."""
-        stored = value
-        if isinstance(stored, str):
-            try:
-                stored = json.loads(stored)
-            except ValueError:
-                return ConfigTaskOutcome.failure("outcome_unreadable", "")
-        if not isinstance(stored, dict):
+        """One stored outcome as its typed model; unreadable reads as failed.
+
+        The column holds the JSON object itself: the framework's field adapters
+        run on every write path, the terminal transition's compare-and-swap
+        ``update_all`` included, so this never receives JSON text to decode.
+        """
+        if not isinstance(value, dict):
             return ConfigTaskOutcome.failure("outcome_unreadable", "")
         try:
-            return ConfigTaskOutcome.model_validate(stored)
+            return ConfigTaskOutcome.model_validate(value)
         except ValueError:
             return ConfigTaskOutcome.failure("outcome_unreadable", "")
 
@@ -319,17 +317,6 @@ class ConfigTaskRows:
         """A fresh page reference: unguessable, shown once, never stored."""
         return secrets.token_urlsafe(32)
 
-    @staticmethod
-    def json_text(value: Any) -> str:
-        """One JSON object column's value as the text a bulk update binds.
-
-        ``update_all`` does not run the model's field adapters (a framework
-        defect reported to ``rhosocial-activerecord``), so a compare-and-swap
-        write hands the driver the JSON text the column holds on either backend.
-        Remove this together with that note once ``update_all`` applies adapters.
-        """
-        return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
-
     @classmethod
     def terminal_values(
         cls,
@@ -340,11 +327,19 @@ class ConfigTaskRows:
         person: str,
         at: datetime,
     ) -> dict[str, Any]:
-        """The column values one terminal transition writes."""
+        """The column values one terminal transition writes.
+
+        The outcome is the Python value the model holds; the framework's field
+        adapters run on this write path too (the compare-and-swap ``update_all``
+        is no exception), so nothing here serializes for the column. Guaranteed
+        by the framework -- its guard is
+        ``feature/basic/dml/test_update_all_field_adapters.py`` in
+        ``rhosocial-activerecord``.
+        """
         return {
             "state": state,
             "source": source,
-            "outcome": None if outcome is None else cls.json_text(outcome.model_dump(mode="json")),
+            "outcome": None if outcome is None else outcome.model_dump(mode="json"),
             "active_key": None,
             "completed_at": at if state == STATE_COMPLETED else None,
             "completed_by": person if state == STATE_COMPLETED else None,

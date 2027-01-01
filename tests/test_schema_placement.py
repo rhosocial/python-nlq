@@ -47,14 +47,21 @@ def test_every_create_statement_is_schema_qualified() -> None:
         assert sql.startswith(f'CREATE TABLE IF NOT EXISTS "{SCHEMA}"."{table}"'), sql
 
 
-def test_every_index_is_named_bare_and_its_table_carries_the_schema() -> None:
-    """The table says where the index lands; the index name cannot say it.
+def test_every_index_declares_the_schema_and_renders_its_name_bare() -> None:
+    """The index is an object of ``nlq``; the ``CREATE INDEX`` position cannot say so.
 
-    PostgreSQL's ``CREATE INDEX`` takes a bare identifier and places the index in
-    the schema that owns the table, so a schema-qualified index name there is a
-    syntax error the server rejects (verified live, see
-    ``.claude/plan/2027-01-01/walkthrough/``). The table is qualified and the
-    index name is not: that is the only spelling that names the same index.
+    The declaration states where the index lives (``schema_name=``), on the
+    index as on the table. The rendered statement writes the schema only on
+    ``ON <table>``: PostgreSQL's ``CREATE INDEX`` takes a bare index identifier
+    and creates the index in the schema that owns the table, so a schema there
+    is a syntax error the server rejects (verified live, see
+    ``.claude/plan/2027-01-01/walkthrough/``). That split is the framework's
+    formatter answering this statement position -- guaranteed by
+    ``supports_create_index_schema_qualification()`` (``False`` unless a dialect
+    says otherwise) and pinned by
+    ``feature/backend/core/test_create_index_schema_qualification.py`` in
+    ``rhosocial-activerecord`` -- so this application declares its intent and
+    asserts the shape it renders, without spelling either name by hand.
     """
     dialect = postgres_dialect()
     statements = NlqDDL.index_statements(dialect)
@@ -62,7 +69,7 @@ def test_every_index_is_named_bare_and_its_table_carries_the_schema() -> None:
     known = set(NlqTables.table_names())
     for statement in statements:
         assert statement.table.name in known, statement.table.name
-        assert statement.index.schema_name is None, statement.index.name
+        assert statement.index.schema_name == SCHEMA, statement.index.name
         assert statement.table.schema_name == SCHEMA, statement.table.name
         sql, _params = statement.to_sql()
         assert f'"{SCHEMA}"."{statement.index.name}"' not in sql, sql
@@ -120,6 +127,7 @@ def test_an_engine_without_a_schema_namespace_stays_unqualified() -> None:
     assert create_sql.startswith(f'CREATE TABLE IF NOT EXISTS "{table}"'), create_sql
     assert f'"{SCHEMA}"' not in create_sql, "a namespace SQLite does not have travelled"
     index_sql, _params = NlqDDL.index_statements(dialect)[0].to_sql()
+    assert NlqDDL.index_statements(dialect)[0].index.schema_name is None, "no namespace"
     assert f'"{SCHEMA}"' not in index_sql, index_sql
 
 

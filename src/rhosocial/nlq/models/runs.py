@@ -31,11 +31,9 @@ from rhosocial.activerecord.backend.expression.types import (
     TextType,
     VarCharType,
 )
-from rhosocial.activerecord.backend.type_adapter import JSONAdapter
 from rhosocial.activerecord.base import (
     FieldProxy,
     IdentityAttribute,
-    UseAdapter,
     UseColumnAttributes,
     UseSqlType,
 )
@@ -112,19 +110,17 @@ class _RunFields:
     #: The application's own run fields (the framework's bounded scalar container).
     annotations: Annotated[dict[str, Any] | None, UseSqlType(JsonType())] = None
     wait: Annotated[dict[str, Any] | None, UseSqlType(JsonType())] = None
-    #: The run's artifact references. A JSON *array*, so the field declares the
-    #: JSON adapter -- and that declaration is a workaround, reported to
-    #: ``rhosocial-activerecord``, not the shape this field should need: a bare
-    #: ``list`` annotation is routed to a driver's array adapter by the
-    #: framework's suggestion table, and an array literal is not JSON. Remove the
-    #: ``UseAdapter`` once the framework selects the JSON adapter for a JSON-typed
-    #: list field. The *write* half of the same defect is worked around in
-    #: ``RunRows.json_text`` (``update_all`` binds values without field adapters).
-    artifacts: Annotated[
-        list[dict[str, Any]],
-        UseSqlType(JsonType()),
-        UseAdapter(JSONAdapter(), str),
-    ] = []
+    #: The run's artifact references: a JSON *array*. The field declares its SQL
+    #: type and its Python type and nothing else -- a list-valued JSON field is
+    #: guaranteed to select the backend's JSON adapter, so the value is stored as
+    #: JSON whether it is written by ``save()``, by a bulk operation or by the
+    #: run store's compare-and-swap ``update_all`` (the framework runs the field
+    #: adapters on every write path). Its guards in ``rhosocial-activerecord``
+    #: are ``feature/basic/dml/test_update_all_field_adapters.py`` (the bulk
+    #: update path) and
+    #: ``feature/backend/adapters/test_adapters_field_type_adapters.py`` (a
+    #: JSON-typed list selecting the JSON adapter).
+    artifacts: Annotated[list[dict[str, Any]], UseSqlType(JsonType())] = []
     output: Annotated[dict[str, Any] | None, UseSqlType(JsonType())] = None
     failure: Annotated[str | None, UseSqlType(TextType())] = None
     created_at: Annotated[datetime | None, UseSqlType(DateTimeType())] = None

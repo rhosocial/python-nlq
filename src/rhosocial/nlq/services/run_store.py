@@ -50,7 +50,6 @@ dialect.
 from __future__ import annotations
 
 import hashlib
-import json
 import uuid
 from datetime import datetime, timedelta
 from enum import Enum
@@ -561,26 +560,15 @@ class RunRows:
     models.runs.RunTimes`, which keeps the column convention (naive UTC) and the
     edge convention (aware UTC).
 
-    ``JSON_ARRAY_COLUMNS`` names the columns whose value is a **list**. The
-    framework's bulk update (``update_all``, which is how a run's compare-and-swap
-    commit is made) binds its values without the model's field adapters, so a
-    Python list would reach PostgreSQL as an *array literal* (``{}``) in a JSON
-    column and be unreadable afterwards. This mapping therefore hands the
-    driver the JSON *text* those columns hold, on every commit. It is the same
-    text the column stores on either backend, and the field still declares the
-    JSON adapter for the insert and read paths.
-
-    This is a **workaround for a framework defect, reported to
-    ``rhosocial-activerecord``**: ``update_all`` is the one write path that does
-    not run the model's field adapters, so the same column is written in two
-    different shapes depending on how the row was saved. Delete
-    ``JSON_ARRAY_COLUMNS`` and :meth:`json_text` once ``update_all`` applies
-    field adapters like ``save()`` does; until then every commit must pass the
-    text.
+    Values cross the boundary as the Python values the models hold -- the
+    ``artifacts`` list stays a list, exactly as it does on the ``save()`` path.
+    The framework's field adapters run on every write, the run's
+    compare-and-swap commit (``update_all``) included, so the column receives
+    JSON text either way and this mapping never has to serialize for it. That
+    is guaranteed by the framework (its guard is
+    ``feature/basic/dml/test_update_all_field_adapters.py`` in
+    ``rhosocial-activerecord``), which is why no column here is special-cased.
     """
-
-    #: The JSON columns that hold a list; committed as JSON text, never as a list.
-    JSON_ARRAY_COLUMNS: tuple[str, ...] = ("artifacts",)
 
     @classmethod
     def record(cls, row: Any) -> NlqRunRecord:
@@ -639,16 +627,6 @@ class RunRows:
         )
 
     @classmethod
-    def json_text(cls, value: Any) -> str:
-        """One JSON-array column's value as the text a bulk update binds.
-
-        Needed only because ``update_all`` does not run the field adapters
-        (framework defect, reported to ``rhosocial-activerecord``); remove it
-        together with ``JSON_ARRAY_COLUMNS`` when that changes.
-        """
-        return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
-
-    @classmethod
     def values_from(
         cls,
         run: TaskRun,
@@ -677,7 +655,7 @@ class RunRows:
             "parameters": dict(run.parameters),
             "annotations": run.annotations.model_dump(mode="json"),
             "wait": None if run.wait is None else run.wait.model_dump(mode="json"),
-            "artifacts": cls.json_text([item.model_dump(mode="json") for item in run.artifacts]),
+            "artifacts": [item.model_dump(mode="json") for item in run.artifacts],
             "output": run.output,
             "failure": run.failure,
             "created_at": RunTimes.stored(run.created_at),

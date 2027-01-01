@@ -29,11 +29,9 @@ from rhosocial.activerecord.backend.expression.types import (
     TextType,
     VarCharType,
 )
-from rhosocial.activerecord.backend.type_adapter import JSONAdapter
 from rhosocial.activerecord.base import (
     FieldProxy,
     IdentityAttribute,
-    UseAdapter,
     UseColumn,
     UseColumnAttributes,
     UseConstraint,
@@ -196,27 +194,20 @@ class _SemanticFieldFields:
     description: Annotated[str, UseSqlType(TextType())] = ""
     kind: Annotated[str, UseSqlType(VarCharType(length=16))] = "dimension"
     value_type: Annotated[str, UseSqlType(VarCharType(length=16))] = "text"
-    #: Framework defect workaround, reported to ``rhosocial-activerecord`` and to
-    #: be removed once it is fixed there: a field annotated ``list`` is routed to
-    #: the backend's **array** adapter by its Python type alone, and the declared
-    #: ``UseSqlType(JsonType())`` never enters that choice -- so a JSON column
-    #: holding a list would be written as an array literal and could not be read
-    #: back (on PostgreSQL it lands as ``{}``, which is not a JSON array). The
-    #: explicit JSON adapter is what makes the column hold JSON text instead. It
-    #: is a mitigation, not the intended declaration: delete it when the
-    #: framework picks the JSON adapter for a JSON-typed list field.
-    allowed_operators: Annotated[
-        list[str],
-        UseSqlType(JsonType()),
-        UseAdapter(JSONAdapter(), str),
-    ] = []
+    #: The operators this field accepts, as a JSON array. The field declares its
+    #: SQL type (``JsonType``) and its Python type (``list``) and nothing else: a
+    #: JSON-typed ``list``/``dict`` field is guaranteed to select the backend's
+    #: JSON adapter, so a Python list reaches the column as JSON text on every
+    #: write path -- insert, bulk insert and the bulk ``update_all`` alike. Its
+    #: guards in ``rhosocial-activerecord`` are
+    #: ``feature/backend/adapters/test_adapters_field_type_adapters.py`` (a
+    #: JSON-typed list selecting the JSON adapter) and
+    #: ``feature/basic/dml/test_update_all_field_adapters.py`` (the bulk update
+    #: path running the adapters).
+    allowed_operators: Annotated[list[str], UseSqlType(JsonType())] = []
     unit: Annotated[str, UseSqlType(VarCharType(length=50))] = ""
-    #: Same framework defect and same removal condition as ``allowed_operators``.
-    enum_labels: Annotated[
-        list[dict[str, Any]],
-        UseSqlType(JsonType()),
-        UseAdapter(JSONAdapter(), str),
-    ] = []
+    #: Same declaration rule and same guards as ``allowed_operators``.
+    enum_labels: Annotated[list[dict[str, Any]], UseSqlType(JsonType())] = []
     aggregation: Annotated[str, UseSqlType(VarCharType(length=16))] = ""
     physical_table: Annotated[str, UseSqlType(VarCharType(length=200))] = ""
     physical_column: Annotated[str, UseSqlType(VarCharType(length=200))] = ""
