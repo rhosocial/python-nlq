@@ -444,6 +444,16 @@ and content hashing only, never an execution path.
   repeated submission or terminal read answers the state already reached. A form
   error is a 422 refusal naming the field, never an HTML page. Neither answer
   carries an address, a credential, a schema name or a physical table name.
+- `/admin/tasks` is the **task inbox** of the signed-in principal: only that
+  principal's own tasks, pending first then recent terminal ones, bounded by
+  `limit` (`1..200`, default 50), each with the action label, the read-only
+  target, the state, the deadline and a link to the task page. The link uses the
+  numeric row id (`/admin/tasks/{id}`, resolved for the owner; a delivered
+  reference is never all digits so the two tokens cannot collide, and the
+  reference itself stays stored only as its digest). JSON requests under the
+  same `wants_json` rule answer `TaskInboxResponse` (`tasks` of typed items); an
+  anonymous request redirects to `/login` for HTML and answers the task page's
+  typed 401 refusal for JSON. No signed-in user ever sees another's tasks.
 - `/admin/permissions` is the human-readable permission declaration (read-only,
   no secrets, no DB lookup, no console callback). Access rule: any signed-in
   session (this service has no single admin/operator scope; administration is

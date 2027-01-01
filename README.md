@@ -784,6 +784,7 @@ in-process; they never call the REST surface over HTTP.
 | `/executions` | any session | the caller's own execution metadata |
 | `/executions/{id}` | own row, or `nlq.executions:read` | one execution, metadata only |
 | `/admin/connections` | `nlq.connections:admin` | stored connections + registration form |
+| `/admin/tasks` | any signed-in session (own tasks only) | the task inbox: pending first, then recent terminal tasks, with action label, read-only target, state, deadline and task-page link |
 | `/admin/tasks/{reference}` | the task's own principal (+ `nlq.connections:admin`, fresh evidence) | one configuration task: one action on one read-only source |
 | `/admin/executions` | `nlq.executions:read` | every principal's execution metadata |
 | `/admin/permissions` | signed-in session (read-only; no single admin scope) | permission declaration page |
@@ -838,7 +839,18 @@ into a working URL, and only one completion ends it.
 | `state` | `pending` → `completed` / `declined` / `expired` |
 | `source` / `outcome` | on completion: `executed` / `observed`, `succeeded` / `failed` with a code and a message |
 
-- **The page** (`/admin/tasks/{reference}`) is one action on one read-only target:
+- **The inbox** (`/admin/tasks`) lists only the signed-in principal's own tasks,
+  pending first and then recent terminal ones, bounded by `limit` (`1..200`,
+  default 50): each entry carries the action label, the read-only target, the
+  state, the deadline and a link to the task page. The link uses the row's
+  numeric id (`/admin/tasks/{id}`), which resolves only for the owner -- the
+  delivered page reference stays stored as a digest only; a reference is never
+  all digits, so the two path tokens cannot collide. A JSON request gets
+  `TaskInboxResponse` (`tasks` with the same typed items); an anonymous request
+  redirects to `/login` for HTML and answers the task page's typed 401 refusal
+  for JSON.
+- **The page** (`/admin/tasks/{reference}`, or the numeric id from the inbox) is
+  one action on one read-only target:
   anonymous visitors go to `/login`, a non-owner gets 403, every POST is
   CSRF-checked and the write needs fresh evidence; the target is rendered, never
   accepted by a form. A terminal or expired page renders the answer it reached and

@@ -563,6 +563,7 @@ def test_the_task_page_reuses_the_store_the_sync_twin_uses() -> None:
         "complete",
         "decline",
         "expire_due",
+        "list_for",
         "postcondition",
         "page_path",
         "owned",
@@ -990,3 +991,145 @@ async def test_a_task_past_its_deadline_reads_expired_and_runs_nothing(
         no_leaks(response.text)
     assert read.json() == submitted.json()
     assert (await app.connections.list()).total == 0
+
+
+# ---- the person's task inbox -------------------------------------------------
+#
+# A per-task page existed without a place that lists tasks. The inbox shows the
+# signed-in principal's own tasks only, pending first, with the action label,
+# the read-only target, the state, the deadline and a link to the task page --
+# as HTML and, under the same Accept rule, as typed JSON.
+
+
+async def seed_inbox(
+    tasks: AsyncConfigTaskService,
+) -> tuple[Any, Any]:
+    """One pending task, one declined task of the same owner, one foreign task."""
+    owner = PrincipalKey(issuer=ISSUER, subject="user-1")
+    pending = await tasks.open(owner, "warehouse", "pending reason")
+    declined = await tasks.open(owner, "archive", "declined reason")
+    await tasks.decline(declined.reference, owner)
+    foreign = PrincipalKey(issuer=ISSUER, subject="user-2")
+    await tasks.open(foreign, "foreign-source", "foreign reason")
+    return pending, declined
+
+
+INBOX_ITEM_KEYS = {
+    "id",
+    "action_id",
+    "action_label",
+    "target",
+    "intent",
+    "state",
+    "source",
+    "outcome",
+    "expires_at",
+    "completed_at",
+    "page_path",
+}
+
+
+async def test_the_inbox_lists_only_the_sessions_own_tasks_pending_first(
+    async_storage: AsyncNlqStorageModule, cipher: CredentialCipher
+) -> None:
+    app, tasks, _ = await build(async_storage, cipher)
+    pending, declined = await seed_inbox(tasks)
+    session = make_session(make_identity(subject="user-1"))
+    async with client(app, session) as http:
+        response = await http.get("/admin/tasks")
+        opened = await http.get(f"/admin/tasks/{pending.task.id}")
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/html")
+    body = response.text
+    assert "Your tasks" in body
+    assert "Configure this source" in body
+    assert pending.task.target.source in body
+    assert declined.task.target.source in body
+    # Pending first, then terminal; the newer terminal task does not jump ahead.
+    assert body.index(pending.task.target.source) < body.index(declined.task.target.source)
+    assert f'href="/admin/tasks/{pending.task.id}"' in body
+    assert f'href="/admin/tasks/{declined.task.id}"' in body
+    assert ConfigTaskDeadline.label(pending.task.expires_at) in body
+    assert "pending" in body and "declined" in body
+    # A foreign principal's task is absent from both the page and the JSON list.
+    assert "foreign-source" not in body
+    assert "foreign reason" not in body
+    # The inbox link opens the same task page for its owner (numeric id token).
+    assert opened.status_code == 200
+    assert "pending reason" in opened.text
+
+
+async def test_the_inbox_answers_the_same_typed_list_as_json(
+    async_storage: AsyncNlqStorageModule, cipher: CredentialCipher
+) -> None:
+    app, tasks, _ = await build(async_storage, cipher)
+    pending, declined = await seed_inbox(tasks)
+    session = make_session(make_identity(subject="user-1"))
+    async with client(app, session) as http:
+        response = await http.get("/admin/tasks", headers=JSON_HEADERS)
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("application/json")
+    assert response.headers["cache-control"] == "no-store"
+    payload = response.json()
+    assert set(payload) == {"tasks"}
+    entries = payload["tasks"]
+    assert [entry["id"] for entry in entries] == [pending.task.id, declined.task.id]
+    for entry in entries:
+        assert set(entry) == INBOX_ITEM_KEYS
+        assert entry["action_id"] == ConfigTaskAction.REGISTER
+        assert entry["action_label"] == "Configure this source"
+        assert entry["target"]["read_only"] is True
+    assert entries[0]["target"]["source"] == "warehouse"
+    assert entries[0]["state"] == "pending"
+    assert entries[0]["page_path"] == f"/admin/tasks/{pending.task.id}"
+    assert entries[0]["expires_at"].startswith("2027-01-01T12:05:00")
+    assert entries[1]["state"] == "declined"
+    assert entries[1]["source"] is None and entries[1]["outcome"] is None
+    assert all(entry["target"]["source"] != "foreign-source" for entry in entries)
+
+
+async def test_an_anonymous_inbox_request_follows_the_surface_rule(
+    async_storage: AsyncNlqStorageModule, cipher: CredentialCipher
+) -> None:
+    app, _, _ = await build(async_storage, cipher)
+    async with client(app) as anonymous:
+        page = await anonymous.get("/admin/tasks", follow_redirects=False)
+        fetch = await anonymous.get("/admin/tasks", headers=JSON_HEADERS)
+    assert page.status_code == 303
+    assert page.headers["location"] == "/login?next=%2Fadmin%2Ftasks"
+    assert fetch.status_code == 401
+    refusal = fetch.json()
+    assert set(refusal) == TASK_REFUSAL_KEYS
+    assert refusal["code"] == "unauthorized"
+    assert refusal["family"] == "unauthenticated"
+    assert refusal["state"] is None
+    assert refusal["reference"] is None
+    assert refusal["redirect"] == f"/login?next={quote('/admin/tasks', safe='')}"
+
+
+async def test_a_foreign_principal_sees_only_the_own_task_in_the_inbox(
+    async_storage: AsyncNlqStorageModule, cipher: CredentialCipher
+) -> None:
+    app, tasks, _ = await build(async_storage, cipher)
+    await seed_inbox(tasks)
+    stranger = make_session(make_identity(subject="user-2"))
+    async with client(app, stranger) as http:
+        page = await http.get("/admin/tasks")
+        listing = await http.get("/admin/tasks", headers=JSON_HEADERS)
+    assert page.status_code == 200
+    assert "foreign-source" in page.text
+    assert "warehouse" not in page.text and "archive" not in page.text
+    entries = listing.json()["tasks"]
+    assert [entry["target"]["source"] for entry in entries] == ["foreign-source"]
+
+
+@pytest.mark.parametrize("tag", ["zh-CN", "ar", "fr", "ru", "es"])
+def test_the_inbox_strings_are_translated_in_every_family(tag: str) -> None:
+    i18n = WebI18n.discover()
+    translations = i18n.translations(tag)
+    for msgid in ("Tasks", "Your tasks", "Action", "Target", "Deadline", "Task", "Open task"):
+        # "Action" is spelled the same in French; every other entry must differ.
+        if tag == "fr" and msgid == "Action":
+            assert translations.gettext(msgid) == "Action"
+            continue
+        assert translations.gettext(msgid) != msgid, (tag, msgid)

@@ -78,6 +78,13 @@ class ConfigTaskAction:
             )
         return action_id
 
+    @classmethod
+    def label(cls, action_id: str) -> str:
+        """The human-readable label of one declared action (a gettext msgid)."""
+        if action_id == cls.REGISTER:
+            return "Configure this source"
+        return action_id
+
 
 class ConfigTaskTarget(BaseModel):
     """What the task is about: a source, read-only, decided by the task row.
@@ -249,6 +256,11 @@ class ConfigTaskView(BaseModel):
     def expires_label(self) -> str:
         """The deadline as the page prints it."""
         return ConfigTaskDeadline.label(self.expires_at)
+
+    @property
+    def action_label(self) -> str:
+        """The declared action's human-readable label (a gettext msgid)."""
+        return ConfigTaskAction.label(self.action_id)
 
 
 class ConfigTaskIssue(BaseModel):

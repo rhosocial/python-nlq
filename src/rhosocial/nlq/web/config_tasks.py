@@ -65,6 +65,7 @@ from ..contracts.connection import (
 )
 from ..contracts.task import (
     ConfigTaskAction,
+    ConfigTaskDeadline,
     ConfigTaskIntent,
     ConfigTaskOutcome,
     ConfigTaskSource,
@@ -312,7 +313,7 @@ class TaskRefusal(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    reference: str = Field(min_length=1, max_length=200)
+    reference: str | None = Field(default=None, max_length=200)
     state: ConfigTaskState | None = None
     code: str = Field(min_length=1, max_length=100)
     family: str = Field(min_length=1, max_length=32)
@@ -326,7 +327,7 @@ class TaskRefusal(BaseModel):
         cls,
         refusal: Refusal,
         *,
-        reference: str,
+        reference: str | None = None,
         state: ConfigTaskState | None = None,
         redirect: str | None = None,
     ) -> TaskRefusal:
@@ -394,10 +395,71 @@ class TaskPageRefusals:
     INVALID_FORM = TaskPageRefusal(code="validation_error", kind=AgentplaneValidationError)
 
 
+class TaskInboxItem(BaseModel):
+    """One entry of the signed-in principal's own task inbox.
+
+    It carries the row id (the owner-scoped page link uses it, because the
+    delivered page reference is stored only as its digest), the declared action
+    id and its label, the read-only target, the state, the deadline and the
+    task's own page path. It never carries a credential, a connection
+    coordinate or a physical name.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    id: int = Field(ge=1)
+    action_id: str = Field(min_length=1, max_length=64)
+    action_label: str = Field(min_length=1, max_length=200)
+    target: ConfigTaskTarget
+    intent: str = Field(default="", max_length=ConfigTaskIntent.MAX_LENGTH)
+    state: ConfigTaskState
+    source: ConfigTaskSource | None = None
+    outcome: ConfigTaskOutcome | None = None
+    expires_at: datetime | None = None
+    completed_at: datetime | None = None
+    page_path: str = Field(min_length=1, max_length=300)
+
+    @classmethod
+    def of(cls, view: ConfigTaskView, page_path: str) -> TaskInboxItem:
+        """Project one task view onto its inbox entry with its page link."""
+        return cls(
+            id=view.id,
+            action_id=view.action_id,
+            action_label=view.action_label,
+            target=view.target,
+            intent=view.intent,
+            state=view.state,
+            source=view.source,
+            outcome=view.outcome,
+            expires_at=view.expires_at,
+            completed_at=view.completed_at,
+            page_path=page_path,
+        )
+
+    @property
+    def expires_label(self) -> str:
+        """The deadline as the page prints it."""
+        return ConfigTaskDeadline.label(self.expires_at)
+
+
+class TaskInboxResponse(BaseModel):
+    """The typed JSON answer to a machine-readable inbox request."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    tasks: tuple[TaskInboxItem, ...] = ()
+
+    def payload(self) -> dict[str, Any]:
+        """The JSON object a fetch reads: datetimes as ISO strings, no bytes."""
+        return self.model_dump(mode="json")
+
+
 __all__ = [
     "SSLMODES",
     "ConfigTaskScreen",
     "TaskConnectionForm",
+    "TaskInboxItem",
+    "TaskInboxResponse",
     "TaskPageMedia",
     "TaskPageRefusal",
     "TaskPageRefusals",

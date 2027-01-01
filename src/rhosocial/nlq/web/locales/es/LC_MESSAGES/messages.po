@@ -217,3 +217,27 @@ msgstr "Versión del catálogo"
 
 msgid "Source"
 msgstr "Origen"
+
+msgid "Tasks"
+msgstr "Tareas"
+
+msgid "Your tasks"
+msgstr "Tus tareas"
+
+msgid "Action"
+msgstr "Acción"
+
+msgid "Target"
+msgstr "Objetivo"
+
+msgid "Deadline"
+msgstr "Plazo"
+
+msgid "Task"
+msgstr "Tarea"
+
+msgid "Open task"
+msgstr "Abrir tarea"
+
+msgid "No task yet."
+msgstr "Aún no hay tareas."

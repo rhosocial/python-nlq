@@ -412,3 +412,27 @@ msgstr "إصدار الفهرس"
 
 msgid "Source"
 msgstr "المصدر"
+
+msgid "Tasks"
+msgstr "المهام"
+
+msgid "Your tasks"
+msgstr "مهامك"
+
+msgid "Action"
+msgstr "الإجراء"
+
+msgid "Target"
+msgstr "الهدف"
+
+msgid "Deadline"
+msgstr "الموعد النهائي"
+
+msgid "Task"
+msgstr "المهمة"
+
+msgid "Open task"
+msgstr "فتح المهمة"
+
+msgid "No task yet."
+msgstr "لا توجد مهام بعد."

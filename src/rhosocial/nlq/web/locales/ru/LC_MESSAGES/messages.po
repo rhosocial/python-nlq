@@ -217,3 +217,27 @@ msgstr "Версия каталога"
 
 msgid "Source"
 msgstr "Источник"
+
+msgid "Tasks"
+msgstr "Задачи"
+
+msgid "Your tasks"
+msgstr "Ваши задачи"
+
+msgid "Action"
+msgstr "Действие"
+
+msgid "Target"
+msgstr "Цель"
+
+msgid "Deadline"
+msgstr "Срок"
+
+msgid "Task"
+msgstr "Задача"
+
+msgid "Open task"
+msgstr "Открыть задачу"
+
+msgid "No task yet."
+msgstr "Задач пока нет."

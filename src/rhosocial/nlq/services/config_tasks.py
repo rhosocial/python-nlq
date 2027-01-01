@@ -314,8 +314,15 @@ class ConfigTaskRows:
 
     @staticmethod
     def new_reference() -> str:
-        """A fresh page reference: unguessable, shown once, never stored."""
-        return secrets.token_urlsafe(32)
+        """A fresh page reference: unguessable, shown once, never stored.
+
+        A page reference is never all digits, so a numeric path token is
+        unambiguously the owner-scoped task id an inbox link uses.
+        """
+        reference = secrets.token_urlsafe(32)
+        while reference.isdigit():
+            reference = secrets.token_urlsafe(32)
+        return reference
 
     @classmethod
     def terminal_values(
@@ -494,18 +501,59 @@ class ConfigTaskService:
         )
 
     def row(self, reference: str) -> tuple[Any, datetime]:
-        """The stored row behind one page reference, or a typed refusal."""
-        digest = ConfigTaskRows.reference_hash(reference.strip())
+        """The stored row behind one page token, or a typed refusal.
+
+        A token is either the delivered page reference (matched by its stored
+        digest) or the row's numeric id from the owner's inbox.
+        """
+        token = reference.strip()
         now = self._clock.moment()
         with self._storage.connection():
-            row = (
-                NlqConfigTaskRecord.query()
-                .where(NlqConfigTaskRecord.c.reference_hash == digest)
-                .one()
-            )
+            if token.isdigit():
+                row = (
+                    NlqConfigTaskRecord.query().where(NlqConfigTaskRecord.c.id == int(token)).one()
+                )
+            else:
+                digest = ConfigTaskRows.reference_hash(token)
+                row = (
+                    NlqConfigTaskRecord.query()
+                    .where(NlqConfigTaskRecord.c.reference_hash == digest)
+                    .one()
+                )
         if row is None:
             raise ConfigTaskNotFoundError("no configuration task is reachable from that page")
         return row, now
+
+    def list_for(self, principal: PrincipalKey, *, limit: int = 50) -> tuple[ConfigTaskView, ...]:
+        """One principal's own tasks: pending first, then recent terminal ones."""
+        if limit < 1:
+            raise ValueError("limit must be at least 1")
+        now = self._clock.moment()
+        with self._storage.connection():
+            rows = (
+                NlqConfigTaskRecord.query()
+                .where(NlqConfigTaskRecord.c.principal_issuer == principal.issuer)
+                .where(NlqConfigTaskRecord.c.principal_subject == principal.subject)
+                .where(NlqConfigTaskRecord.c.principal_type == principal.principal_type)
+                .all()
+            )
+        views = [ConfigTaskRows.view(row, now) for row in rows or ()]
+        pending = sorted(
+            (view for view in views if view.state == STATE_PENDING),
+            key=lambda view: view.expires_at or datetime.max,
+        )
+        terminal = sorted(
+            (view for view in views if view.state != STATE_PENDING),
+            key=lambda view: (
+                view.completed_at
+                or view.declined_at
+                or view.expires_at
+                or view.created_at
+                or datetime.min
+            ),
+            reverse=True,
+        )
+        return tuple((pending + terminal)[:limit])
 
     # ---- terminal states -------------------------------------------------
 
@@ -862,18 +910,63 @@ class AsyncConfigTaskService:
         )
 
     async def row(self, reference: str) -> tuple[Any, datetime]:
-        """The stored row behind one page reference, or a typed refusal."""
-        digest = ConfigTaskRows.reference_hash(reference.strip())
+        """The stored row behind one page token, or a typed refusal.
+
+        A token is either the delivered page reference (matched by its stored
+        digest) or the row's numeric id from the owner's inbox.
+        """
+        token = reference.strip()
         now = self._clock.moment()
         async with self._storage.connection():
-            row = (
-                await AsyncNlqConfigTaskRecord.query()
-                .where(AsyncNlqConfigTaskRecord.c.reference_hash == digest)
-                .one()
-            )
+            if token.isdigit():
+                row = (
+                    await AsyncNlqConfigTaskRecord.query()
+                    .where(AsyncNlqConfigTaskRecord.c.id == int(token))
+                    .one()
+                )
+            else:
+                digest = ConfigTaskRows.reference_hash(token)
+                row = (
+                    await AsyncNlqConfigTaskRecord.query()
+                    .where(AsyncNlqConfigTaskRecord.c.reference_hash == digest)
+                    .one()
+                )
         if row is None:
             raise ConfigTaskNotFoundError("no configuration task is reachable from that page")
         return row, now
+
+    async def list_for(
+        self, principal: PrincipalKey, *, limit: int = 50
+    ) -> tuple[ConfigTaskView, ...]:
+        """One principal's own tasks: pending first, then recent terminal ones."""
+        if limit < 1:
+            raise ValueError("limit must be at least 1")
+        now = self._clock.moment()
+        async with self._storage.connection():
+            rows = (
+                await AsyncNlqConfigTaskRecord.query()
+                .where(AsyncNlqConfigTaskRecord.c.principal_issuer == principal.issuer)
+                .where(AsyncNlqConfigTaskRecord.c.principal_subject == principal.subject)
+                .where(AsyncNlqConfigTaskRecord.c.principal_type == principal.principal_type)
+                .all()
+            )
+        views = [ConfigTaskRows.view(row, now) for row in rows or ()]
+        pending = sorted(
+            (view for view in views if view.state == STATE_PENDING),
+            key=lambda view: view.expires_at or datetime.max,
+        )
+        terminal = sorted(
+            (view for view in views if view.state != STATE_PENDING),
+            key=lambda view: (
+                view.completed_at
+                or view.declined_at
+                or view.expires_at
+                or view.created_at
+                or datetime.min
+            ),
+            reverse=True,
+        )
+        return tuple((pending + terminal)[:limit])
 
     # ---- terminal states -------------------------------------------------
 

@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block title %}{{ _("Tasks") }} · {{ app_name }}{% endblock %}
+{% block content %}
+<h1>{{ _("Your tasks") }}</h1>
+
+{% if tasks %}
+<table class="data">
+  <thead>
+    <tr>
+      <th>{{ _("Action") }}</th>
+      <th>{{ _("Target") }}</th>
+      <th>{{ _("Status") }}</th>
+      <th>{{ _("Deadline") }}</th>
+      <th>{{ _("Task") }}</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for task in tasks %}
+    <tr>
+      <td>{{ _(task.action_label) }}</td>
+      <td>{{ task.target.source }} <span class="badge">{{ _("Read only") }}</span></td>
+      <td><span class="badge status-{{ task.state }}">{{ task.state }}</span></td>
+      <td>{{ task.expires_label }}</td>
+      <td><a href="{{ task.page_path }}">{{ _("Open task") }}</a></td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p class="muted">{{ _("No task yet.") }}</p>
+{% endif %}
+{% endblock %}

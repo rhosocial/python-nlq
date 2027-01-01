@@ -412,3 +412,27 @@ msgstr "目录版本"
 
 msgid "Source"
 msgstr "数据源"
+
+msgid "Tasks"
+msgstr "任务"
+
+msgid "Your tasks"
+msgstr "你的任务"
+
+msgid "Action"
+msgstr "操作"
+
+msgid "Target"
+msgstr "目标"
+
+msgid "Deadline"
+msgstr "期限"
+
+msgid "Task"
+msgstr "任务"
+
+msgid "Open task"
+msgstr "打开任务"
+
+msgid "No task yet."
+msgstr "尚无任务。"

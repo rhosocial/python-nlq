@@ -62,6 +62,8 @@ from .config_tasks import (
     SSLMODES,
     ConfigTaskScreen,
     TaskConnectionForm,
+    TaskInboxItem,
+    TaskInboxResponse,
     TaskPageMedia,
     TaskPageRefusal,
     TaskPageRefusals,
@@ -378,6 +380,7 @@ class WebRoutes:
             ("/executions/{execution_id}", self.execution_detail, ["GET"]),
             ("/admin/connections", self.admin_connections, ["GET"]),
             ("/admin/connections", self.admin_register, ["POST"]),
+            ("/admin/tasks", self.task_inbox, ["GET"]),
             ("/admin/tasks/{reference}", self.config_task, ["GET"]),
             ("/admin/tasks/{reference}", self.config_task_submit, ["POST"]),
             ("/admin/tasks/{reference}/decline", self.config_task_decline, ["POST"]),
@@ -778,6 +781,37 @@ class WebRoutes:
 
     # ---- configuration tasks ----------------------------------------------
 
+    async def task_inbox(
+        self,
+        request: Request,
+        limit: int = Query(default=50, ge=1, le=200),
+    ) -> Response:
+        """The signed-in principal's own tasks: pending first, then recent ones.
+
+        The list is bounded and scoped by the session principal on the server:
+        no query parameter can widen it to another principal's tasks. HTML is
+        the page; a JSON request gets the same typed entries. An anonymous
+        visitor follows the page's existing rule (303 to ``/login`` for HTML,
+        the task page's typed 401 refusal for JSON).
+        """
+        machine = TaskPageMedia.wants_json(request.headers)
+        try:
+            session = self.require_session(await self.session(request), next_path=request.url.path)
+            views = await self.require_tasks().list_for(session.principal, limit=limit)
+        except TASK_PAGE_REFUSALS as exc:
+            if machine:
+                return self.task_refusal(request, None, exc)
+            raise
+        items = tuple(TaskInboxItem.of(view, self.task_path(str(view.id))) for view in views)
+        if machine:
+            return self.json_response(TaskInboxResponse(tasks=items))
+        return self.render(
+            request,
+            "task_inbox.html",
+            session=session,
+            tasks=items,
+        )
+
     async def config_task(self, request: Request, reference: str) -> Response:
         """One task, one action: the target is read-only and comes from the row.
 
@@ -909,7 +943,7 @@ class WebRoutes:
     def task_refusal(
         self,
         request: Request,
-        reference: str,
+        reference: str | None,
         exc: Exception,
         *,
         state: ConfigTaskState | None = None,
@@ -1165,7 +1199,11 @@ class WebRoutes:
         )
 
     @staticmethod
-    def json_response(answer: TaskViewResponse | TaskRefusal, *, status: int = 200) -> Response:
+    def json_response(
+        answer: TaskViewResponse | TaskRefusal | TaskInboxResponse,
+        *,
+        status: int = 200,
+    ) -> Response:
         """One typed answer as JSON: no store, no caching, no HTML fallback."""
         return JSONResponse(
             answer.payload(),
