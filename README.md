@@ -177,11 +177,10 @@ result multiset is compared with the gold statement's answer (row order ignored,
 numbers and temporal values canonicalized), never the SQL text.
 
 ```powershell
-# The chat service is built from the LLM_CENTER_* environment, exactly as the
-# llm-center lightweight CLI does it (provider URL, key, price, capabilities).
-$env:LLM_CENTER_PROVIDER_BASE_URL='https://api.example/v1'
-$env:LLM_CENTER_PROVIDER_API_KEY='...'
-$env:LLM_CENTER_SAMPLING='temperature'   # only if the model accepts temperature
+# The chat service is built from the NLQ_LLM_CENTER_* environment (the llm-center
+# REST deployment and the caller's access token).
+$env:NLQ_LLM_CENTER_BASE_URL='https://llm-center.example'
+$env:NLQ_LLM_CENTER_ACCESS_TOKEN='...'
 .\.venv3.14\Scripts\python.exe -m rhosocial.nlq.benchmark run `
     --dataset bundled --models model-a,model-b --repeats 3 --out results
 ```
@@ -191,6 +190,20 @@ $env:LLM_CENTER_SAMPLING='temperature'   # only if the model accepts temperature
   `report.md` into `--out`.
 - `report --record results/experiment.json` re-renders the Markdown report.
 - `list` prints the bundled dataset and its cases.
+
+The imported **TACO City of Austin** dataset runs through the same command with
+`--dataset taco-austin --dataset-dir <query-json-dir>`. Its PostgreSQL reference
+coordinates come only from the `NLQ_WALK_SOURCE_*` environment variables
+(host, port, database, user, password, sslmode, sslrootcert); the connection is
+read-only (`default_transaction_read_only=on`) and scoped to schema
+`nlq_walkthrough`.
+
+```powershell
+.\.venv3.14\Scripts\python.exe -m rhosocial.nlq.benchmark run `
+    --dataset taco-austin `
+    --dataset-dir 'C:\path\to\natural_language_queries\City of Austin - 1586' `
+    --models model-a --repeats 1 --out results-taco
+```
 
 `--models` is the whole model list; no model is hardcoded. Every id must exist in
 the llm-center catalog built from the environment (one descriptor per id, sharing
@@ -216,16 +229,30 @@ bindings, repeats, seed, temperature and timestamp are all in it.
 A dataset is typed data, not a file format: construct a
 `rhosocial.nlq.benchmark.contracts.BenchmarkDataset` with `schema_sql` and
 `seed_sql` statement tuples and `BenchmarkCase` values (id, question, gold SQL,
-difficulty and tags), then register its name in `DatasetRegistry`. `DatasetLoader` materializes it into a temporary
-SQLite database through the activerecord backend and introspects the schema back,
-so gold SQL and the compiled plans must agree with the same schema the service
-sees. The harness derives the dataset's catalog from that snapshot and the
+difficulty, tags and optionally a precomputed `gold_result`), then register its
+name in `DatasetRegistry`. `DatasetLoader` materializes a SQLite dataset into a
+temporary database through the activerecord backend and introspects the schema
+back, so gold SQL and the compiled plans must agree with the same schema the
+service sees. The harness derives the dataset's catalog from that snapshot and the
 dataset's declared relations (`benchmark/semantics.py`), links the draft
 (including its joins, their kind and aliases) and lets the production compiler
 build the plan. The bundled dataset declares its relations, so its join cases
 are answerable, including the left-join anti-match case
 (`customers-without-orders`: a left join of `orders` filtered with
 `orders.id IS NULL`).
+
+An externally materialized dataset supplies a `BenchmarkEnvironment` instead:
+its read-only reference database, the narrowed schema snapshot, the published
+catalog and the physical layout (schema qualification plus read casts). The TACO
+loader (`benchmark/taco.py`) rewrites the gold SQL identifiers to the imported
+lower-cased names, executes every gold statement on the read-only PostgreSQL
+reference once, records the normalized gold result on each case, and reports
+every skipped query with its reason (missing table, or a gold statement that
+fails on the imported types). The published catalog version is
+`taco-benchmark-2027-01-01` over ten entity models
+(`integrations/taco/benchmark_entities.py`), with relations derived from the
+gold JOIN conditions; the earlier four-entity `taco-2027-01-01` version stays
+available unchanged.
 
 ## Service layer
 

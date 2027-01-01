@@ -29,8 +29,20 @@ from typing import ClassVar, Literal
 from pydantic import BaseModel, ConfigDict, Field
 from rhosocial.activerecord.backend.base import StorageBackend
 
+from ..contracts.schema import SchemaSnapshot
+from ..engine.introspection import SchemaIntrospector
+from ..generation.layout import DeclaredLayout
+from ..integrations.postgres_source import PostgresSourceSettings
+from ..integrations.taco import TacoBenchmarkCatalog
 from .contracts import BenchmarkCase, BenchmarkDataset, Difficulty
-from .reference import ReferenceDatabase, ReferenceExecutor, ReferenceResult, ResultNormalizer
+from .reference import (
+    ReadOnlyPostgresConnection,
+    ReferenceDatabase,
+    ReferenceExecutor,
+    ReferenceResult,
+    ResultNormalizer,
+)
+from .runner import BenchmarkEnvironment
 
 #: One JSON scalar as the TACO files spell it.
 TacoScalar = str | int | float | bool | None
@@ -421,8 +433,81 @@ class TacoDatasetLoader:
         return f"{type(exc).__name__}: {first}"[:400]
 
 
+class TacoBenchmark:
+    """The assembled TACO benchmark: dataset, catalog, layout and reference.
+
+    The directory of query files, the injected PostgreSQL coordinates and the
+    published benchmark catalog are the only inputs; the same read-only
+    connection serves the load, the schema snapshot and the runner's reference
+    and plan executions.
+    """
+
+    NAME: ClassVar[str] = "taco-austin"
+
+    def __init__(
+        self,
+        directory: Path,
+        settings: PostgresSourceSettings,
+        *,
+        dataset_name: str = NAME,
+    ) -> None:
+        self._directory = directory
+        self._settings = settings
+        self._dataset_name = dataset_name
+        self._layout: DeclaredLayout = TacoBenchmarkCatalog.layout()
+        schema = self._layout.schema
+        if schema is None:
+            raise ValueError("the TACO benchmark layout names no schema")
+        self._schema = schema
+        self._connection = ReadOnlyPostgresConnection(settings, schema=schema)
+
+    @property
+    def directory(self) -> Path:
+        return self._directory
+
+    @property
+    def dataset_name(self) -> str:
+        return self._dataset_name
+
+    @property
+    def layout(self) -> DeclaredLayout:
+        return self._layout
+
+    @property
+    def schema(self) -> str:
+        return self._schema
+
+    @property
+    def connection(self) -> ReadOnlyPostgresConnection:
+        return self._connection
+
+    def load(self) -> TacoDatasetLoad:
+        """Load the query directory through the read-only reference."""
+        return TacoDatasetLoader(self._dataset_name).load(
+            self._directory, self._connection, schema=self._schema
+        )
+
+    def schema_snapshot(self) -> SchemaSnapshot:
+        """Introspect only the ten tables the published catalog maps."""
+        with self._connection.open() as backend:
+            return SchemaIntrospector(backend).snapshot(
+                schema=self._schema,
+                relations=tuple(TacoBenchmarkCatalog.TABLES.values()),
+            )
+
+    def environment(self, snapshot: SchemaSnapshot | None = None) -> BenchmarkEnvironment:
+        """The external environment a runner needs for this dataset."""
+        return BenchmarkEnvironment(
+            reference_database=self._connection,
+            schema_snapshot=snapshot if snapshot is not None else self.schema_snapshot(),
+            catalog=TacoBenchmarkCatalog.catalog(),
+            layout=self._layout,
+        )
+
+
 __all__ = [
     "SkippedCase",
+    "TacoBenchmark",
     "TacoDatasetLoad",
     "TacoDatasetLoader",
     "TacoIdentifierMap",

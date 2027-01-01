@@ -29,9 +29,10 @@ from .reference import (
     ResultNormalizer,
 )
 from .report import JsonRecord, MarkdownReport, ModelReportBuilder, WilsonScore
-from .runner import BenchmarkRunner, MeteredChatPort, MeteredUsage
+from .runner import BenchmarkEnvironment, BenchmarkRunner, MeteredChatPort, MeteredUsage
 from .taco import (
     SkippedCase,
+    TacoBenchmark,
     TacoDatasetLoad,
     TacoDatasetLoader,
     TacoIdentifierMap,
@@ -41,6 +42,7 @@ from .taco import (
 __all__ = [
     "BenchmarkCase",
     "BenchmarkDataset",
+    "BenchmarkEnvironment",
     "BenchmarkRunner",
     "BundledDataset",
     "CaseOutcome",
@@ -64,6 +66,7 @@ __all__ = [
     "ReferenceResult",
     "ResultNormalizer",
     "SkippedCase",
+    "TacoBenchmark",
     "TacoDatasetLoad",
     "TacoDatasetLoader",
     "TacoIdentifierMap",

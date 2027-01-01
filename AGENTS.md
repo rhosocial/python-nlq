@@ -347,9 +347,12 @@ and content hashing only, never an execution path.
   generator, validator and executor, and judges answers by execution accuracy
   (normalized result multiset), not SQL text.
 - Gold SQL executes only through the read-only reference connection
-  (`ReadOnlySQLiteConnection`, a SQLite `mode=ro` URI). The model execution path
-  still executes only validated plans: never route a gold statement through
-  `PlanExecutor`, and never give the reference connection a write path.
+  (`ReadOnlySQLiteConnection`, a SQLite `mode=ro` URI, or
+  `ReadOnlyPostgresConnection`, a PostgreSQL session with
+  `default_transaction_read_only=on`, a server-side `statement_timeout` and a
+  schema-scoped `search_path`). The model execution path still executes only
+  validated plans: never route a gold statement through `PlanExecutor`, and
+  never give the reference connection a write path.
 - Datasets are typed data (`BenchmarkDataset` with schema, seed, declared
   relations and cases); a new one is a value plus one `DatasetRegistry` entry.
   The bundled dataset declares its relations, so every case -- including the
@@ -357,8 +360,23 @@ and content hashing only, never an execution path.
   vocabulary and judged by execution accuracy.
   The experiment record is stable JSON and must stay reproducible (dataset hash,
   code version, model bindings, repeats, seed, temperature, timestamp).
+- The imported TACO City of Austin dataset is loaded from its query JSON
+  directory by `TacoDatasetLoader`: gold identifiers are rewritten to the
+  imported lower-cased/truncated PostgreSQL names, every runnable gold statement
+  is executed once on the read-only reference and its normalized answer stored
+  as the case's `gold_result`, and a statement that fails on the imported schema
+  is an explicitly skipped case with its failure kind (never a wrong result).
+  A non-SQLite dataset is run with a `BenchmarkEnvironment` (reference database,
+  narrowed schema snapshot, published catalog, layout) -- the CLI builds one
+  from `--dataset taco-austin --dataset-dir DIR` and the environment's
+  `NLQ_WALK_SOURCE_*` coordinates. The catalog version
+  `taco-benchmark-2027-01-01` publishes the ten benchmark entities and the
+  relations derived from the gold JOIN conditions
+  (`integrations/taco/benchmark_catalog.py`); the four-entity
+  `taco-2027-01-01` version remains available.
 - No model is hardcoded: `--models` names catalog ids, and the chat service is
-  built from the `LLM_CENTER_*` environment by the CLI only.
+  built from the `NLQ_LLM_CENTER_BASE_URL` / `NLQ_LLM_CENTER_ACCESS_TOKEN`
+  environment by the CLI only.
 
 ## Identity
 

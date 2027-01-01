@@ -56,6 +56,7 @@ from ..engine.validator import PlanInvalidError
 from ..generation.compiler import PlanCompiler
 from ..generation.conversation import ModelConversation
 from ..generation.draft import DraftParser, DraftPromptBuilder
+from ..generation.layout import SourceLayout
 from .contracts import BenchmarkCase, BenchmarkDataset, CaseOutcome, ErrorCategory, ExperimentRecord
 from .datasets import DatasetLoader
 from .reference import (
@@ -166,6 +167,47 @@ class MeteredChatPort:
         return MeteredUsage.from_completions(completions)
 
 
+class BenchmarkEnvironment:
+    """The external half of a dataset: its reference database and schema.
+
+    A materialized SQLite dataset owns its DDL and the harness creates its
+    database and derives its catalog. An imported dataset does neither: its
+    reference database is read-only PostgreSQL, its schema snapshot is read
+    from the import, and its catalog and layout are published by the data
+    owner. This value carries exactly those three facts without hiding them
+    in a dictionary.
+    """
+
+    def __init__(
+        self,
+        *,
+        reference_database: ReferenceDatabase,
+        schema_snapshot: SchemaSnapshot,
+        catalog: SemanticCatalog | None = None,
+        layout: SourceLayout | None = None,
+    ) -> None:
+        self._reference_database = reference_database
+        self._schema_snapshot = schema_snapshot
+        self._catalog = catalog
+        self._layout = layout
+
+    @property
+    def reference_database(self) -> ReferenceDatabase:
+        return self._reference_database
+
+    @property
+    def schema_snapshot(self) -> SchemaSnapshot:
+        return self._schema_snapshot
+
+    @property
+    def catalog(self) -> SemanticCatalog | None:
+        return self._catalog
+
+    @property
+    def layout(self) -> SourceLayout | None:
+        return self._layout
+
+
 class BenchmarkRunner:
     """One experiment: datasets, model hints, repeats and the record they make."""
 
@@ -223,9 +265,28 @@ class BenchmarkRunner:
                 )
         return cleaned
 
-    def run(self, dataset: BenchmarkDataset, models: Sequence[str]) -> ExperimentRecord:
-        """Run every model over every case and return the complete record."""
+    def run(
+        self,
+        dataset: BenchmarkDataset,
+        models: Sequence[str],
+        *,
+        environment: BenchmarkEnvironment | None = None,
+    ) -> ExperimentRecord:
+        """Run every model over every case and return the complete record.
+
+        A SQLite dataset is materialized into a temporary database unless an
+        *environment* supplies its reference database and schema; a non-SQLite
+        dataset always needs an environment (its database exists outside the
+        harness).
+        """
         hints = self.hints(models)
+        if environment is not None:
+            return self.run_environment(dataset, hints, environment)
+        if dataset.dialect != "sqlite":
+            raise ValueError(
+                f"a {dataset.dialect!r} dataset needs an environment with its reference "
+                "database, schema snapshot, catalog and layout"
+            )
         with tempfile.TemporaryDirectory(prefix="nlq-benchmark-") as workspace:
             prepared = DatasetLoader().prepare(dataset, Path(workspace))
             factory = self._database_factory
@@ -234,26 +295,69 @@ class BenchmarkRunner:
                 database = factory(prepared.database)
             else:
                 database = ReadOnlySQLiteConnection(prepared.database)
-            with database.open() as backend:
-                references = self.references(dataset, backend)
-                executor = PlanExecutor(
-                    backend,
-                    prepared.schema_snapshot,
-                    max_rows=self._max_rows,
-                    statement_timeout_seconds=self._statement_timeout_seconds,
+            return self.run_database(
+                dataset,
+                hints,
+                database,
+                prepared.schema_snapshot,
+                catalog=None,
+                layout=None,
+            )
+
+    def run_environment(
+        self,
+        dataset: BenchmarkDataset,
+        hints: Sequence[str],
+        environment: BenchmarkEnvironment,
+    ) -> ExperimentRecord:
+        """Run with an externally supplied reference database and schema."""
+        return self.run_database(
+            dataset,
+            hints,
+            environment.reference_database,
+            environment.schema_snapshot,
+            catalog=environment.catalog,
+            layout=environment.layout,
+        )
+
+    def run_database(
+        self,
+        dataset: BenchmarkDataset,
+        hints: Sequence[str],
+        database: ReferenceDatabase,
+        schema_snapshot: SchemaSnapshot,
+        *,
+        catalog: SemanticCatalog | None,
+        layout: SourceLayout | None,
+    ) -> ExperimentRecord:
+        """Run every hint against one reference database and schema snapshot."""
+        resolved_catalog = (
+            catalog
+            if catalog is not None
+            else DatasetCatalog.of(schema_snapshot, dataset.relations)
+        )
+        with database.open() as backend:
+            references = self.references(dataset, backend)
+            executor = PlanExecutor(
+                backend,
+                schema_snapshot,
+                max_rows=self._max_rows,
+                statement_timeout_seconds=self._statement_timeout_seconds,
+            )
+            outcomes = tuple(
+                outcome
+                for hint in hints
+                for outcome in self.model_outcomes(
+                    hint,
+                    dataset,
+                    schema_snapshot,
+                    resolved_catalog,
+                    layout,
+                    executor,
+                    references,
+                    backend.dialect,
                 )
-                outcomes = tuple(
-                    outcome
-                    for hint in hints
-                    for outcome in self.model_outcomes(
-                        hint,
-                        dataset,
-                        prepared.schema_snapshot,
-                        executor,
-                        references,
-                        backend.dialect,
-                    )
-                )
+            )
         bindings = tuple(sorted({binding for outcome in outcomes for binding in outcome.bindings}))
         return ExperimentRecord(
             dataset=dataset.name,
@@ -294,6 +398,8 @@ class BenchmarkRunner:
         hint: str,
         dataset: BenchmarkDataset,
         schema: SchemaSnapshot,
+        catalog: SemanticCatalog,
+        layout: SourceLayout | None,
         executor: PlanExecutor,
         references: dict[str, ReferenceResult],
         dialect: Any,
@@ -307,7 +413,6 @@ class BenchmarkRunner:
             seed=self._seed if "seed" in supported else None,
             deadline_ms=self._deadline_ms,
         )
-        catalog = DatasetCatalog.of(schema, dataset.relations)
         parser = DraftParser(
             ModelConversation(
                 metered,
@@ -325,6 +430,7 @@ class BenchmarkRunner:
                 metered,
                 schema,
                 catalog,
+                layout,
                 dialect,
                 executor,
                 references[case.id],
@@ -342,6 +448,7 @@ class BenchmarkRunner:
         metered: MeteredChatPort,
         schema: SchemaSnapshot,
         catalog: SemanticCatalog,
+        layout: SourceLayout | None,
         dialect: Any,
         executor: PlanExecutor,
         reference: ReferenceResult,
@@ -366,6 +473,7 @@ class BenchmarkRunner:
                 source="benchmark",
                 catalog_version=str(catalog.version),
                 max_rows=self._max_rows,
+                layout=layout,
             ).compile(linked)
             plan_valid = True
         except QueryGenerationFailedError as exc:

@@ -336,8 +336,10 @@ def test_materialization_and_gold_answers(prepared_dataset: PreparedDataset) -> 
 
 
 def test_registry_resolves_the_bundled_dataset() -> None:
-    assert DatasetRegistry.names() == ("bundled",)
+    assert DatasetRegistry.names() == ("bundled", "taco-austin")
     assert DatasetRegistry.resolve("bundled").name == "bundled"
+    with pytest.raises(ValueError):
+        DatasetRegistry.resolve("taco-austin")
     with pytest.raises(ValueError):
         DatasetRegistry.resolve("missing")
 

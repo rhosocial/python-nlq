@@ -13,13 +13,16 @@ from __future__ import annotations
 import argparse
 from collections.abc import Mapping, Sequence
 from pathlib import Path
+from typing import Any
 
 from ..app.config import NlqConfig
 from ..app.providers.llm_center import LlmCenterChatProvider
 from ..contracts.completion import ChatCatalog, ChatModel, ChatPort
+from ..integrations.postgres_source import PostgresSourceSettings
 from .datasets import BundledDataset, DatasetRegistry
 from .report import JsonRecord, MarkdownReport
-from .runner import BenchmarkRunner
+from .runner import BenchmarkEnvironment, BenchmarkRunner
+from .taco import TacoBenchmark, TacoDatasetLoad
 
 
 class BenchmarkChatFactory:
@@ -63,6 +66,13 @@ class BenchmarkCli:
             help="dataset to run (default: bundled)",
         )
         run.add_argument(
+            "--dataset-dir",
+            type=Path,
+            default=None,
+            metavar="DIR",
+            help="TACO natural-language query directory (required for taco-austin)",
+        )
+        run.add_argument(
             "--models",
             required=True,
             metavar="LIST",
@@ -99,18 +109,7 @@ class BenchmarkCli:
     def run_command(self, args: argparse.Namespace) -> int:
         """Run one experiment and write ``experiment.json`` and ``report.md``."""
         models = self.models(str(args.models))
-        dataset = DatasetRegistry.resolve(str(args.dataset))
-        chat = BenchmarkChatFactory().service(models)
-        runner = BenchmarkRunner(
-            chat,
-            repeats=int(args.repeats),
-            max_output_tokens=int(args.max_output_tokens),
-            temperature=float(args.temperature),
-            deadline_ms=int(args.deadline_ms),
-            case_timeout_seconds=float(args.case_timeout),
-            seed=int(args.seed),
-        )
-        record = runner.run(dataset, models)
+        record = self.run_experiment(args, models)
         out = Path(str(args.out))
         out.mkdir(parents=True, exist_ok=True)
         record_path = out / "experiment.json"
@@ -124,6 +123,49 @@ class BenchmarkCli:
                 f"({report.correct}/{report.outcomes})"
             )
         return 0
+
+    def run_experiment(self, args: argparse.Namespace, models: Sequence[str]) -> Any:
+        """Build the dataset, environment and chat Port, then run the record."""
+        dataset_name = str(args.dataset)
+        environment: BenchmarkEnvironment | None = None
+        if dataset_name == DatasetRegistry.TACO_AUSTIN:
+            loaded, environment = self.taco_setup(args)
+            dataset = loaded.dataset
+            report = loaded.report
+            print(
+                f"TACO dataset: {report.cases} runnable cases, "
+                f"{len(report.skipped)} skipped "
+                f"({', '.join(f'{k}={v}' for k, v in report.failures.items()) or 'none'})"
+            )
+        else:
+            dataset = DatasetRegistry.resolve(dataset_name)
+        chat = BenchmarkChatFactory().service(models)
+        runner = BenchmarkRunner(
+            chat,
+            repeats=int(args.repeats),
+            max_output_tokens=int(args.max_output_tokens),
+            temperature=float(args.temperature),
+            deadline_ms=int(args.deadline_ms),
+            case_timeout_seconds=float(args.case_timeout),
+            seed=int(args.seed),
+        )
+        return runner.run(dataset, models, environment=environment)
+
+    def taco_setup(self, args: argparse.Namespace) -> tuple[TacoDatasetLoad, BenchmarkEnvironment]:
+        """Load the TACO dataset against the environment's PostgreSQL source."""
+        directory = args.dataset_dir
+        if directory is None:
+            raise ValueError("--dataset-dir DIR is required for --dataset taco-austin")
+        settings = PostgresSourceSettings.from_environ()
+        if settings is None:
+            raise ValueError(
+                "local reference coordinates are not configured: set "
+                "NLQ_WALK_SOURCE_HOST / DATABASE / USER (and the other "
+                "NLQ_WALK_SOURCE_* variables)"
+            )
+        benchmark = TacoBenchmark(Path(directory), settings)
+        loaded = benchmark.load()
+        return loaded, benchmark.environment()
 
     def report_command(self, args: argparse.Namespace) -> int:
         """Print the Markdown report of one saved record."""

@@ -304,15 +304,23 @@ class BundledDataset:
 class DatasetRegistry:
     """The datasets this build knows by name."""
 
+    #: The TACO import, loaded from its query directory against PostgreSQL.
+    TACO_AUSTIN = "taco-austin"
+
     @classmethod
     def names(cls) -> tuple[str, ...]:
-        return (BundledDataset.NAME,)
+        return (BundledDataset.NAME, cls.TACO_AUSTIN)
 
     @classmethod
     def resolve(cls, name: str) -> BenchmarkDataset:
         """One dataset by name, or a refusal naming the known ones."""
         if name == BundledDataset.NAME:
             return BundledDataset.build()
+        if name == cls.TACO_AUSTIN:
+            raise ValueError(
+                f"dataset {name!r} is loaded from a directory against PostgreSQL; "
+                "use TacoDatasetLoader or the benchmark run command with --dataset-dir"
+            )
         raise ValueError(f"unknown dataset {name!r}; known: {', '.join(cls.names())}")
 
 
