@@ -12,15 +12,16 @@
 # package is written against and lists the test tools. The two steps after it
 # install llm-center and this package itself, each with `--no-deps`.
 #
-# That `--no-deps` is deliberate, not laziness. llm-center's own metadata pins
-# `rhosocial-agentplane @ ...@main`, while this package imports the framework's
-# `feature/task-space` line, and pip re-resolves the metadata of an installed
-# dependency: with both pins in one resolution pip answers
-# `ResolutionImpossible`. Installing llm-center without its dependencies makes
-# its pin inert, and everything it really needs (pydantic, httpx through
-# agentplane's `[mcp]` extra, webui, user) is already installed by then. The
-# package itself is installed the same way because its dependency list names
-# llm-center, which is exactly the metadata that conflicts.
+# That `--no-deps` is deliberate, not laziness. Every sibling now resolves to
+# the same ref (activerecord and its PostgreSQL backend to their shared
+# `feature/backend-suggestions` line, agentplane, llm-center, webui and user to
+# `main`), so one resolution mentions the same distribution twice; pip
+# re-resolves the metadata of an already installed dependency, and a second
+# mention is where `ResolutionImpossible` starts. Installing llm-center without
+# its dependencies keeps its metadata out of the resolution, and everything it
+# really needs (pydantic, httpx through agentplane's `[mcp]` extra, webui, user)
+# is already installed by then. The package itself is installed the same way
+# because its dependency list names llm-center.
 #
 # No database service container. The suite is in-process SQLite: the
 # operational store and the target database are both files in a tmp directory,
@@ -72,7 +73,7 @@ jobs:
       - name: Install llm-center without its own sibling pins
         run: >-
           python -m pip install --no-deps
-          "rhosocial-llm-center @ git+https://github.com/rhosocial/python-llm-center.git@feature/task-space"
+          "rhosocial-llm-center @ git+https://github.com/rhosocial/python-llm-center.git@main"
 
       - name: Install this package
         # --no-deps for the same reason as the step above: the package's own

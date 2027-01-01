@@ -15,8 +15,8 @@
 #   activerecord (+ its PostgreSQL backend)  feature/backend-suggestions
 #       No release carries this line yet, and the core and the backend must
 #       move together: a core/backend mismatch fails with ImportError.
-#   agentplane                               feature/task-space
-#       The line this package imports. All its siblings pin `main` in their own
+#   agentplane                               main
+#       The line this package imports; its task-space work is merged into main.
 #       metadata, which is how the conflict below starts.
 #   webui, user                              main
 #
@@ -30,7 +30,7 @@
 # -- the siblings the package imports, at the branches it is developed against
 rhosocial-activerecord @ git+https://github.com/rhosocial/python-activerecord.git@feature/backend-suggestions
 rhosocial-activerecord-postgres @ git+https://github.com/rhosocial/python-activerecord-postgres.git@feature/backend-suggestions
-rhosocial-agentplane[mcp,pydantic] @ git+https://github.com/rhosocial/python-agentplane.git@feature/task-space
+rhosocial-agentplane[mcp,pydantic] @ git+https://github.com/rhosocial/python-agentplane.git@main
 rhosocial-webui @ git+https://github.com/rhosocial/agentplane-webui.git@main
 rhosocial-user @ git+https://github.com/rhosocial/python-user.git@main
 
@@ -60,4 +60,4 @@ mypy
 # dependencies it actually needs (pydantic, httpx through agentplane's `[mcp]`
 # extra, webui, user) are all present from the list above.
 #
-#     rhosocial-llm-center  feature/task-space
+#     rhosocial-llm-center  main
