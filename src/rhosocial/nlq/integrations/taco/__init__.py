@@ -16,6 +16,7 @@ Three values a deployment injects, all derived from the entity models:
 
 from __future__ import annotations
 
+from .benchmark_catalog import TacoBenchmarkCatalog
 from .catalog import TacoCatalog
 from .entities import (
     WALKTHROUGH_SCHEMA,
@@ -37,6 +38,7 @@ __all__ = [
     "CrashProjectComponent",
     "InspectionAssessment",
     "SalesTaxAllocation",
+    "TacoBenchmarkCatalog",
     "TacoCatalog",
     "VehicleTravelMeasures",
     "WALKTHROUGH_SCHEMA",
