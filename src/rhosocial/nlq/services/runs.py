@@ -100,7 +100,9 @@ from ..app.surface import (
 from ..contracts.clarification import ClarificationIssue, QueryDraft
 from ..contracts.completion import AsyncChatPort
 from ..contracts.errors import (
+    NlqError,
     PlanHashMismatchError,
+    PreparationMissingError,
     RunNotFoundError,
     SemanticCatalogNotFoundError,
     SourceNotConfiguredError,
@@ -114,6 +116,7 @@ from ..contracts.run import (
     NlqRunObservation,
     NlqRunOutcome,
     NlqRunParameters,
+    NlqRunRequest,
     RunOutcomePhase,
     RunPhase,
 )
@@ -938,6 +941,10 @@ class NlqRunService:
             project_id=preparation.source,
             row_cap=descriptor.max_rows or 1_000,
             idempotency_scope=scope,
+            semantic_request=NlqRunRequest(
+                draft=preparation.features,
+                template_id=preparation.template_id,
+            ),
         )
         try:
             record = await self._runs.open_run(
@@ -1053,11 +1060,7 @@ class NlqRunService:
             if record.phase.terminal:
                 return record
             parameters = record.parameters
-            preparation, plan, descriptor, catalog = await self.prepare_execution(
-                parameters.plan_hash,
-                parameters.principal,
-                prepared_ref=parameters.prepared_ref,
-            )
+            preparation, plan, descriptor, catalog = await self.reconstruct(parameters)
             record = await self.record_or_raise(run_id)
             if record.phase.terminal:
                 return record
@@ -1097,9 +1100,110 @@ class NlqRunService:
         return await self.outcome(
             run_id,
             phase=RunPhase.FAILED,
-            error_code=type(exc).__name__,
+            error_code=self.failure_code(exc),
             error_message=str(exc)[:2_000],
         )
+
+    @classmethod
+    def failure_code(cls, exc: BaseException) -> str:
+        """The stable code a failed run records for *exc*.
+
+        A typed NLQ refusal records its own wire code (``plan_hash_mismatch``,
+        ``preparation_missing``, ...); any other exception records its class
+        name, exactly as before, so a driver bug stays identifiable without its
+        message or a physical name travelling.
+        """
+        if isinstance(exc, NlqError):
+            return exc.code
+        return type(exc).__name__
+
+    async def reconstruct(
+        self, parameters: NlqRunParameters
+    ) -> tuple[Preparation, ExpressionPlan, SourceDescriptor, SemanticCatalog]:
+        """Recompile one persisted run from the semantic request it stores.
+
+        A worker, in this process or another, holds no dry-run request and no
+        prepared cache entry: it has the run's own parameters. Those carry the
+        semantic draft (``semantic_request``) and the template id, never a
+        statement or a physical name, so this path fetches the immutable catalog
+        version for ``(source, catalog_version)`` from the injected provider,
+        fetches and hash-checks the template when one is named, compiles and
+        validates through the same deterministic path a dry run takes, and
+        compares the result with the stored ``plan_hash``.
+
+        Equal -> the caller may execute. Different, a template whose content
+        moved, a catalog that no longer compiles it, or a run stored before the
+        semantic request was persisted: a typed refusal, never a different plan.
+        """
+        semantic = parameters.semantic_request
+        if semantic is None:
+            raise PreparationMissingError(
+                "the run stores no semantic request to recompile; prepare it again",
+                details={"plan_hash": parameters.plan_hash},
+            )
+        template_id = semantic.template_id or parameters.template_id or None
+        if template_id is not None:
+            if self._templates is None:
+                raise TemplateUnavailableError(
+                    "this deployment has no task template registry to honour a template",
+                    details={"template_id": template_id},
+                )
+            template = await self._templates.template(template_id)
+            if template.content_hash() != parameters.template_hash:
+                raise PlanHashMismatchError(
+                    "the template content changed since the dry run; prepare the request again",
+                    details={"plan_hash": parameters.plan_hash},
+                )
+            if template.source != parameters.source:
+                raise PlanHashMismatchError(
+                    "the template names a different source than the run; prepare the request again",
+                    details={"plan_hash": parameters.plan_hash},
+                )
+        descriptor = await self._sources.descriptor(parameters.source)
+        catalog = await self._catalog(descriptor, parameters.catalog_version, parameters.principal)
+        request = DryRunInput(
+            features=semantic.draft,
+            source=parameters.source,
+            catalog_version=parameters.catalog_version,
+            sql_mode="none",
+        )
+        response = await self.compile_request(
+            request,
+            parameters.principal,
+            descriptor,
+            catalog,
+            semantic.draft,
+            template_id=template_id,
+        )
+        if isinstance(response, DryRunResult):
+            raise PlanHashMismatchError(
+                "the stored request no longer compiles; prepare the request again",
+                details={"plan_hash": parameters.plan_hash},
+            )
+        plan = response
+        if plan.content_hash() != parameters.plan_hash:
+            raise PlanHashMismatchError(
+                "the compiled query changed since the dry run; prepare the request again",
+                details={"plan_hash": parameters.plan_hash},
+            )
+        shape = self.object_shape(plan)
+        preparation = Preparation(
+            prepared_ref=parameters.prepared_ref
+            or self.preparation_ref(
+                parameters.template_hash,
+                parameters.catalog_version,
+                shape,
+                semantic.draft,
+            ),
+            plan_hash=parameters.plan_hash,
+            source=parameters.source,
+            catalog_version=parameters.catalog_version,
+            template_id=template_id,
+            template_hash=parameters.template_hash,
+            object_shape_hash=shape,
+            features=semantic.draft,
+        )
+        return preparation, plan, descriptor, catalog
 
     async def start(self, record: Any) -> Any:
         """Move one pending run to ``running``, or answer whoever moved it first."""

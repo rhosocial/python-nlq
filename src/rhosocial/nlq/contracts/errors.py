@@ -306,6 +306,18 @@ class PlanHashMismatchError(NlqError, StateConflict):
     declared_details: frozenset[str] | None = frozenset({"plan_hash"})
 
 
+class PreparationMissingError(NlqError, StateConflict):
+    """A stored run carries no semantic request for a worker to recompile.
+
+    A run opened before the semantic request was persisted has no draft to
+    reconstruct from. It is refused as a typed failure of the run, never
+    executed from another process's leftover cache and never a traceback.
+    """
+
+    code = "preparation_missing"
+    declared_details: frozenset[str] | None = frozenset({"plan_hash"})
+
+
 class PreparationStaleError(NlqError, StateConflict):
     """A reused preparation no longer matches the catalog version or the shapes."""
 

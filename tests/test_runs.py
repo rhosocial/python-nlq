@@ -48,9 +48,10 @@ from rhosocial.nlq.contracts.errors import (
     TemplateUnavailableError,
 )
 from rhosocial.nlq.contracts.principal import PrincipalKey
+from rhosocial.nlq.contracts.run import NlqRunParameters, NlqRunRequest, RunPhase
 from rhosocial.nlq.contracts.semantics import SemanticCatalog
 from rhosocial.nlq.models.module import AsyncNlqStorageModule
-from rhosocial.nlq.services.run_store import AsyncNlqRunStore
+from rhosocial.nlq.services.run_store import AsyncNlqRunStore, RunFactory
 from rhosocial.nlq.services.run_worker import AsyncRunWorker, WorkerOutcome
 from rhosocial.nlq.services.runs import NlqRunService, PreparedStore
 from rhosocial.nlq.services.sources import (
@@ -1035,6 +1036,99 @@ async def test_a_run_stopped_before_claim_is_settled_without_executing(
 
 
 # ---- durability --------------------------------------------------------------
+
+
+def run_parameters(
+    plan_hash: str,
+    *,
+    draft: QueryDraft | None = None,
+) -> NlqRunParameters:
+    """One run's persisted parameters, as a worker process would read them."""
+    return NlqRunParameters(
+        plan_hash=plan_hash,
+        source="warehouse",
+        catalog_version=VERSION,
+        principal=PRINCIPAL,
+        prepared_ref="p" * 64,
+        template_hash="t" * 64,
+        project_id="warehouse",
+        row_cap=10,
+        semantic_request=None if draft is None else NlqRunRequest(draft=draft),
+    )
+
+
+async def test_a_second_service_with_an_empty_cache_runs_a_queued_run(
+    target_database: str,
+    async_storage: AsyncNlqStorageModule,
+    store: AsyncNlqRunStore,
+) -> None:
+    """The worker rebuilds from the run it persists, not from a process cache.
+
+    This is another process in every way that matters: a fresh service, a fresh
+    ``PreparedStore`` with nothing in it, a fresh store instance over the same
+    database. The queued run still executes to the rows it was prepared for.
+    """
+    first = service(target_database, store)
+    preparation = await first.dry_run(dry_run_request(), PRINCIPAL)
+    ticket = await first.execute(ExecuteInput(plan_hash=preparation.plan_hash or ""), PRINCIPAL)
+    second = service(target_database, AsyncNlqRunStore(async_storage))
+    assert second.prepared.entries == ()
+    report = await AsyncRunWorker(second, worker_id="remote-worker").run_once()
+    assert report.processed is True
+    assert report.run_id == ticket.run_id
+    assert report.outcome is WorkerOutcome.COMPLETED
+    status = await second.status(RunQueryInput(run_id=ticket.run_id), PRINCIPAL, is_admin=False)
+    assert status.state == "completed"
+    result = await second.result(RunQueryInput(run_id=ticket.run_id), PRINCIPAL, is_admin=False)
+    assert result.row_count == 3
+    assert result.columns == ("status",)
+
+
+async def test_a_tampered_stored_request_or_plan_hash_is_refused(
+    target_database: str,
+    store: AsyncNlqRunStore,
+) -> None:
+    """Tampering the persisted request or hash fails the run, never executes it."""
+    runs = service(target_database, store)
+    preparation = await runs.dry_run(dry_run_request(), PRINCIPAL)
+    plan_hash = preparation.plan_hash or ""
+    tampered = (
+        run_parameters("0" * 64, draft=features()),
+        run_parameters(plan_hash, draft=features(fields=[{"name": "id"}], limit=10)),
+    )
+    for parameters in tampered:
+        record = await store.open_run(
+            RunFactory.open_for(parameters, created_at=datetime.now(timezone.utc))
+        )
+        await runs.enqueue_run(record)
+        report = await AsyncRunWorker(runs, worker_id="tamper-worker").run_once()
+        assert report.run_id == record.run_id
+        stored = await store.record(record.run_id)
+        assert stored is not None
+        assert stored.phase is RunPhase.FAILED
+        assert stored.error_code == "plan_hash_mismatch"
+        result = await runs.result(RunQueryInput(run_id=record.run_id), PRINCIPAL, is_admin=False)
+        assert result.rows == () and result.row_count == 0
+
+
+async def test_a_run_without_a_persisted_semantic_request_fails_typed(
+    target_database: str,
+    store: AsyncNlqRunStore,
+) -> None:
+    """An older row with no draft fails as ``preparation_missing``, not a traceback."""
+    runs = service(target_database, store)
+    preparation = await runs.dry_run(dry_run_request(), PRINCIPAL)
+    parameters = run_parameters(preparation.plan_hash or "", draft=None)
+    record = await store.open_run(
+        RunFactory.open_for(parameters, created_at=datetime.now(timezone.utc))
+    )
+    await runs.enqueue_run(record)
+    report = await AsyncRunWorker(runs, worker_id="old-row-worker").run_once()
+    assert report.run_id == record.run_id
+    stored = await store.record(record.run_id)
+    assert stored is not None
+    assert stored.phase is RunPhase.FAILED
+    assert stored.error_code == "preparation_missing"
 
 
 async def test_a_restarted_service_reads_an_old_run_by_id_and_by_project(

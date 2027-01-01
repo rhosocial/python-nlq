@@ -25,6 +25,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from .clarification import QueryDraft
 from .principal import PrincipalKey
 
 
@@ -123,6 +124,23 @@ class NlqRunObservation(BaseModel):
         return self
 
 
+class NlqRunRequest(BaseModel):
+    """The semantic request a run was prepared from: the draft and its template.
+
+    It is semantic only -- semantic entity, fields, filters, joins, grouping,
+    ordering and limit -- exactly the ``QueryDraft`` the dry run compiled from,
+    plus the id of the template whose declared slots produced it when one did.
+    It never carries SQL text, a compiled statement, a plan object or a physical
+    table/column name, so a worker process can hold it, persist it and recompile
+    from it against the immutable catalog version without seeing the database.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    draft: QueryDraft
+    template_id: str | None = Field(default=None, min_length=1, max_length=200)
+
+
 class NlqRunParameters(BaseModel):
     """What one run is bound to, as the typed task parameters it persists.
 
@@ -132,6 +150,12 @@ class NlqRunParameters(BaseModel):
     project in this deployment *is* a source: one catalog version, its objects
     and its runs. ``idempotency_scope`` is the digest of the caller's key, never
     the key.
+
+    ``semantic_request`` is the self-sufficient half a worker annotates from: it
+    holds the semantic draft the run was prepared from (and the template id when
+    a template supplied it), never a statement or a physical name. It is
+    ``None`` only for a run persisted before this field existed; such a run is
+    refused with ``preparation_missing`` and never executed from a stale cache.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -147,6 +171,7 @@ class NlqRunParameters(BaseModel):
     project_id: str = Field(default="", max_length=200)
     row_cap: int = Field(default=1_000, ge=1)
     idempotency_scope: str | None = Field(default=None, max_length=64)
+    semantic_request: NlqRunRequest | None = None
 
 
 class NlqRunOutcome(BaseModel):
@@ -169,6 +194,7 @@ __all__ = [
     "NlqRunObservation",
     "NlqRunOutcome",
     "NlqRunParameters",
+    "NlqRunRequest",
     "RunOutcomePhase",
     "RunPhase",
     "RunTransitions",

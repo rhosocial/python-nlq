@@ -295,7 +295,7 @@ class AsyncRunWorker:
                     TaskCompleteRequest(run_id=entry.run_id, lease_token=token, now=now)
                 )
             elif record.phase is RunPhase.FAILED:
-                error = (record.error_message or record.error_code or "the run failed")[:1_000]
+                error = (record.run.failure or record.error_code or "the run failed")[:1_000]
                 settled = await queue.fail(
                     TaskFailRequest(
                         run_id=entry.run_id,

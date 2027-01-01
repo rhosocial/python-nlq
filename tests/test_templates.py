@@ -53,7 +53,7 @@ from rhosocial.nlq.services.run_store import (
     AsyncNlqRunStore,
     RunFactory,
 )
-from rhosocial.nlq.services.run_worker import AsyncRunWorker
+from rhosocial.nlq.services.run_worker import AsyncRunWorker, WorkerOutcome
 from rhosocial.nlq.services.runs import NlqRunService, PreparedStore
 from rhosocial.nlq.services.semantic_support import SemanticAuthorizer
 from rhosocial.nlq.services.sources import (
@@ -673,6 +673,41 @@ async def test_a_fresh_preparation_records_no_reuse(
     assert record is not None and record.run.annotations.values[PREPARED_REUSED] is False
     events = await runs.events(RunQueryInput(run_id=ticket.run_id), PRINCIPAL, is_admin=False)
     assert [entry.kind for entry in events.events] == ["created", "started", "completed"]
+
+
+async def test_a_worker_with_an_empty_cache_runs_a_template_run_and_checks_the_hash(
+    target_database: str,
+    async_storage: AsyncNlqStorageModule,
+    store: AsyncNlqRunStore,
+) -> None:
+    """The template id and draft recompile remotely; an edited template is refused."""
+    first = service(target_database, store, InMemoryTemplateRegistry([template()]))
+    prepared = await first.dry_run(template_request(), PRINCIPAL)
+    ticket = await first.execute(ExecuteInput(plan_hash=prepared.plan_hash or ""), PRINCIPAL)
+    second = service(
+        target_database,
+        AsyncNlqRunStore(async_storage),
+        InMemoryTemplateRegistry([template()]),
+    )
+    assert second.prepared.entries == ()
+    report = await AsyncRunWorker(second, worker_id="remote-template-worker").run_once()
+    assert report.outcome is WorkerOutcome.COMPLETED
+    status = await second.status(RunQueryInput(run_id=ticket.run_id), PRINCIPAL, is_admin=False)
+    assert status.state == "completed"
+
+    edited = await first.dry_run(template_request(), PRINCIPAL)
+    ticket2 = await first.execute(ExecuteInput(plan_hash=edited.plan_hash or ""), PRINCIPAL)
+    changed = service(
+        target_database,
+        AsyncNlqRunStore(async_storage),
+        InMemoryTemplateRegistry([template(status="open")]),
+    )
+    report2 = await AsyncRunWorker(changed, worker_id="edited-template-worker").run_once()
+    assert report2.run_id == ticket2.run_id
+    stored = await AsyncNlqRunStore(async_storage).record(ticket2.run_id)
+    assert stored is not None
+    assert stored.phase.value == "failed"
+    assert stored.error_code == "plan_hash_mismatch"
 
 
 async def test_the_annotation_and_the_note_survive_a_restart(
