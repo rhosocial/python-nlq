@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import pytest
 from rhosocial.activerecord.backend.impl.postgres.dialect import PostgresDialect
+from rhosocial.agentplane.models.task_space import TaskQueueDeployment
 
 from rhosocial.nlq.models.impl.postgres.migration import (
     AsyncNlqMigrator,
@@ -25,6 +26,10 @@ from rhosocial.nlq.models.impl.postgres.schema import (
     NlqDDL,
     NlqSchema,
     NlqTables,
+)
+from rhosocial.nlq.models.module import (
+    AsyncNlqQueueDeploymentRunner,
+    NlqQueueDeploymentRunner,
 )
 from rhosocial.nlq.models.placement import NlqSchemaBoundRecord, NlqSchemaPlacement
 from support import sqlite_dialect
@@ -412,3 +417,44 @@ def test_a_module_bound_to_no_schema_creates_nothing() -> None:
     backend = FakePlacementBackend(FakeIntrospector(set()))
     NlqMigrator(backend, schema=None).ensure_schema()
     assert backend.executed == []
+
+
+# ---- the framework queue is placed in the same schema ----------------------
+
+
+def test_the_queue_deployment_steps_target_the_application_schema() -> None:
+    """The framework resolver receives ``schema=nlq``; nlq spells no queue DDL."""
+    steps = TaskQueueDeployment.steps(schema=SCHEMA)
+    assert steps, "the framework declared no queue steps"
+    for step in steps:
+        assert ("schema", SCHEMA) in step.parameters
+
+
+class FakeAsyncPlacementBackend(FakePlacementBackend):
+    """The asynchronous twin of :class:`FakePlacementBackend`."""
+
+    async def execute(self, sql: str, params: object = None, *, options: object = None) -> None:
+        self.executed.append(sql)
+
+
+def test_the_queue_runner_executes_qualified_framework_statements() -> None:
+    """The runner only resolves the framework's named queries and executes them."""
+    backend = FakePlacementBackend(FakeIntrospector(set()))
+    runner = NlqQueueDeploymentRunner(backend)
+    for step in TaskQueueDeployment.table_steps(schema=SCHEMA):
+        runner.apply(step)
+    assert [sql.split(" (", 1)[0] for sql in backend.executed] == [
+        f'CREATE TABLE IF NOT EXISTS "{SCHEMA}"."task_run_queue"',
+        f'CREATE TABLE IF NOT EXISTS "{SCHEMA}"."task_queue_migrations"',
+    ]
+    assert all(f'"{SCHEMA}"."' in sql for sql in backend.executed)
+
+
+async def test_the_async_queue_runner_executes_qualified_framework_statements() -> None:
+    """The asynchronous twin resolves and executes the same framework steps."""
+    backend = FakeAsyncPlacementBackend(FakeIntrospector(set()))
+    runner = AsyncNlqQueueDeploymentRunner(backend)
+    for step in TaskQueueDeployment.table_steps(schema=SCHEMA):
+        await runner.apply(step)
+    assert len(backend.executed) == 2
+    assert all(f'"{SCHEMA}"."' in sql for sql in backend.executed)

@@ -291,8 +291,9 @@ rhosocial.nlq.models.impl.postgres.schema.create_nlq_connections`.
 | `nlq_schema_migrations` | applied migration versions |
 
 The framework task-queue tables (`task_run_queue`, `task_queue_migrations`) are
-provisioned from the framework's own declarations with the rest of the storage;
-the deployed run worker leases entries from them.
+provisioned through the framework's own migrator with the `nlq` schema target,
+alongside the rest of the storage; the deployed run worker leases entries from
+them in the same schema.
 
 The catalog is not stored here: migration 10 drops the retired
 `nlq_semantic_entities`, `nlq_semantic_fields`, `nlq_semantic_relations` and

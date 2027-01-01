@@ -386,7 +386,9 @@ class NlqRunService:
         self._catalogs = catalogs
         self._runs = runs
         if queue is None and isinstance(runs, AsyncNlqRunStore):
-            queue = AsyncDatabaseTaskManager(AsyncTaskQueueStorageModule(runs.storage))
+            queue = AsyncDatabaseTaskManager(
+                AsyncTaskQueueStorageModule(runs.storage, schema=runs.storage.schema)
+            )
         self._queue: AsyncTaskManager | None = queue
         self._values: ValueResolver = values if values is not None else PassthroughValueResolver()
         self._authorizer = authorizer if authorizer is not None else AllowAllSemantics()

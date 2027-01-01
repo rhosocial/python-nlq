@@ -734,6 +734,15 @@ class MutableClock:
 # ---- queue ownership and lifecycle ------------------------------------------
 
 
+async def test_the_default_queue_binds_the_run_stores_schema(
+    store: AsyncNlqRunStore,
+) -> None:
+    """The queue the run service builds targets the same schema as the run store."""
+    runs = NlqRunService(FakeSourceProvider(database="unused"), FakeCatalogProvider({}), store)
+    queue = runs.require_queue()
+    assert queue.storage.schema == store.storage.schema
+
+
 async def test_two_workers_never_execute_the_same_entry(
     target_database: str,
     store: AsyncNlqRunStore,

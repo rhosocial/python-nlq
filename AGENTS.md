@@ -87,8 +87,8 @@ and content hashing only, never an execution path.
   Every table has a sync and an async record twin over the same table name, sharing
   their field declarations; the tracks never import each other. Provision with
   `NlqStorageModule.provision()` or the versioned migrators, never ad-hoc DDL in a
-  request path. The framework task-queue tables are provisioned from the framework's
-  own declarations with the rest of the storage. The catalog is not one of these
+  request path. The framework task-queue tables are provisioned through the framework's
+  own migrator with `schema="nlq"`, so they live beside these tables in the `nlq` schema. The catalog is not one of these
   tables: migration 10 drops the retired `nlq_semantic_entities`, `nlq_semantic_fields`,
   `nlq_semantic_relations` and `nlq_semantic_reviews` tables with `DROP TABLE IF EXISTS`,
   because a catalog version is published outside this application; migration 12 drops
@@ -255,7 +255,8 @@ and content hashing only, never an execution path.
   source).
 - The background execution mechanism is the framework's task queue: the queue
   tables (`task_run_queue`, `task_queue_migrations`) are provisioned with the rest
-  of the storage from the framework's own declarations (`provision()` / `migrate()`).
+  of the storage through the framework's own migrator with the `nlq` schema target
+  (`provision()` / `migrate()`); the queue storage module carries that same schema.
   A deployment owns the worker: it constructs `AsyncRunWorker(run_service)` and
   starts it beside the application (`await worker.start()` / `await worker.stop()`,
   or drives `await worker.run_once()`); there is no CLI command for it. The worker

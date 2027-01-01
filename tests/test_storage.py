@@ -7,6 +7,11 @@ from __future__ import annotations
 import pytest
 from pydantic import SecretStr
 from rhosocial.activerecord.backend.errors import DatabaseError
+from rhosocial.agentplane.models.task_space import (
+    AsyncTaskQueueHistory,
+    TaskQueueDeployment,
+    TaskQueueHistory,
+)
 
 from rhosocial.nlq.contracts.errors import CredentialCipherUnavailableError, NlqError
 from rhosocial.nlq.models.impl.postgres.schema import NlqDDL, NlqSchema, NlqTables
@@ -73,6 +78,23 @@ def test_provisioning_and_migration_are_idempotent(storage: NlqStorageModule) ->
     assert storage.ping() is True
 
 
+def test_the_queue_is_provisioned_by_the_framework_migrator(storage: NlqStorageModule) -> None:
+    """The framework's own history records the queue migrations it applied."""
+    with storage.connection() as backend:
+        assert TaskQueueHistory(schema=None).applied_versions() == {1, 2}
+        for table in TaskQueueDeployment.tables():
+            assert backend.introspector.table_exists(table, schema=None), table
+
+
+def test_the_queue_migration_is_idempotent_on_a_fresh_database(
+    storage: NlqStorageModule,
+) -> None:
+    """A fresh database created the current declaration; a rerun adds nothing."""
+    assert storage.migrate() == (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12)
+    with storage.connection():
+        assert TaskQueueHistory(schema=None).applied_versions() == {1, 2}
+
+
 def test_migration_creates_the_result_table(storage: NlqStorageModule) -> None:
     """An existing database gains the retention table from the migrator, not ad-hoc DDL."""
     result_tables = ("nlq_results",)
@@ -108,6 +130,15 @@ async def test_async_provisioning_matches_the_sync_one(
     assert await async_storage.migration_versions() == {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12}
     assert await async_storage.migrate() == ()
     assert await async_storage.ping() is True
+
+
+async def test_async_queue_history_matches_the_sync_one(
+    async_storage: AsyncNlqStorageModule,
+) -> None:
+    async with async_storage.connection() as backend:
+        assert await AsyncTaskQueueHistory(schema=None).applied_versions() == {1, 2}
+        for table in TaskQueueDeployment.tables():
+            assert await backend.introspector.table_exists(table, schema=None), table
 
 
 async def test_async_execution_rows_are_immutable(
