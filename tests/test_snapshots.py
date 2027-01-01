@@ -27,6 +27,7 @@ from rhosocial.nlq.contracts.schema import ColumnSchema, SchemaSnapshot, TableSc
 from rhosocial.nlq.contracts.semantics import SemanticCatalog
 from rhosocial.nlq.models.module import AsyncNlqStorageModule
 from rhosocial.nlq.services.run_store import AsyncNlqRunStore
+from rhosocial.nlq.services.run_worker import AsyncRunWorker
 from rhosocial.nlq.services.runs import NlqRunService
 from rhosocial.nlq.services.snapshots import SnapshotCache, SnapshotKey
 
@@ -160,16 +161,17 @@ async def test_dry_run_and_execute_introspect_once(
     target_database: str,
     async_storage: AsyncNlqStorageModule,
 ) -> None:
-    """One introspection serves the dry run, the execute's check and its run."""
+    """One introspection serves the dry run, the enqueue check and the worker's run."""
     cache = SnapshotCache()
     runs = service(AsyncNlqRunStore(async_storage), database=target_database, cache=cache)
     preparation = await runs.dry_run(dry_run_request(), PRINCIPAL)
     ticket = await runs.execute(ExecuteInput(plan_hash=preparation.plan_hash or ""), PRINCIPAL)
     assert ticket.run_id
+    await AsyncRunWorker(runs, worker_id="snapshot-worker").run_once()
     stats = cache.stats()
     assert stats.misses == 1
-    assert stats.hits == 2
-    assert stats.introspections_avoided == 2
+    assert stats.hits == 3
+    assert stats.introspections_avoided == 3
 
 
 async def test_a_catalog_version_change_is_a_miss(

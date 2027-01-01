@@ -34,8 +34,10 @@ DryRunSQLMode = Literal["none", "rendered"]
 #: diagnostic, or a preparation that the catalog version has invalidated.
 DryRunState = Literal["ready", "needs_input", "prepared_stale"]
 
-#: One run's lifecycle state.
-RunState = Literal["pending", "running", "completed", "failed", "cancelled", "expired"]
+#: One run's lifecycle state. ``queued`` is a run waiting in the deployment's
+#: task queue; the run row itself is still ``pending`` until a worker claims and
+#: starts it.
+RunState = Literal["queued", "pending", "running", "completed", "failed", "cancelled", "expired"]
 
 #: A template-slot override. Flat scalars only: a nested value is a second
 #: request smuggled into a slot, so the type refuses it before any service runs.

@@ -62,12 +62,25 @@ import json
 from collections.abc import Sequence
 from datetime import datetime, timezone
 from typing import Any, Protocol
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 from rhosocial.activerecord.backend.base import AsyncStorageBackend
 from rhosocial.activerecord.backend.dialect import SQLDialectBase
 from rhosocial.activerecord.backend.expression import QueryStatement
-from rhosocial.agentplane.task_space import TaskEventKind
+from rhosocial.agentplane.models.task_space import (
+    AsyncDatabaseTaskManager,
+    AsyncTaskQueueStorageModule,
+)
+from rhosocial.agentplane.task_space import (
+    AsyncTaskManager,
+    TaskCancelRequest,
+    TaskEnqueueRequest,
+    TaskEventKind,
+    TaskQueueConflict,
+    TaskQueueEntry,
+    TaskQueueEntryNotFound,
+)
 
 from ..app.surface import (
     CancelInput,
@@ -117,7 +130,16 @@ from .catalogs import CatalogProvider
 from .clarification_support import DraftAssessor
 from .config_tasks import AsyncConfigTaskService
 from .run_lifecycle import LiveRuns
-from .run_store import PREPARED_REUSED, RUN_CONFLICTS, AsyncRunStore, RunDigests, RunFactory
+from .run_store import (
+    AGENT_ID,
+    PREPARED_REUSED,
+    RUN_CONFLICTS,
+    AsyncNlqRunStore,
+    AsyncRunStore,
+    RunDigests,
+    RunFactory,
+    RunScopeConflictError,
+)
 from .semantic_support import AllowAllSemantics, SemanticAuthorizer, SemanticMapping
 from .snapshots import SnapshotCache, SnapshotKey
 from .sources import AsyncSourceProvider, AsyncSourceSession, SourceDescriptor
@@ -358,10 +380,14 @@ class NlqRunService:
         max_output_tokens: int = 2_048,
         assessor: DraftAssessor | None = None,
         tasks: AsyncConfigTaskService | None = None,
+        queue: AsyncTaskManager | None = None,
     ) -> None:
         self._sources = sources
         self._catalogs = catalogs
         self._runs = runs
+        if queue is None and isinstance(runs, AsyncNlqRunStore):
+            queue = AsyncDatabaseTaskManager(AsyncTaskQueueStorageModule(runs.storage))
+        self._queue: AsyncTaskManager | None = queue
         self._values: ValueResolver = values if values is not None else PassthroughValueResolver()
         self._authorizer = authorizer if authorizer is not None else AllowAllSemantics()
         self._layouts: LayoutProvider = layouts if layouts is not None else UndeclaredLayouts()
@@ -411,6 +437,17 @@ class NlqRunService:
     def snapshots(self) -> SnapshotCache:
         """The reused schema snapshots: one introspection per catalog version."""
         return self._snapshots
+
+    @property
+    def queue(self) -> AsyncTaskManager | None:
+        """The framework task queue this deployment's runs are enqueued on."""
+        return self._queue
+
+    def require_queue(self) -> AsyncTaskManager:
+        """The queue, or a refusal rather than an inline execution."""
+        if self._queue is None:
+            raise RuntimeError("this run service has no task queue to enqueue runs on")
+        return self._queue
 
     @property
     def tasks(self) -> AsyncConfigTaskService | None:
@@ -864,7 +901,14 @@ class NlqRunService:
         *,
         may_configure: bool = False,
     ) -> ExecutionTicket:
-        """Open one run for a plan hash that still compiles to the same content."""
+        """Open one run for a still-valid plan hash and enqueue it.
+
+        The request never waits for the statement: the run is opened in the
+        deployment's run store, one framework queue entry is enqueued for its
+        id, and the ticket answers immediately while the run's state is
+        ``queued``. An existing idempotency key answers the same run without
+        opening or enqueuing a second one.
+        """
         scope = (
             None
             if request.idempotency_key is None
@@ -878,11 +922,65 @@ class NlqRunService:
                     plan_hash=existing.parameters.plan_hash,
                     replayed=True,
                 )
-        preparation = self._prepared.by_plan_hash(request.plan_hash)
+        preparation, plan, descriptor, _catalog = await self.prepare_execution(
+            request.plan_hash, principal, may_configure=may_configure
+        )
+        parameters = NlqRunParameters(
+            plan_hash=plan.content_hash(),
+            source=preparation.source,
+            catalog_version=preparation.catalog_version,
+            principal=principal,
+            prepared_ref=preparation.prepared_ref,
+            template_id=preparation.template_id or "",
+            template_hash=preparation.template_hash,
+            project_id=preparation.source,
+            row_cap=descriptor.max_rows or 1_000,
+            idempotency_scope=scope,
+        )
+        try:
+            record = await self._runs.open_run(
+                RunFactory.open_for(
+                    parameters,
+                    created_at=datetime.now(timezone.utc),
+                    prepared_reused=preparation.reused,
+                )
+            )
+        except RunScopeConflictError:
+            if scope is None:
+                raise
+            existing = await self._runs.by_idempotency(scope)
+            if existing is None:
+                raise
+            return ExecutionTicket(
+                run_id=existing.run_id,
+                plan_hash=existing.parameters.plan_hash,
+                replayed=True,
+            )
+        await self.enqueue_run(record)
+        return ExecutionTicket(
+            run_id=record.run_id,
+            plan_hash=plan.content_hash(),
+            replayed=False,
+        )
+
+    async def prepare_execution(
+        self,
+        plan_hash: str,
+        principal: PrincipalKey,
+        *,
+        prepared_ref: str = "",
+        may_configure: bool = False,
+    ) -> tuple[Preparation, ExpressionPlan, SourceDescriptor, SemanticCatalog]:
+        """Resolve a cached preparation and recompile it against the catalog of now."""
+        preparation = self._prepared.by_plan_hash(plan_hash)
+        if preparation is None and prepared_ref:
+            candidate = self._prepared.by_ref(prepared_ref)
+            if candidate is not None and candidate.plan_hash == plan_hash:
+                preparation = candidate
         if preparation is None:
             raise PlanHashMismatchError(
                 "no preparation this plan hash belongs to is cached; prepare the request again",
-                details={"plan_hash": request.plan_hash},
+                details={"plan_hash": plan_hash},
             )
         descriptor = await self._sources.descriptor(preparation.source)
         catalog = await self._catalog(
@@ -908,62 +1006,75 @@ class NlqRunService:
         if isinstance(response, DryRunResult):
             raise PlanHashMismatchError(
                 "the preparation no longer compiles; prepare the request again",
-                details={"plan_hash": request.plan_hash, "state": response.state},
+                details={"plan_hash": plan_hash, "state": response.state},
             )
         plan = response
-        if plan.content_hash() != request.plan_hash:
+        if plan.content_hash() != plan_hash:
             raise PlanHashMismatchError(
                 "the compiled query changed since the dry run; prepare the request again",
-                details={"plan_hash": request.plan_hash},
+                details={"plan_hash": plan_hash},
             )
-        parameters = NlqRunParameters(
-            plan_hash=plan.content_hash(),
-            source=preparation.source,
-            catalog_version=preparation.catalog_version,
-            principal=principal,
-            prepared_ref=preparation.prepared_ref,
-            template_id=preparation.template_id or "",
-            template_hash=preparation.template_hash,
-            project_id=preparation.source,
-            row_cap=descriptor.max_rows or 1_000,
-            idempotency_scope=scope,
+        return preparation, plan, descriptor, catalog
+
+    async def enqueue_run(self, record: Any) -> TaskQueueEntry:
+        """Enqueue one opened run on the framework queue; a replay keeps the entry."""
+        queue = self.require_queue()
+        request = TaskEnqueueRequest(
+            run_id=UUID(record.run_id),
+            agent_id=AGENT_ID,
+            now=datetime.now(timezone.utc),
+            annotations=record.run.annotations,
         )
-        record = await self._runs.open_run(
-            RunFactory.open_for(
-                parameters,
-                created_at=datetime.now(timezone.utc),
-                prepared_reused=preparation.reused,
-            )
-        )
-        live = self._live.enter(record.run_id)
         try:
-            record = await self.start(record)
+            return await queue.enqueue(request)
+        except TaskQueueConflict:
+            existing = await queue.get(UUID(record.run_id))
+            if existing is None:
+                raise
+            return existing
+
+    async def run_claimed(self, run_id: str) -> Any:
+        """Execute one run a worker has claimed; its stored record is the answer.
+
+        The run's state is authoritative: a run already terminal never starts a
+        statement, and a cancellation that reached this process cancels the
+        awaiting statement through :class:`LiveRuns` while the run stays
+        terminal. A late outcome is recorded as the one observation note and
+        never flips the phase.
+        """
+        record = await self.record_or_raise(run_id)
+        if record.phase.terminal:
+            return record
+        live = self._live.enter(run_id)
+        try:
+            record = await self.record_or_raise(run_id)
             if record.phase.terminal:
-                # A cancel can arrive between the open and the statement: an
-                # already stopped run never starts its statement.
-                return self.ticket(record, plan)
+                return record
+            parameters = record.parameters
+            preparation, plan, descriptor, catalog = await self.prepare_execution(
+                parameters.plan_hash,
+                parameters.principal,
+                prepared_ref=parameters.prepared_ref,
+            )
+            record = await self.record_or_raise(run_id)
+            if record.phase.terminal:
+                return record
+            if record.phase is RunPhase.PENDING:
+                record = await self.start(record)
+            if record.phase.terminal:
+                return record
             result = await self.run_statement(descriptor, catalog, preparation, plan)
         except asyncio.CancelledError:
-            cancelled = await self.stop(record.run_id, reason="the statement was cancelled")
-            if live.requested and cancelled is not None:
-                return self.ticket(cancelled, plan)
+            stopped = await self.stop(run_id, reason="the statement was cancelled")
+            if live.requested and stopped is not None:
+                return stopped
             raise
-        except Exception as exc:  # noqa: BLE001 - recorded on the run, then typed
-            settled = await self.outcome(
-                record.run_id,
-                phase=RunPhase.FAILED,
-                error_code=type(exc).__name__,
-                error_message=str(exc),
-            )
-            if settled.phase is not RunPhase.FAILED:
-                # The run was stopped while its statement was failing: its own
-                # phase answers the caller, and the failure is an observation.
-                return self.ticket(settled, plan)
-            raise self.unavailable(settled) from exc
+        except Exception as exc:  # noqa: BLE001 - recorded on the run, never raised
+            return await self.fail_claimed(run_id, exc)
         finally:
-            self._live.exit(record.run_id, live)
-        completed = await self.outcome(
-            record.run_id,
+            self._live.exit(run_id, live)
+        return await self.outcome(
+            run_id,
             phase=RunPhase.COMPLETED,
             outcome=NlqRunOutcome(
                 columns=result.columns,
@@ -972,7 +1083,21 @@ class NlqRunService:
                 truncated=result.truncated,
             ),
         )
-        return self.ticket(completed, plan)
+
+    async def fail_claimed(self, run_id: str, exc: BaseException) -> Any:
+        """Record one claimed run's failure, starting a pending run first."""
+        record = await self.record_or_raise(run_id)
+        if record.phase is RunPhase.PENDING:
+            try:
+                await self._runs.commit(record.started(at=datetime.now(timezone.utc)))
+            except RUN_CONFLICTS:
+                pass
+        return await self.outcome(
+            run_id,
+            phase=RunPhase.FAILED,
+            error_code=type(exc).__name__,
+            error_message=str(exc)[:2_000],
+        )
 
     async def start(self, record: Any) -> Any:
         """Move one pending run to ``running``, or answer whoever moved it first."""
@@ -1111,7 +1236,13 @@ class NlqRunService:
         is_admin: bool,
     ) -> RunStatus:
         """One run's state and the execution it links to."""
-        return RunViews.status(await self.visible_run(query, principal, is_admin=is_admin))
+        record = await self.visible_run(query, principal, is_admin=is_admin)
+        status = RunViews.status(record)
+        if status.state == RunPhase.PENDING.value and self._queue is not None:
+            entry = await self._queue.get(UUID(record.run_id))
+            if entry is not None and not entry.terminal:
+                status = status.model_copy(update={"state": "queued"})
+        return status
 
     async def events(
         self,
@@ -1162,6 +1293,19 @@ class NlqRunService:
         if stopped is None:
             raise RunNotFoundError("no such run", details={"run_id": record.run_id})
         self._live.cancel(stopped.run_id)
+        if self._queue is not None:
+            try:
+                await self._queue.cancel(
+                    TaskCancelRequest(
+                        run_id=UUID(stopped.run_id),
+                        now=datetime.now(timezone.utc),
+                        reason="a caller cancelled the run",
+                    )
+                )
+            except (TaskQueueConflict, TaskQueueEntryNotFound):
+                # Already terminal, or opened before a queue existed: the run's
+                # own settled phase is the answer either way.
+                pass
         return RunCancelled(
             run_id=stopped.run_id,
             state=stopped.phase.value,

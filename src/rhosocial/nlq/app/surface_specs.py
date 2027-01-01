@@ -205,12 +205,13 @@ class NlqSurfaceSpecs:
                 tool="nlq_execute",
                 title="Execute a prepared query",
                 description=(
-                    "Execute exactly the preparation a ready dry run returned, bound by "
-                    "plan hash: the same compilation result runs, and the permission "
-                    "snapshot is captured again at this moment, so a stale snapshot is "
-                    "never reused. The answer is a run id; read it with the status, "
-                    "events and result tools. Pass idempotency_key to make a retry "
-                    "return the same run instead of starting a second one."
+                    "Enqueue exactly the preparation a ready dry run returned, bound by "
+                    "plan hash: the same compilation result is queued for the deployment's "
+                    "worker and the permission snapshot is captured again at this moment, "
+                    "so a stale snapshot is never reused. The answer is a run id and "
+                    "nothing has executed yet; read its state with the status tool, then "
+                    "its events and result. Pass idempotency_key to make a retry return "
+                    "the same run instead of enqueuing a second one."
                 ),
                 destructive_hint=False,
                 idempotent_hint=False,

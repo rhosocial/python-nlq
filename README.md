@@ -535,6 +535,20 @@ runs status / runs events / runs result / runs cancel
 - `execute` binds the hash, recompiles the same preparation against the catalog
   and the schema of that moment, and refuses with `plan_hash_mismatch` when the
   content changed: the statement that runs is the one the caller was shown.
+  It then opens the durable run and enqueues one entry on the deployment's task
+  queue, answering the ticket immediately -- no statement runs in the request,
+  and `status` reads `queued` until a worker starts it. The same
+  `idempotency_key` returns the same run and never enqueues a second entry.
+- The **worker is deployment-owned**: construct `AsyncRunWorker(run_service)`
+  (`services/run_worker.py`) over the service whose queue is provisioned with the
+  storage, and start it beside the application (`await worker.start()` /
+  `await worker.stop()`, or call `await worker.run_once()` from the deployment's
+  own loop). There is no CLI command for it. A worker claims one entry with the
+  framework's lease, heartbeats while the statement runs, reclaims expired leases
+  up to the attempt limit, and settles the entry from the run's phase; a run
+  already terminal when claimed is settled without executing. Cancelling settles
+  the run terminal first, cancels its queue entry and (when this process holds
+  it) the in-flight task; a cancelled-while-queued run answers no rows.
 - `nlq.sources.register` is Web only. An unconfigured source answers a
   configuration task page, never a connection: configuring it is a person's act
   in their own session, outside the model-facing surface.

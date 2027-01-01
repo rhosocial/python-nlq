@@ -20,6 +20,7 @@ from rhosocial.activerecord.connection.pool import AsyncBackendPool, BackendPool
 
 from .impl.postgres.migration import AsyncNlqMigrator, NlqMigrator
 from .impl.postgres.schema import SCHEMA, AsyncNlqSchema, NlqSchema
+from .queue import AsyncNlqTaskQueueSchema, NlqTaskQueueSchema
 
 #: How long a caller waits for a pooled connection before failing.
 DEFAULT_ACQUIRE_TIMEOUT_SECONDS = 30.0
@@ -89,15 +90,25 @@ class NlqStorageModule:
         return True
 
     def provision(self, *, create_schema: bool = False) -> None:
-        """Create tables and indexes; a deployment step, never a request path."""
+        """Create tables and indexes; a deployment step, never a request path.
+
+        The framework task-queue tables are provisioned from the framework's
+        own declarations after this application's tables.
+        """
         with self.connection() as backend:
             NlqSchema.create_all(backend, create_schema=create_schema)
+            NlqTaskQueueSchema.provision(backend)
             backend.introspector.clear_cache()
 
     def migrate(self) -> tuple[int, ...]:
-        """Apply pending migrations and refresh the introspection snapshot."""
+        """Apply pending migrations and refresh the introspection snapshot.
+
+        The framework task-queue tables are ensured on every run, so a database
+        migrated before the queue existed still gains them.
+        """
         with self.connection() as backend:
             applied = NlqMigrator(backend, schema=self._schema).migrate()
+            NlqTaskQueueSchema.provision(backend)
             backend.introspector.clear_cache()
         return applied
 
@@ -109,11 +120,13 @@ class NlqStorageModule:
     def missing_tables(self) -> tuple[str, ...]:
         """The tables this database has not created yet."""
         with self.connection() as backend:
-            return NlqSchema.inspect(backend, schema=self._schema)
+            missing = NlqSchema.inspect(backend, schema=self._schema)
+            return missing + NlqTaskQueueSchema.missing_tables(backend, schema=self._schema)
 
     def drop(self) -> None:
         """Drop every table; tests and deliberate teardown only."""
         with self.connection() as backend:
+            NlqTaskQueueSchema.drop(backend)
             NlqSchema.drop_all(backend)
 
     def close(self) -> None:
@@ -184,15 +197,25 @@ class AsyncNlqStorageModule:
             await backend.ping()
 
     async def provision(self, *, create_schema: bool = False) -> None:
-        """Create tables and indexes; a deployment step, never a request path."""
+        """Create tables and indexes; a deployment step, never a request path.
+
+        The framework task-queue tables are provisioned from the framework's
+        own declarations after this application's tables.
+        """
         async with self.connection() as backend:
             await AsyncNlqSchema.create_all(backend, create_schema=create_schema)
+            await AsyncNlqTaskQueueSchema.provision(backend)
             backend.introspector.clear_cache()
 
     async def migrate(self) -> tuple[int, ...]:
-        """Apply pending migrations and refresh the introspection snapshot."""
+        """Apply pending migrations and refresh the introspection snapshot.
+
+        The framework task-queue tables are ensured on every run, so a database
+        migrated before the queue existed still gains them.
+        """
         async with self.connection() as backend:
             applied = await AsyncNlqMigrator(backend, schema=self._schema).migrate()
+            await AsyncNlqTaskQueueSchema.provision(backend)
             backend.introspector.clear_cache()
         return applied
 
@@ -204,11 +227,15 @@ class AsyncNlqStorageModule:
     async def missing_tables(self) -> tuple[str, ...]:
         """The tables this database has not created yet."""
         async with self.connection() as backend:
-            return await AsyncNlqSchema.inspect(backend, schema=self._schema)
+            missing = await AsyncNlqSchema.inspect(backend, schema=self._schema)
+            return missing + await AsyncNlqTaskQueueSchema.missing_tables(
+                backend, schema=self._schema
+            )
 
     async def drop(self) -> None:
         """Drop every table; tests and deliberate teardown only."""
         async with self.connection() as backend:
+            await AsyncNlqTaskQueueSchema.drop(backend)
             await AsyncNlqSchema.drop_all(backend)
 
     async def close(self) -> None:

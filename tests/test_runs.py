@@ -15,11 +15,18 @@ from __future__ import annotations
 
 import asyncio
 import json
+from datetime import datetime, timedelta, timezone
 from typing import Any
+from uuid import UUID
 
 import pytest
 from rhosocial.activerecord.backend.impl.sqlite.backend import AsyncSQLiteBackend
 from rhosocial.activerecord.backend.impl.sqlite.config import SQLiteConnectionConfig
+from rhosocial.agentplane.task_space import (
+    TaskClaimRequest,
+    TaskQueueState,
+    TaskReclaimRequest,
+)
 
 from rhosocial.nlq.app.surface import (
     CancelInput,
@@ -42,6 +49,7 @@ from rhosocial.nlq.contracts.principal import PrincipalKey
 from rhosocial.nlq.contracts.semantics import SemanticCatalog
 from rhosocial.nlq.models.module import AsyncNlqStorageModule
 from rhosocial.nlq.services.run_store import AsyncNlqRunStore
+from rhosocial.nlq.services.run_worker import AsyncRunWorker, WorkerOutcome
 from rhosocial.nlq.services.runs import NlqRunService, PreparedStore
 from rhosocial.nlq.services.sources import (
     AsyncSourceProvider,
@@ -494,8 +502,15 @@ async def test_execute_runs_the_preparation_and_answers_a_run(
     assert ticket.replayed is False
     assert ticket.plan_hash == preparation.plan_hash
     status = await runs.status(RunQueryInput(run_id=ticket.run_id), PRINCIPAL, is_admin=False)
-    assert status.state == "completed"
+    assert status.state == "queued"
     assert status.source == "warehouse"
+    worker = AsyncRunWorker(runs, worker_id="test-worker")
+    report = await worker.run_once()
+    assert report.processed is True
+    assert report.run_id == ticket.run_id
+    assert report.outcome is WorkerOutcome.COMPLETED
+    status = await runs.status(RunQueryInput(run_id=ticket.run_id), PRINCIPAL, is_admin=False)
+    assert status.state == "completed"
     events = await runs.events(RunQueryInput(run_id=ticket.run_id), PRINCIPAL, is_admin=False)
     kinds = [entry.kind for entry in events.events]
     assert kinds == ["created", "started", "completed"]
@@ -515,6 +530,8 @@ async def test_execute_is_idempotent_with_a_key(
     second = await runs.execute(request, PRINCIPAL)
     assert second.run_id == first.run_id
     assert second.replayed is True
+    assert runs.queue is not None
+    assert len(await runs.queue.entries()) == 1
 
 
 async def test_an_unknown_plan_hash_is_refused(
@@ -567,6 +584,7 @@ async def test_cancel_leaves_a_finished_run_unchanged(
     runs = service(target_database, store)
     preparation = await runs.dry_run(dry_run_request(), PRINCIPAL)
     ticket = await runs.execute(ExecuteInput(plan_hash=preparation.plan_hash or ""), PRINCIPAL)
+    await AsyncRunWorker(runs, worker_id="test-worker").run_once()
     cancelled = await runs.cancel(CancelInput(run_id=ticket.run_id), PRINCIPAL, is_admin=False)
     assert cancelled.cancelled is False
     assert cancelled.state == "completed"
@@ -595,18 +613,20 @@ async def test_cancel_reaches_the_statement_and_the_run_stays_cancelled(
         provider=GatedSourceProvider(database=target_database, gates=gates, hold_statement=True),
     )
     preparation = await runs.dry_run(dry_run_request(), PRINCIPAL)
-    running = asyncio.create_task(
-        runs.execute(ExecuteInput(plan_hash=preparation.plan_hash or ""), PRINCIPAL)
-    )
+    ticket = await runs.execute(ExecuteInput(plan_hash=preparation.plan_hash or ""), PRINCIPAL)
+    worker = AsyncRunWorker(runs, worker_id="test-worker")
+    running = asyncio.create_task(worker.run_once())
     await gates.statement_started.wait()
     (run_id,) = runs.live.live_ids
+    assert run_id == ticket.run_id
     cancelled = await runs.cancel(CancelInput(run_id=run_id), PRINCIPAL, is_admin=False)
     assert cancelled.cancelled is True
     assert cancelled.state == "cancelled"
     # The statement was actually cancelled: the task ends cancelled, not the run
     # it was executing, and the session that held the query is closed.
-    ticket = await running
-    assert ticket.run_id == run_id
+    report = await running
+    assert report.run_id == run_id
+    assert report.outcome is WorkerOutcome.CANCELLED
     # The cancellation reached the driver call itself: the statement never ran.
     assert gates.statement_cancelled is True
     assert gates.statements == 0
@@ -640,19 +660,20 @@ async def test_a_late_outcome_never_overwrites_a_cancelled_run(
     # (empty) registry of live tasks, so its cancel cannot interrupt anything.
     second = service(target_database, store)
     preparation = await first.dry_run(dry_run_request(), PRINCIPAL)
-    running = asyncio.create_task(
-        first.execute(ExecuteInput(plan_hash=preparation.plan_hash or ""), PRINCIPAL)
-    )
+    ticket = await first.execute(ExecuteInput(plan_hash=preparation.plan_hash or ""), PRINCIPAL)
+    worker = AsyncRunWorker(first, worker_id="first-worker")
+    running = asyncio.create_task(worker.run_once())
     # The statement already returned its rows; the session close is the last
     # await before the outcome would have been recorded.
     await gates.close_started.wait()
     (run_id,) = first.live.live_ids
+    assert run_id == ticket.run_id
     cancelled = await second.cancel(CancelInput(run_id=run_id), PRINCIPAL, is_admin=False)
     assert cancelled.cancelled is True
     assert cancelled.state == "cancelled"
     gates.close_gate.set()
-    ticket = await running
-    assert ticket.run_id == run_id
+    report = await running
+    assert report.run_id == run_id
     status = await first.status(RunQueryInput(run_id=run_id), PRINCIPAL, is_admin=False)
     assert status.state == "cancelled"
     record = await store.record(run_id)
@@ -678,11 +699,12 @@ async def test_cancel_is_idempotent_and_reports_the_terminal_phase(
         provider=GatedSourceProvider(database=target_database, gates=gates, hold_statement=True),
     )
     preparation = await runs.dry_run(dry_run_request(), PRINCIPAL)
-    running = asyncio.create_task(
-        runs.execute(ExecuteInput(plan_hash=preparation.plan_hash or ""), PRINCIPAL)
-    )
+    ticket = await runs.execute(ExecuteInput(plan_hash=preparation.plan_hash or ""), PRINCIPAL)
+    worker = AsyncRunWorker(runs, worker_id="test-worker")
+    running = asyncio.create_task(worker.run_once())
     await gates.statement_started.wait()
     (run_id,) = runs.live.live_ids
+    assert run_id == ticket.run_id
     first = await runs.cancel(CancelInput(run_id=run_id), PRINCIPAL, is_admin=False)
     second = await runs.cancel(CancelInput(run_id=run_id), PRINCIPAL, is_admin=False)
     assert first.cancelled is True
@@ -694,6 +716,157 @@ async def test_cancel_is_idempotent_and_reports_the_terminal_phase(
     assert third.state == "cancelled"
     events = await runs.events(RunQueryInput(run_id=run_id), PRINCIPAL, is_admin=False)
     assert [entry.kind for entry in events.events] == ["created", "started", "cancelled"]
+
+
+class MutableClock:
+    """A clock a test advances explicitly, aware UTC."""
+
+    def __init__(self, now: datetime) -> None:
+        self.value = now
+
+    def __call__(self) -> datetime:
+        return self.value
+
+    def advance(self, seconds: float) -> None:
+        self.value = self.value + timedelta(seconds=seconds)
+
+
+# ---- queue ownership and lifecycle ------------------------------------------
+
+
+async def test_two_workers_never_execute_the_same_entry(
+    target_database: str,
+    store: AsyncNlqRunStore,
+) -> None:
+    gates = Gates()
+    runs = service(
+        target_database,
+        store,
+        provider=GatedSourceProvider(database=target_database, gates=gates, hold_statement=True),
+    )
+    preparation = await runs.dry_run(dry_run_request(), PRINCIPAL)
+    ticket = await runs.execute(ExecuteInput(plan_hash=preparation.plan_hash or ""), PRINCIPAL)
+    first = AsyncRunWorker(runs, worker_id="worker-a", heartbeat_seconds=5.0)
+    second = AsyncRunWorker(runs, worker_id="worker-b")
+    running = asyncio.create_task(first.run_once())
+    await gates.statement_started.wait()
+    other = await second.run_once()
+    assert other.claimed is False
+    gates.statement_gate.set()
+    report = await running
+    assert report.run_id == ticket.run_id
+    assert report.outcome is WorkerOutcome.COMPLETED
+    assert gates.statements == 1
+    status = await runs.status(RunQueryInput(run_id=ticket.run_id), PRINCIPAL, is_admin=False)
+    assert status.state == "completed"
+
+
+async def test_an_expired_lease_is_reclaimed_by_another_worker(
+    target_database: str,
+    store: AsyncNlqRunStore,
+) -> None:
+    runs = service(target_database, store)
+    preparation = await runs.dry_run(dry_run_request(), PRINCIPAL)
+    ticket = await runs.execute(ExecuteInput(plan_hash=preparation.plan_hash or ""), PRINCIPAL)
+    assert runs.queue is not None
+    clock = MutableClock(datetime.now(timezone.utc) + timedelta(seconds=1))
+    claimed = await runs.queue.claim(
+        TaskClaimRequest(worker_id="crashed", now=clock(), lease_seconds=1)
+    )
+    assert claimed is not None
+    clock.advance(2)
+    worker = AsyncRunWorker(runs, worker_id="reclaiming", lease_seconds=10, clock=clock)
+    report = await worker.run_once()
+    assert report.claimed is True
+    assert report.run_id == ticket.run_id
+    assert report.outcome is WorkerOutcome.COMPLETED
+    entry = await runs.queue.get(UUID(ticket.run_id))
+    assert entry is not None
+    assert entry.state is TaskQueueState.COMPLETED
+    assert entry.attempts == 2
+    status = await runs.status(RunQueryInput(run_id=ticket.run_id), PRINCIPAL, is_admin=False)
+    assert status.state == "completed"
+
+
+async def test_expired_leases_stop_at_the_framework_attempt_limit(
+    target_database: str,
+    store: AsyncNlqRunStore,
+) -> None:
+    runs = service(target_database, store)
+    preparation = await runs.dry_run(dry_run_request(), PRINCIPAL)
+    ticket = await runs.execute(ExecuteInput(plan_hash=preparation.plan_hash or ""), PRINCIPAL)
+    assert runs.queue is not None
+    run_uuid = UUID(ticket.run_id)
+    clock = MutableClock(datetime.now(timezone.utc) + timedelta(seconds=1))
+    for attempt in range(1, 4):
+        claimed = await runs.queue.claim(
+            TaskClaimRequest(worker_id=f"dead-{attempt}", now=clock(), lease_seconds=1)
+        )
+        assert claimed is not None
+        clock.advance(2)
+        reclaimed = await runs.queue.reclaim_expired(
+            TaskReclaimRequest(now=clock(), agent_id="nlq", limit=10)
+        )
+        assert len(reclaimed) == 1
+        assert reclaimed[0].attempts == attempt
+    entry = await runs.queue.get(run_uuid)
+    assert entry is not None
+    assert entry.state is TaskQueueState.FAILED
+    assert entry.last_error == "lease expired"
+    worker = AsyncRunWorker(runs, worker_id="after-limit", clock=clock)
+    assert (await worker.run_once()).claimed is False
+
+
+async def test_a_cancelled_while_queued_run_answers_no_rows(
+    target_database: str,
+    store: AsyncNlqRunStore,
+) -> None:
+    gates = Gates()
+    runs = service(
+        target_database,
+        store,
+        provider=GatedSourceProvider(database=target_database, gates=gates, hold_statement=True),
+    )
+    preparation = await runs.dry_run(dry_run_request(), PRINCIPAL)
+    ticket = await runs.execute(ExecuteInput(plan_hash=preparation.plan_hash or ""), PRINCIPAL)
+    status = await runs.status(RunQueryInput(run_id=ticket.run_id), PRINCIPAL, is_admin=False)
+    assert status.state == "queued"
+    cancelled = await runs.cancel(CancelInput(run_id=ticket.run_id), PRINCIPAL, is_admin=False)
+    assert cancelled.cancelled is True
+    assert cancelled.state == "cancelled"
+    report = await AsyncRunWorker(runs, worker_id="test-worker").run_once()
+    assert report.claimed is False
+    assert gates.statements == 0
+    result = await runs.result(RunQueryInput(run_id=ticket.run_id), PRINCIPAL, is_admin=False)
+    assert result.rows == () and result.row_count == 0
+    events = await runs.events(RunQueryInput(run_id=ticket.run_id), PRINCIPAL, is_admin=False)
+    assert [entry.kind for entry in events.events] == ["created", "cancelled"]
+
+
+async def test_a_run_stopped_before_claim_is_settled_without_executing(
+    target_database: str,
+    store: AsyncNlqRunStore,
+) -> None:
+    gates = Gates()
+    provider = GatedSourceProvider(database=target_database, gates=gates, hold_statement=True)
+    runs = service(target_database, store, provider=provider)
+    preparation = await runs.dry_run(dry_run_request(), PRINCIPAL)
+    ticket = await runs.execute(ExecuteInput(plan_hash=preparation.plan_hash or ""), PRINCIPAL)
+    stopped = await runs.stop(ticket.run_id, reason="stopped before a worker claimed it")
+    assert stopped is not None and stopped.phase.value == "cancelled"
+    opened_before = provider.opened
+    worker = AsyncRunWorker(runs, worker_id="test-worker")
+    report = await worker.run_once()
+    assert report.claimed is True
+    assert report.run_id == ticket.run_id
+    assert report.outcome is WorkerOutcome.SKIPPED
+    assert report.queue_state == TaskQueueState.CANCELLED.value
+    assert gates.statements == 0
+    assert provider.opened == opened_before
+    status = await runs.status(RunQueryInput(run_id=ticket.run_id), PRINCIPAL, is_admin=False)
+    assert status.state == "cancelled"
+    result = await runs.result(RunQueryInput(run_id=ticket.run_id), PRINCIPAL, is_admin=False)
+    assert result.rows == () and result.row_count == 0
 
 
 # ---- durability --------------------------------------------------------------
@@ -714,6 +887,7 @@ async def test_a_restarted_service_reads_an_old_run_by_id_and_by_project(
     first = service(target_database, AsyncNlqRunStore(async_storage))
     preparation = await first.dry_run(dry_run_request(), PRINCIPAL)
     ticket = await first.execute(ExecuteInput(plan_hash=preparation.plan_hash or ""), PRINCIPAL)
+    await AsyncRunWorker(first, worker_id="test-worker").run_once()
     restarted = service(target_database, AsyncNlqRunStore(async_storage))
     query = RunQueryInput(run_id=ticket.run_id)
     status = await restarted.status(query, PRINCIPAL, is_admin=False)

@@ -53,6 +53,7 @@ from rhosocial.nlq.services.run_store import (
     AsyncNlqRunStore,
     RunFactory,
 )
+from rhosocial.nlq.services.run_worker import AsyncRunWorker
 from rhosocial.nlq.services.runs import NlqRunService, PreparedStore
 from rhosocial.nlq.services.semantic_support import SemanticAuthorizer
 from rhosocial.nlq.services.sources import (
@@ -638,6 +639,7 @@ async def test_a_reused_plan_hash_executes_and_records_the_reuse(
     )
     ticket = await runs.execute(ExecuteInput(plan_hash=reused.plan_hash or ""), PRINCIPAL)
     assert ticket.plan_hash == reused.plan_hash
+    await AsyncRunWorker(runs, worker_id="template-worker").run_once()
 
     status = await runs.status(RunQueryInput(run_id=ticket.run_id), PRINCIPAL, is_admin=False)
     assert status.state == "completed"
@@ -664,6 +666,7 @@ async def test_a_fresh_preparation_records_no_reuse(
     runs = service(target_database, store, InMemoryTemplateRegistry([template()]))
     prepared = await runs.dry_run(template_request(), PRINCIPAL)
     ticket = await runs.execute(ExecuteInput(plan_hash=prepared.plan_hash or ""), PRINCIPAL)
+    await AsyncRunWorker(runs, worker_id="template-worker").run_once()
     status = await runs.status(RunQueryInput(run_id=ticket.run_id), PRINCIPAL, is_admin=False)
     assert status.prepared_reused is False
     record = await store.record(ticket.run_id)

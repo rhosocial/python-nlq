@@ -244,19 +244,35 @@ and content hashing only, never an execution path.
   compiles, validates and answers `ready` with a `plan_hash`, `needs_input` with
   semantic diagnostics, or `prepared_stale`. `execute` recompiles the cached
   preparation against the catalog and schema of that moment and refuses with
-  `plan_hash_mismatch` when the content moved (TOCTOU guard). The prepared cache is
-  keyed by `(template_hash, catalog_version, object_shape_hash)` and is convenience,
-  never authority. Runs are durable: `services/run_store.py` implements the framework
-  `AsyncTaskRunStore` port over `nlq_task_runs` / `nlq_task_run_events` with the
-  framework's own `TaskRun` / `TaskEvent` models, an explicit postgres vendor and no
-  dialect fallback, so status, events and results survive a restart and a run is
-  addressed by `run_id` or by `project_id` (the source). Only the in-flight task
-  handle is in process (`services/run_lifecycle.py`): cancelling settles the run as
-  terminal first, cancels the awaiting task (the driver call is aborted), and a late
-  outcome is recorded as a typed observation instead of overwriting a terminal phase.
-  Schema snapshots are cached per `(source, catalog_version, relations, content_hash)`
-  (`services/snapshots.py`) with an explicit invalidation entry point, so a dry run
-  and its execution introspect once.
+  `plan_hash_mismatch` when the content moved (TOCTOU guard); it then opens the
+  durable run and enqueues one framework queue entry for its id, answering the
+  ticket before any statement runs (`status` reports `queued`; a repeated
+  idempotency key returns the same run without a second enqueue). The prepared cache
+  is keyed by `(template_hash, catalog_version, object_shape_hash)` and is
+  convenience, never authority. Runs are durable: `services/run_store.py` implements
+  the framework `AsyncTaskRunStore` port over `nlq_task_runs` /
+  `nlq_task_run_events` with the framework's own `TaskRun` / `TaskEvent` models, an
+  explicit postgres vendor and no dialect fallback, so status, events and results
+  survive a restart and a run is addressed by `run_id` or by `project_id` (the
+  source).
+- The background execution mechanism is the framework's task queue: the queue
+  tables (`task_run_queue`, `task_queue_migrations`) are provisioned with the rest
+  of the storage from the framework's own declarations (`provision()` / `migrate()`).
+  A deployment owns the worker: it constructs `AsyncRunWorker(run_service)` and
+  starts it beside the application (`await worker.start()` / `await worker.stop()`,
+  or drives `await worker.run_once()`); there is no CLI command for it. The worker
+  claims one entry with the framework's lease, heartbeats while the statement runs,
+  reclaims expired leases up to the framework's attempt limit, and settles the entry
+  completed/failed/requeued from the run's own phase. A run already terminal when
+  claimed never executes: the entry is settled and the worker returns. Only the
+  in-flight task handle is in process (`services/run_lifecycle.py`): cancelling
+  settles the run as terminal first, cancels the queue entry and the awaiting task
+  if this process holds it (the driver call is aborted), and a late outcome is
+  recorded as a typed observation instead of overwriting a terminal phase; a
+  cancelled-while-queued run answers no rows. Schema snapshots are cached per
+  `(source, catalog_version, relations, content_hash)` (`services/snapshots.py`)
+  with an explicit invalidation entry point, so a dry run and its execution
+  introspect once.
 - A fourth, optional port states the source's **physical** half:
   `SourceLayout` / `LayoutProvider` (`generation/layout.py`) answers the schema
   its relations live in and, per column, a **read cast** from a closed
