@@ -26,13 +26,10 @@ from ..contracts.job import JobQuery, JobSubmission, JobView
 from ..contracts.principal import PrincipalKey
 from ..contracts.query import QueryAnswer, QueryRequest
 from ..contracts.semantics import (
-    ActivateInput,
     CatalogView,
     DescribeInput,
     ResolveInput,
     ResolveResult,
-    ReviewInput,
-    SuggestionInput,
 )
 from ..services.connections_async import AsyncConnectionService
 from ..services.jobs_async import AsyncJobService
@@ -140,35 +137,6 @@ class SemanticsResolveAction(StorageBackedAction):
         identity = ctx.require_identity()
         request = ResolveInput.coerce(ctx.input)
         return await self.require_semantics().resolve(request, PrincipalKey.from_identity(identity))
-
-
-class SemanticsSuggestAction(StorageBackedAction):
-    """Draft the semantic catalog of one connection from its schema."""
-
-    async def run(self, ctx: ActionContext) -> CatalogView:
-        identity = ctx.require_identity()
-        request = SuggestionInput.coerce(ctx.input)
-        return await self.require_semantics().suggest(request, PrincipalKey.from_identity(identity))
-
-
-class SemanticsReviewAction(StorageBackedAction):
-    """Apply one audited review decision to one catalog version."""
-
-    async def run(self, ctx: ActionContext) -> CatalogView:
-        identity = ctx.require_identity()
-        request = ReviewInput.coerce(ctx.input)
-        return await self.require_semantics().review(request, PrincipalKey.from_identity(identity))
-
-
-class SemanticsActivateAction(StorageBackedAction):
-    """Publish one reviewed catalog version."""
-
-    async def run(self, ctx: ActionContext) -> CatalogView:
-        identity = ctx.require_identity()
-        request = ActivateInput.coerce(ctx.input)
-        return await self.require_semantics().activate(
-            request, PrincipalKey.from_identity(identity)
-        )
 
 
 class JobsSubmitAction(StorageBackedAction):

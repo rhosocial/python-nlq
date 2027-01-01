@@ -4,8 +4,8 @@
 
 This is the only layer that knows agentplane. It assembles the async services
 behind the ActionSpecs of the NLQ surface -- query, clarify, connections,
-executions, jobs and semantics -- mounts them on REST and MCP shells, and
-publishes the manifest with its doctor.
+executions, jobs and the read-only catalog discovery -- mounts them on REST and
+MCP shells, and publishes the manifest with its doctor.
 
 :class:`NlqApplication` is the one place NLQ refusals become agentplane errors:
 both shells catch ``AgentplaneError``, so translation belongs to dispatch.
@@ -48,13 +48,10 @@ from ..contracts.execution import ExecutionQuery, ExecutionView
 from ..contracts.job import JobQuery, JobSubmission, JobView
 from ..contracts.query import QueryAnswer, QueryRequest
 from ..contracts.semantics import (
-    ActivateInput,
     CatalogView,
     DescribeInput,
     ResolveInput,
     ResolveResult,
-    ReviewInput,
-    SuggestionInput,
 )
 from ..identity.connection import LocalIdentityConnection
 from ..identity.contracts import LocalIdentityProvider
@@ -78,11 +75,8 @@ from .actions import (
     JobsStatusAction,
     JobsSubmitAction,
     QueryInvokeAction,
-    SemanticsActivateAction,
     SemanticsDescribeAction,
     SemanticsResolveAction,
-    SemanticsReviewAction,
-    SemanticsSuggestAction,
 )
 from .config import NlqConfig
 from .errors import NlqErrorMapper
@@ -303,9 +297,6 @@ class NlqApp:
         cancel_action = JobsCancelAction(connections, queries, jobs)
         describe_action = SemanticsDescribeAction(connections, queries, jobs, semantics)
         resolve_action = SemanticsResolveAction(connections, queries, jobs, semantics)
-        suggest_action = SemanticsSuggestAction(connections, queries, jobs, semantics)
-        review_action = SemanticsReviewAction(connections, queries, jobs, semantics)
-        activate_action = SemanticsActivateAction(connections, queries, jobs, semantics)
         application = NlqApplication(
             title=settings.name,
             settings=None,
@@ -325,11 +316,6 @@ class NlqApp:
                     spec=cls.semantics_describe_spec(describe_action), surface="api"
                 ),
                 AsyncMountedAction(spec=cls.semantics_resolve_spec(resolve_action), surface="api"),
-                AsyncMountedAction(spec=cls.semantics_suggest_spec(suggest_action), surface="api"),
-                AsyncMountedAction(spec=cls.semantics_review_spec(review_action), surface="api"),
-                AsyncMountedAction(
-                    spec=cls.semantics_activate_spec(activate_action), surface="api"
-                ),
                 *(
                     AsyncMountedAction(spec=spec, surface="api")
                     for spec in NlqSurfaceSpecs.build(
@@ -634,54 +620,6 @@ class NlqApp:
                 ),
                 read_only_hint=True,
             ),
-        )
-
-    @classmethod
-    def semantics_suggest_spec(cls, action: SemanticsSuggestAction) -> ActionSpec:
-        return ActionSpec(
-            id="nlq.semantics.suggest",
-            action=action,
-            track="async",
-            summary="Draft semantic entities and fields from a connection's schema",
-            input=SuggestionInput,
-            output=CatalogView,
-            scopes=frozenset({NlqScopes.SEMANTICS_ADMIN}),
-            effect="write",
-            idempotent=True,
-            surfaces=frozenset({"rest"}),
-            rest=RestBinding(path="/v1/admin/semantics/suggest", method="POST"),
-        )
-
-    @classmethod
-    def semantics_review_spec(cls, action: SemanticsReviewAction) -> ActionSpec:
-        return ActionSpec(
-            id="nlq.semantics.review",
-            action=action,
-            track="async",
-            summary="Approve, reject, rename or describe one catalog row",
-            input=ReviewInput,
-            output=CatalogView,
-            scopes=frozenset({NlqScopes.SEMANTICS_ADMIN}),
-            effect="write",
-            idempotent=False,
-            surfaces=frozenset({"rest"}),
-            rest=RestBinding(path="/v1/admin/semantics/review", method="POST"),
-        )
-
-    @classmethod
-    def semantics_activate_spec(cls, action: SemanticsActivateAction) -> ActionSpec:
-        return ActionSpec(
-            id="nlq.semantics.activate",
-            action=action,
-            track="async",
-            summary="Publish one reviewed semantic catalog version",
-            input=ActivateInput,
-            output=CatalogView,
-            scopes=frozenset({NlqScopes.SEMANTICS_ADMIN}),
-            effect="write",
-            idempotent=True,
-            surfaces=frozenset({"rest"}),
-            rest=RestBinding(path="/v1/admin/semantics/activate", method="POST"),
         )
 
     # ---- deployment shapes --------------------------------------------------

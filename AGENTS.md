@@ -112,8 +112,10 @@ and content hashing only, never an execution path.
   `nlq.executions.get` (`nlq.executions:read`), `nlq.jobs.submit` / `nlq.jobs.status` /
   `nlq.jobs.cancel` (`nlq.jobs:*`, with `nlq.jobs:admin` for cross-principal
   visibility), `nlq.semantics.describe` / `nlq.semantics.resolve`
-  (`nlq.semantics:read`, REST + MCP), `nlq.semantics.suggest` /
-  `nlq.semantics.review` / `nlq.semantics.activate` (`nlq.semantics:admin`, REST).
+  (`nlq.semantics:read`, REST + MCP). The catalog lifecycle (`suggest` / `review` /
+  `activate`) has **no action and no scope**: it is a storage-level workflow on its
+  way out, because a catalog version is published by its data owner and NLQ only
+  reads one, so no protocol surface may mount it again.
   The sources / preparation / run surface (`app/surface_specs.py`) declares one
   action per tool, each `rest` + `mcp` + `cli` with its own typed input:
 
@@ -200,10 +202,11 @@ and content hashing only, never an execution path.
   `unavailable` family.
 - The semantic layer keeps the physical mapping server-side: `SemanticField` carries
   the 1:1 `PhysicalMapping`, and the public views (`CatalogView`, `EntityView`,
-  `FieldView`, `ResolveCandidate`) never do. A suggestion run never overwrites a
-  reviewed, active or rejected row; publication is one active version per connection,
-  re-checked against the schema; `resolve` runs one bounded `SELECT DISTINCT` built
-  from activerecord expressions and matches caller text in Python, never in SQL.
+  `FieldView`, `ResolveCandidate`) never do. The draft/review/publish lifecycle is
+  **storage only** -- no action, no scope -- and is being retired: a catalog version
+  is published by its data owner, and this application reads one. `resolve` runs one
+  bounded `SELECT DISTINCT` built from activerecord expressions and matches caller
+  text in Python, never in SQL.
 - The two-stage pipeline is clarify -> run. `ClarificationService` assesses a
   `QueryDraft` against the active catalog (filtered for the caller) and the schema
   snapshot, deterministically: unknown entity/field `unsupported`, no field

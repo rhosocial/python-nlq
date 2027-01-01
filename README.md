@@ -51,11 +51,12 @@ The P0 slice:
 - asynchronous query jobs with per-principal concurrency (and optional daily)
   quotas, leases and a bounded worker loop (`models/jobs.py`,
   `services/jobs*.py`, `services/job_runner.py`);
-- the semantic layer: suggested entities and fields with a server-side 1:1
-  mapping, the human review workflow (`draft -> reviewed -> active`) with
-  audit, and the `describe` / `resolve` discovery surfaces
+- the semantic layer: entities and fields with a server-side 1:1 mapping and the
+  read-only `describe` / `resolve` discovery actions
   (`contracts/semantics.py`, `services/suggestions.py`, `services/semantics*.py`,
-  `models/semantics.py`);
+  `models/semantics.py`). The draft/review/publish lifecycle is **storage only**:
+  it has no action and no scope, and it is on its way out -- the catalog belongs
+  to its data owner (see *Semantic layer*);
 - governed result retention (off by default: AES-256-GCM with the execution id
   as AAD, TTL and size bounds) as internal sealed storage
   (`contracts/result.py`, `services/results*.py`, `models/results.py`); the
@@ -363,7 +364,10 @@ designed (not a capability link).
 
 The semantic layer names what a caller may ask about -- entities, dimensions and
 measures -- and keeps their mapping to physical columns server-side. One catalog
-version per connection is the unit of review and publication:
+version is the unit of review and publication. The lifecycle below is **storage
+only**: no action mounts it, no scope gates it, and the catalog is its data
+owner's to publish -- the stored version is what the legacy `nlq.query` /
+`nlq.clarify` path still links against.
 
 - `suggest` drafts one entity per table and one field per column from the
   introspected schema (heuristic labels, value types, operator sets, the 1:1
@@ -589,10 +593,11 @@ benchmark: this service keeps no catalog of its own.
 
 ## Protocol surfaces
 
-Twenty-two agentplane actions (`app/application.py`, `app/surface_specs.py`),
+Nineteen agentplane actions (`app/application.py`, `app/surface_specs.py`),
 declared with their scopes. A spec that declares `rest` + `mcp` + `cli` is served
 by all three; `nlq.sources.register` declares `web` alone, because configuring a
-source is a person's act on the administration page and never a tool call.
+source is a person's act on the administration page and never a tool call. The
+catalog lifecycle has no action at all: it is storage, not a protocol surface.
 
 | Action | REST | MCP tool | CLI (`nlq`) | Scope |
 |---|---|---|---|---|
@@ -606,9 +611,6 @@ source is a person's act on the administration page and never a tool call.
 | `nlq.jobs.cancel` | `POST /v1/jobs/{job_id}/cancel` | `nlq_jobs_cancel` | -- | `nlq.jobs:cancel` |
 | `nlq.semantics.describe` | `GET /v1/semantics/describe` | `nlq_semantics_describe` | -- | `nlq.semantics:read` |
 | `nlq.semantics.resolve` | `GET /v1/semantics/resolve` | `nlq_semantics_resolve` | -- | `nlq.semantics:read` |
-| `nlq.semantics.suggest` | `POST /v1/admin/semantics/suggest` | -- | -- | `nlq.semantics:admin` |
-| `nlq.semantics.review` | `POST /v1/admin/semantics/review` | -- | -- | `nlq.semantics:admin` |
-| `nlq.semantics.activate` | `POST /v1/admin/semantics/activate` | -- | -- | `nlq.semantics:admin` |
 | `nlq.sources.list` | `GET /v1/sources` | `nlq_sources` | `sources list` | `nlq.sources:read` |
 | `nlq.sources.describe` | `GET /v1/sources/{source}` | `nlq_source_describe` | `sources describe` | `nlq.sources:read` |
 | `nlq.query.dry_run` | `POST /v1/query/dry-run` | `nlq_dry_run` | `query dry-run` | `nlq.query:invoke` |

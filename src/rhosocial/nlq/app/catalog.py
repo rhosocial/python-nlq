@@ -133,19 +133,13 @@ _DECLARATIONS: dict[str, ScopeDeclaration] = {
     NlqScopes.SEMANTICS_READ: ScopeDeclaration(
         scope=NlqScopes.SEMANTICS_READ,
         allows=(
-            "Describe the active semantic catalog and resolve values through it (no "
-            "physical names)."
+            "Describe one published catalog version and resolve values through it (no "
+            "physical names). The catalog itself is published outside this application: "
+            "nothing here suggests, reviews or activates a version."
         ),
         holder="user",
         risk="low",
         actions=("nlq.semantics.describe", "nlq.semantics.resolve"),
-    ),
-    NlqScopes.SEMANTICS_ADMIN: ScopeDeclaration(
-        scope=NlqScopes.SEMANTICS_ADMIN,
-        allows="Suggest, review and activate semantic catalog versions.",
-        holder="operator",
-        risk="medium",
-        actions=("nlq.semantics.suggest", "nlq.semantics.review", "nlq.semantics.activate"),
     ),
 }
 

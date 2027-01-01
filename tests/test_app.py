@@ -19,6 +19,7 @@ from rhosocial.nlq.app.scopes import NlqScopes
 from rhosocial.nlq.contracts.job import JobLimits
 from rhosocial.nlq.contracts.principal import PrincipalKey
 from rhosocial.nlq.contracts.query import QueryRequest
+from rhosocial.nlq.contracts.semantics import ActivateInput, ReviewInput, SuggestionInput
 from rhosocial.nlq.models.module import AsyncNlqStorageModule
 from rhosocial.nlq.services.connections_async import AsyncConnectionService
 from rhosocial.nlq.services.jobs_async import AsyncJobService
@@ -41,7 +42,6 @@ FULL = Principal(
             NlqScopes.JOBS_CANCEL,
             NlqScopes.JOBS_ADMIN,
             NlqScopes.SEMANTICS_READ,
-            NlqScopes.SEMANTICS_ADMIN,
         }
     ),
 )
@@ -127,35 +127,32 @@ async def register_connection(
     return payload
 
 
-async def publish_catalog(
-    client: httpx.AsyncClient,
-    *,
-    token: str = "token-full",
-    connection: str = "warehouse",
-) -> None:
-    """Suggest, review and publish the catalog of one connection over REST."""
-    suggested = await client.post(
-        "/v1/admin/semantics/suggest", json={"connection": connection}, headers=bearer(token)
+async def publish_catalog(nlq: NlqApp, *, connection: str = "warehouse") -> int:
+    """Draft, approve and publish the stored catalog of one connection.
+
+    The catalog lifecycle is storage only -- this application declares no
+    suggest / review / activate action -- so seeding one is the same call a
+    deployment's own tooling makes: the service, with an explicit principal.
+    """
+    semantics = nlq.semantics
+    assert semantics is not None
+    principal = PrincipalKey(issuer="https://id.example", subject="admin-1")
+    draft = await semantics.suggest(SuggestionInput(connection=connection), principal)
+    for entity in draft.entities:
+        await semantics.review(
+            ReviewInput(
+                connection=connection,
+                version=draft.version,
+                entity=entity.name,
+                decision="approve",
+            ),
+            principal,
+        )
+    active = await semantics.activate(
+        ActivateInput(connection=connection, version=draft.version), principal
     )
-    assert suggested.status_code == 200, suggested.text
-    body = suggested.json()
-    reviewed = await client.post(
-        "/v1/admin/semantics/review",
-        json={
-            "connection": connection,
-            "version": body["version"],
-            "entity": body["entities"][0]["name"],
-            "decision": "approve",
-        },
-        headers=bearer(token),
-    )
-    assert reviewed.status_code == 200, reviewed.text
-    activated = await client.post(
-        "/v1/admin/semantics/activate",
-        json={"connection": connection, "version": body["version"]},
-        headers=bearer(token),
-    )
-    assert activated.status_code == 200, activated.text
+    assert active.state == "active"
+    return draft.version
 
 
 async def test_manifest_and_doctor() -> None:
@@ -201,9 +198,9 @@ async def test_scope_enforcement_on_every_action(
     client: tuple[httpx.AsyncClient, NlqApp],
     target_database: str,
 ) -> None:
-    http, _ = client
+    http, nlq = client
     await register_connection(http, target_database)
-    await publish_catalog(http)
+    await publish_catalog(nlq)
     # Query: refused without the scope, served with it.
     query_body = {"question": "list orders", "connection": "warehouse"}
     refused = await http.post("/v1/query", json=query_body, headers=bearer("token-none"))
@@ -251,9 +248,9 @@ async def test_query_answer_is_typed_and_carries_no_sql_or_schema(
     client: tuple[httpx.AsyncClient, NlqApp],
     target_database: str,
 ) -> None:
-    http, _ = client
+    http, nlq = client
     await register_connection(http, target_database)
-    await publish_catalog(http)
+    await publish_catalog(nlq)
     response = await http.post(
         "/v1/query",
         json={
@@ -346,53 +343,25 @@ async def test_job_endpoints_are_scoped_and_principal_filtered(
     assert cancelled.json()["state"] == "cancelled"
 
 
-async def test_semantic_actions_are_scoped_and_never_leak_physical_names(
+async def test_semantic_reads_are_scoped_and_never_leak_physical_names(
     client: tuple[httpx.AsyncClient, NlqApp],
     target_database: str,
 ) -> None:
-    http, _ = client
+    http, nlq = client
     await register_connection(http, target_database)
-
-    # Every admin action is refused without the admin scope.
-    admin_calls = (
-        ("/v1/admin/semantics/suggest", {"connection": "warehouse"}),
-        (
-            "/v1/admin/semantics/review",
-            {"connection": "warehouse", "version": 1, "entity": "order", "decision": "approve"},
-        ),
-        ("/v1/admin/semantics/activate", {"connection": "warehouse", "version": 1}),
-    )
-    for path, body in admin_calls:
-        refused = await http.post(path, json=body, headers=bearer("token-semantics"))
-        assert refused.status_code == 403, (path, refused.text)
-
-    suggested = await http.post(
+    # The catalog lifecycle has no action: it is seeded through the service.
+    await publish_catalog(nlq)
+    # The lifecycle has no action any more: its routes are gone, not merely
+    # forbidden.
+    for path in (
         "/v1/admin/semantics/suggest",
-        json={"connection": "warehouse"},
-        headers=bearer("token-full"),
-    )
-    assert suggested.text is not None
-    assert suggested.status_code == 200, suggested.text
-    version = suggested.json()["version"]
-    for entity in suggested.json()["entities"]:
-        approved = await http.post(
-            "/v1/admin/semantics/review",
-            json={
-                "connection": "warehouse",
-                "version": version,
-                "entity": entity["name"],
-                "decision": "approve",
-            },
-            headers=bearer("token-full"),
-        )
-        assert approved.status_code == 200, approved.text
-    activated = await http.post(
+        "/v1/admin/semantics/review",
         "/v1/admin/semantics/activate",
-        json={"connection": "warehouse", "version": version},
-        headers=bearer("token-full"),
-    )
-    assert activated.status_code == 200, activated.text
-    assert activated.json()["state"] == "active"
+    ):
+        refused = await http.post(
+            path, json={"connection": "warehouse"}, headers=bearer("token-full")
+        )
+        assert refused.status_code == 404, (path, refused.text)
 
     # Readers may describe and resolve; a principal without the scope may not.
     parameters = {"connection": "warehouse"}
@@ -445,33 +414,9 @@ async def test_clarify_and_draft_query_surfaces(
     client: tuple[httpx.AsyncClient, NlqApp],
     target_database: str,
 ) -> None:
-    http, _ = client
+    http, nlq = client
     await register_connection(http, target_database)
-    suggested = await http.post(
-        "/v1/admin/semantics/suggest",
-        json={"connection": "warehouse"},
-        headers=bearer("token-full"),
-    )
-    assert suggested.status_code == 200, suggested.text
-    version = suggested.json()["version"]
-    for entity in suggested.json()["entities"]:
-        approved = await http.post(
-            "/v1/admin/semantics/review",
-            json={
-                "connection": "warehouse",
-                "version": version,
-                "entity": entity["name"],
-                "decision": "approve",
-            },
-            headers=bearer("token-full"),
-        )
-        assert approved.status_code == 200, approved.text
-    activated = await http.post(
-        "/v1/admin/semantics/activate",
-        json={"connection": "warehouse", "version": version},
-        headers=bearer("token-full"),
-    )
-    assert activated.status_code == 200, activated.text
+    await publish_catalog(nlq)
 
     body = {"connection": "warehouse", "draft": {"entity": "order", "fields": [{"name": "status"}]}}
     refused = await http.post("/v1/clarify", json=body, headers=bearer("token-none"))
