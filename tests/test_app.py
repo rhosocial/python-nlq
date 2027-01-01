@@ -136,7 +136,7 @@ async def register_connection(
 async def publish_catalog(nlq: NlqApp, *, connection: str = "warehouse") -> int:
     """Draft, approve and publish the stored catalog of one connection.
 
-    The stored catalog has no action: the legacy ``nlq.query`` / ``nlq.clarify``
+    The stored catalog has no action: the legacy ``nlq.query``
     pipeline still links against it, so a test seeds it the way a deployment's
     own tooling would -- through the service, with an explicit principal. The
     read-only discovery actions do not read it; they answer the catalog version
@@ -304,7 +304,6 @@ async def test_mcp_registers_the_query_tool(
     tools = server._tool_manager._tools
     assert set(tools) == {
         "nlq_query",
-        "nlq_clarify",
         "nlq_jobs_submit",
         "nlq_jobs_status",
         "nlq_jobs_cancel",
@@ -423,7 +422,7 @@ async def test_over_quota_is_a_429_with_retry_after(
     assert second.json()["error"]["details"]
 
 
-async def test_clarify_and_draft_query_surfaces(
+async def test_draft_query_surface(
     client: tuple[httpx.AsyncClient, NlqApp],
     target_database: str,
 ) -> None:
@@ -432,16 +431,6 @@ async def test_clarify_and_draft_query_surfaces(
     await publish_catalog(nlq)
 
     body = {"connection": "warehouse", "draft": {"entity": "order", "fields": [{"name": "status"}]}}
-    refused = await http.post("/v1/clarify", json=body, headers=bearer("token-none"))
-    assert refused.status_code == 403
-    clarified = await http.post("/v1/clarify", json=body, headers=bearer("token-query"))
-    assert clarified.status_code == 200, clarified.text
-    payload = clarified.json()
-    assert payload["ready"] is True
-    assert payload["resolved"]["entity"] == "order"
-    assert "orders" not in clarified.text
-    assert "trace" not in clarified.text
-
     both = dict(body, question="list orders")
     with pytest.raises(ValueError):
         QueryRequest.model_validate(both)

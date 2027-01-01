@@ -15,7 +15,7 @@ the same method names; neither track imports the other.
 
 from __future__ import annotations
 
-from ..contracts.clarification import ClarifyInput, DraftAssessment, QueryDraft
+from ..contracts.clarification import DraftAssessment, QueryDraft
 from ..contracts.completion import ChatPort
 from ..contracts.errors import QueryGenerationFailedError
 from ..contracts.principal import PrincipalKey
@@ -106,20 +106,6 @@ class ClarificationService:
         return self._assessor
 
     # ---- public operations --------------------------------------------------
-
-    def clarify(self, request: ClarifyInput, principal: PrincipalKey) -> DraftAssessment:
-        """Assess one request: its draft, or the draft its question parses to."""
-        target = self._connections.resolve(request.connection)
-        catalog = self.visible_catalog(self.active_catalog(target.id), principal)
-        draft = request.draft
-        if draft is None:
-            draft = self.parse(request.question or "", catalog, model=request.model).draft
-        return self.assess(
-            draft,
-            catalog=catalog,
-            snapshot=self._connections.introspect(request.connection),
-            lookup=self.lookup(request.connection, principal),
-        )
 
     def assess(
         self,

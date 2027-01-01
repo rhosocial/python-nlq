@@ -27,9 +27,8 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from .inputs import NlqInput
 from .plan import Aggregate, Direction, FilterValue
 from .result import QueryResult
 from .semantics import NAME_PATTERN, OperatorName
@@ -253,31 +252,6 @@ class DraftAssessment(BaseModel):
         return self
 
 
-class ClarifyInput(NlqInput):
-    """One clarify request: a draft to assess, or a question to parse first."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    connection: str = Field(min_length=1, max_length=200)
-    draft: QueryDraft | None = None
-    question: str | None = Field(default=None, min_length=1, max_length=4_000)
-    #: Soft model preference of the optional draft parse; never a permission.
-    model: str | None = Field(default=None, min_length=1, max_length=200)
-
-    @model_validator(mode="after")
-    def validate_source(self) -> ClarifyInput:
-        if (self.draft is None) == (self.question is None):
-            raise ValueError("name exactly one of draft or question")
-        return self
-
-    @field_validator("question")
-    @classmethod
-    def validate_question(cls, value: str | None) -> str | None:
-        if value is not None and not value.strip():
-            raise ValueError("question must not be blank")
-        return value
-
-
 class RunIssue(BaseModel):
     """One plan validation issue as the run records it."""
 
@@ -372,7 +346,6 @@ __all__ = [
     "CannotAnswer",
     "ClarificationCode",
     "ClarificationIssue",
-    "ClarifyInput",
     "DraftAssessment",
     "DraftField",
     "DraftFilter",

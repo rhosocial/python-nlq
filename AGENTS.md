@@ -106,8 +106,7 @@ and content hashing only, never an execution path.
   `SemanticService`/`AsyncSemanticService`, `ResultRetention`/`AsyncResultRetention`,
   plus `ClarificationService`/`AsyncClarificationService` and `QueryRun`/`AsyncQueryRun`)
   with identical method names. The protocol surfaces are async-only: `nlq.query`
-  (REST + MCP `nlq_query`, `nlq.query:invoke`), `nlq.clarify` (REST + MCP
-  `nlq_clarify`, same `nlq.query:invoke` scope),
+  (REST + MCP `nlq_query`, `nlq.query:invoke`),
   `nlq.connections.list` / `nlq.connections.register` (`nlq.connections:admin`),
   `nlq.executions.get` (`nlq.executions:read`), `nlq.jobs.submit` / `nlq.jobs.status` /
   `nlq.jobs.cancel` (`nlq.jobs:*`, with `nlq.jobs:admin` for cross-principal
@@ -211,8 +210,7 @@ and content hashing only, never an execution path.
   built from activerecord expressions on the source's own backend and matches caller
   text in Python, never in SQL. The stored draft/review/publish workflow is
   **storage only** -- no action, no scope -- and exists solely for the legacy
-  `nlq.query` / `nlq.clarify` path, which still links against it until it moves onto
-  preparation.
+  `nlq.query` path, which still links against it until it moves onto preparation.
 - The two-stage pipeline is clarify -> run. `ClarificationService` assesses a
   `QueryDraft` against the active catalog (filtered for the caller) and the schema
   snapshot, deterministically: unknown entity/field `unsupported`, no field

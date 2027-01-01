@@ -10,7 +10,7 @@ deterministic assessor.
 
 from __future__ import annotations
 
-from ..contracts.clarification import ClarifyInput, DraftAssessment, QueryDraft
+from ..contracts.clarification import DraftAssessment, QueryDraft
 from ..contracts.completion import AsyncChatPort
 from ..contracts.errors import QueryGenerationFailedError
 from ..contracts.principal import PrincipalKey
@@ -101,21 +101,6 @@ class AsyncClarificationService:
         return self._assessor
 
     # ---- public operations --------------------------------------------------
-
-    async def clarify(self, request: ClarifyInput, principal: PrincipalKey) -> DraftAssessment:
-        """Assess one request: its draft, or the draft its question parses to."""
-        target = await self._connections.resolve(request.connection)
-        catalog = self.visible_catalog(await self.active_catalog(target.id), principal)
-        draft = request.draft
-        if draft is None:
-            parse = await self.parse(request.question or "", catalog, model=request.model)
-            draft = parse.draft
-        return await self.assess(
-            draft,
-            catalog=catalog,
-            snapshot=await self._connections.introspect(request.connection),
-            lookup=self.lookup(request.connection, principal),
-        )
 
     async def assess(
         self,

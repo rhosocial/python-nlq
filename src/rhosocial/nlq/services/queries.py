@@ -27,7 +27,6 @@ from rhosocial.activerecord.backend.options import ExecutionOptions
 from rhosocial.activerecord.backend.schema import StatementType
 
 from ..contracts.clarification import (
-    ClarifyInput,
     DraftAssessment,
     LinkedQuery,
     QueryDraft,
@@ -172,10 +171,6 @@ class QueryService:
             )
             raise exc from None
         return self.features_query(target, snapshot, features, request, principal, query_id, facts)
-
-    def clarify(self, request: ClarifyInput, principal: PrincipalKey) -> DraftAssessment:
-        """Assess a draft (or parse a question into one) against the active catalog."""
-        return self._clarifications.clarify(request, principal)
 
     def get_execution(self, execution_id: int) -> ExecutionView:
         """One execution row as metadata only; unknown ids are a refusal."""

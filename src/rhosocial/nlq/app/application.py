@@ -3,9 +3,9 @@
 """The NLQ agentplane application: action specs, REST/MCP mounting, manifest.
 
 This is the only layer that knows agentplane. It assembles the async services
-behind the ActionSpecs of the NLQ surface -- query, clarify, connections,
-executions, jobs and the read-only catalog discovery -- mounts them on REST and
-MCP shells, and publishes the manifest with its doctor.
+behind the ActionSpecs of the NLQ surface -- query, connections, executions,
+jobs and the read-only catalog discovery -- mounts them on REST and MCP shells,
+and publishes the manifest with its doctor.
 
 :class:`NlqApplication` is the one place NLQ refusals become agentplane errors:
 both shells catch ``AgentplaneError``, so translation belongs to dispatch.
@@ -36,7 +36,6 @@ from rhosocial.agentplane.surfaces.async_ import arest_surface
 from rhosocial.agentplane.views import V
 
 from .. import __version__
-from ..contracts.clarification import ClarifyInput, DraftAssessment
 from ..contracts.connection import (
     ConnectionList,
     ConnectionListInput,
@@ -69,7 +68,6 @@ from ..services.queries_async import AsyncQueryService
 from ..services.semantic_support import SemanticAuthorizer
 from ..services.sources import AsyncSourceProvider
 from .actions import (
-    ClarifyAction,
     ConnectionsListAction,
     ConnectionsRegisterAction,
     ExecutionsGetAction,
@@ -307,7 +305,6 @@ class NlqApp:
             else cls.default_resolver(settings, local_token_resolver)
         )
         query_action = QueryInvokeAction(connections, queries)
-        clarify_action = ClarifyAction(connections, queries)
         list_action = ConnectionsListAction(connections, queries)
         register_action = ConnectionsRegisterAction(connections, queries)
         execution_action = ExecutionsGetAction(connections, queries)
@@ -322,7 +319,6 @@ class NlqApp:
             container=AsyncContainer(),
             actions=(
                 AsyncMountedAction(spec=cls.query_spec(query_action), surface="api"),
-                AsyncMountedAction(spec=cls.clarify_spec(clarify_action), surface="api"),
                 AsyncMountedAction(spec=cls.connections_list_spec(list_action), surface="api"),
                 AsyncMountedAction(
                     spec=cls.connections_register_spec(register_action), surface="api"
@@ -440,34 +436,6 @@ class NlqApp:
                     "make a retry return the recorded execution instead of running again."
                 ),
                 open_world_hint=True,
-            ),
-        )
-
-    @classmethod
-    def clarify_spec(cls, action: ClarifyAction) -> ActionSpec:
-        return ActionSpec(
-            id="nlq.clarify",
-            action=action,
-            track="async",
-            summary="Assess a semantic draft against the active semantic catalog",
-            input=ClarifyInput,
-            output=DraftAssessment,
-            scopes=frozenset({NlqScopes.QUERY_INVOKE}),
-            effect="read",
-            idempotent=True,
-            surfaces=frozenset({"rest", "mcp"}),
-            rest=RestBinding(path="/v1/clarify", method="POST"),
-            mcp=McpBinding(
-                tool="nlq_clarify",
-                title="Clarify a semantic query draft",
-                description=(
-                    "Assess a semantic draft -- or a question parsed into one -- against "
-                    "the active semantic catalog and the schema: ready with the linked "
-                    "request, or the missing, ambiguous, conflicting and unsupported "
-                    "slots (with candidates and allowed operators) plus the defaults it "
-                    "assumed. Never returns a physical table or column name."
-                ),
-                read_only_hint=True,
             ),
         )
 

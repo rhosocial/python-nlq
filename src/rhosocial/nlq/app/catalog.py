@@ -43,15 +43,13 @@ _DECLARATIONS: dict[str, ScopeDeclaration] = {
     NlqScopes.QUERY_INVOKE: ScopeDeclaration(
         scope=NlqScopes.QUERY_INVOKE,
         allows=(
-            "Ask a natural-language question or clarify a semantic draft and receive "
-            "a typed result, and prepare, execute, inspect or cancel the runs those "
-            "invocations open."
+            "Ask a natural-language question and receive a typed result, and prepare, "
+            "execute, inspect or cancel the runs those invocations open."
         ),
         holder="user",
         risk="medium",
         actions=(
             "nlq.query",
-            "nlq.clarify",
             "nlq.query.dry_run",
             "nlq.query.execute",
             "nlq.runs.status",

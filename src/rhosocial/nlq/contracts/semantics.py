@@ -19,8 +19,8 @@ outside this application and reached through the injected catalog provider, and
 the discovery requests (:class:`DescribeInput`, :class:`ResolveInput`) name a
 **source** and that published version -- never a stored row. The lifecycle types
 below (``draft`` / ``reviewed`` / ``active`` / ``deprecated``, suggestions,
-review decisions) describe the stored catalog the legacy ``nlq.query`` /
-``nlq.clarify`` pipeline still links against while it moves onto preparation;
+review decisions) describe the stored catalog the legacy ``nlq.query``
+pipeline still links against while it moves onto preparation;
 they are that storage's vocabulary, not a protocol surface of this service.
 """
 
@@ -483,7 +483,7 @@ class ActiveValueInput(SemanticInput):
     """The same value lookup, through the active catalog of one connection.
 
     This is the stored catalog's own read path, which the legacy
-    ``nlq.query`` / ``nlq.clarify`` pipeline still links against while it moves
+    ``nlq.query`` pipeline still links against while it moves
     onto preparation. It names a connection, not a published version, because
     that is what the stored catalog is addressed by.
     """

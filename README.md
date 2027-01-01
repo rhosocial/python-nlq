@@ -411,7 +411,7 @@ values = await discovery.resolve(
 
 The draft -> reviewed -> active lifecycle below is **storage only**: no action
 mounts it and no scope gates it. It is the stored catalog the legacy `nlq.query`
-/ `nlq.clarify` path still links against, and it disappears with that path:
+path still links against, and it disappears with that path:
 
 - `suggest` drafts one entity per table and one field per column from the
   introspected schema (heuristic labels, value types, operator sets, the 1:1
@@ -445,31 +445,36 @@ method names; the read-only discovery is `AsyncCatalogService`
 (`services/catalogs.py`), which has no synchronous twin because both of its ports
 are asynchronous.
 
-### Two-stage querying (clarify -> query)
+### Semantic drafts (clarify -> query)
 
-A request may carry a semantic draft instead of a free question. `nlq.clarify`
-assesses a `QueryDraft` against the active semantic layer and the schema;
-`nlq.query` then runs a ready draft through a bounded query loop.
+A request may carry a semantic draft instead of a free question. The clarify
+stage assesses a `QueryDraft` against the linked catalog version and the
+schema; `nlq.query` then runs a ready draft through a bounded query loop, and
+`nlq.query.dry_run` answers the same assessment as diagnostics without running
+anything.
 
 ```python
-from rhosocial.nlq.contracts.clarification import ClarifyInput, DraftField, QueryDraft
+from rhosocial.nlq.contracts.clarification import DraftField, QueryDraft
 from rhosocial.nlq.contracts.query import QueryRequest
 
 draft = QueryDraft(entity="order", fields=(DraftField(name="status"),), limit=20)
-assessment = queries.clarify(ClarifyInput(connection="billing", draft=draft), principal)
-assessment.ready          # False while an issue blocks it
-assessment.resolved       # the LinkedQuery, present exactly when ready
-assessment.missing, assessment.ambiguous, assessment.conflicts, assessment.unsupported
-assessment.assumptions    # defaults that never block (limit, no time range, ...)
 
 answer = queries.query(
-    QueryRequest(connection="billing", draft=draft, idempotency_key="k-1"),
+    QueryRequest(
+        source="billing",
+        catalog_version="2027-01-01",
+        connection="billing",
+        draft=draft,
+        idempotency_key="k-1",
+    ),
     principal,
 )
 ```
 
-The clarify rules are deterministic -- the assessment itself never calls a
-model (an optional parse turns a question into a draft first):
+The assessment itself is what a dry run answers: `ready` with the linked request,
+or `missing`, `ambiguous`, `conflicts`, `unsupported` plus the `assumptions` a
+default filled in. It is deterministic -- the assessment never calls a model
+(an optional parse turns a question into a draft first):
 
 | Rule | Group |
 |---|---|
@@ -620,7 +625,7 @@ benchmark: this service keeps no catalog of its own.
 
 ## Protocol surfaces
 
-Nineteen agentplane actions (`app/application.py`, `app/surface_specs.py`),
+Eighteen agentplane actions (`app/application.py`, `app/surface_specs.py`),
 declared with their scopes. A spec that declares `rest` + `mcp` + `cli` is served
 by all three; `nlq.sources.register` declares `web` alone, because configuring a
 source is a person's act on the administration page and never a tool call. The
@@ -629,7 +634,6 @@ catalog lifecycle has no action at all: it is storage, not a protocol surface.
 | Action | REST | MCP tool | CLI (`nlq`) | Scope |
 |---|---|---|---|---|
 | `nlq.query` | `POST /v1/query` | `nlq_query` | -- | `nlq.query:invoke` |
-| `nlq.clarify` | `POST /v1/clarify` | `nlq_clarify` | -- | `nlq.query:invoke` |
 | `nlq.connections.list` | `GET /v1/admin/connections` | -- | -- | `nlq.connections:admin` |
 | `nlq.connections.register` | `POST /v1/admin/connections` | -- | -- | `nlq.connections:admin` |
 | `nlq.executions.get` | `GET /v1/admin/executions/{execution_id}` | -- | -- | `nlq.executions:read` |
@@ -713,9 +717,6 @@ one of the two, and a draft targets a connection), and answers `{"execution_id",
 "columns", "rows", "row_count", "truncated", "replayed"}` -- never SQL, a plan or a
 schema. A repeated idempotency key returns the recorded execution (`replayed: true`)
 with no rows and never calls the model again.
-`POST /v1/clarify` takes `{"connection": ..., "draft" | "question": ...}` and answers
-the `DraftAssessment` (`ready`, `resolved`, `missing`, `ambiguous`, `conflicts`,
-`unsupported`, `assumptions`) -- never a physical table or column name.
 
 `NlqApp.fastapi()` is the REST factory (actions, `/livez`, `/readyz`, manifest
 at `/.well-known/agent-app.json`); `NlqApp.mcp_server()` mounts the MCP tools.
@@ -912,7 +913,7 @@ field. Documentation spells them as "industry term (our name)".
 | named query | `named query` | A stored, authorizable query definition; inherited from rhosocial-activerecord. Analogy: "saved query" |
 | main agent loop (orchestrator) | main dialogue loop | The harness that talks to the user |
 | query sub-agent | NLQ internal model | The model that turns a question into a semantic draft; the compile itself is deterministic |
-| clarify -> execute | `nlq.clarify` -> `nlq.query` | The two-stage request pipeline (the newer surface spells it dry run -> execute) |
+| clarify -> execute | `nlq.query.dry_run` -> `nlq.query.execute` | The two-stage request pipeline: prepare (link, diagnose, hash) and then execute that preparation |
 
 `ResourceLink` (MCP, model-readable) is not the same thing as a human-only
 delegated capability link. The delegated-link machinery is retired from this
