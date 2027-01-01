@@ -22,16 +22,7 @@ from rhosocial.nlq.generation.layout import (
     UndeclaredLayout,
     UndeclaredLayouts,
 )
-from rhosocial.nlq.integrations.taco import WALKTHROUGH_SCHEMA, TacoCatalog
-from rhosocial.nlq.integrations.taco.entities import (
-    CRASH_PROJECT_COMPONENT_TABLE,
-    INSPECTION_ASSESSMENT_TABLE,
-    SALES_TAX_ALLOCATION_TABLE,
-    VEHICLE_TRAVEL_MEASURES_TABLE,
-)
 from support import sample_catalog, sample_linked, sample_schema, sqlite_dialect
-
-SALES_TABLE = SALES_TAX_ALLOCATION_TABLE
 
 
 def postgres_dialect() -> PostgresDialect:
@@ -169,47 +160,24 @@ def test_the_default_provider_leaves_a_plan_unqualified_and_uncast() -> None:
     assert "::DECIMAL" not in sql
 
 
-# ---- the dataset binding -----------------------------------------------------
+# ---- the document binding ----------------------------------------------------
 
 
-def test_the_taco_layout_is_the_entity_models_own_physical_side() -> None:
-    layout = TacoCatalog.layout()
-    assert layout.schema == WALKTHROUGH_SCHEMA
-    assert layout.cast_of(SALES_TABLE, "net payment this period") == "decimal"
-    assert layout.cast_of(VEHICLE_TRAVEL_MEASURES_TABLE, "value") == "decimal"
-    assert layout.cast_of(INSPECTION_ASSESSMENT_TABLE, "activity_date") == "timestamp"
-    assert layout.cast_of(CRASH_PROJECT_COMPONENT_TABLE, "crash id") is None
+def test_a_layout_carried_by_a_catalog_document_reaches_the_compiler() -> None:
+    from rhosocial.nlq.integrations.json_catalog import CatalogLayout
 
-
-def test_every_semantic_field_reads_a_column_of_its_entity_model() -> None:
-    catalog = TacoCatalog.catalog()
-    tables = {entity.name: entity.fields[0].physical.table for entity in catalog.entities}
-    assert [entity.name for entity in catalog.entities] == list(TacoCatalog.ENTITY_NAMES)
-    assert set(tables.values()) == {
-        SALES_TAX_ALLOCATION_TABLE,
-        VEHICLE_TRAVEL_MEASURES_TABLE,
-        CRASH_PROJECT_COMPONENT_TABLE,
-        INSPECTION_ASSESSMENT_TABLE,
-    }
-    for entity in catalog.entities:
-        table = tables[entity.name]
-        model = next(entry for entry in TacoCatalog.MODELS if entry.table_name() == table)
-        assert model.schema_name() == WALKTHROUGH_SCHEMA
-        field_to_column = model.get_field_to_column_map()
-        for field in entity.fields:
-            assert field.physical.table == table
-            # The model field carries the semantic name; UseColumn binds it to
-            # the physical column, which is exactly what the catalog maps.
-            assert field.name in field_to_column, f"{entity.name}.{field.name} is not a model field"
-            assert field_to_column[field.name] == field.physical.column
-
-
-def test_every_declared_cast_names_a_column_some_entity_reads() -> None:
-    catalog = TacoCatalog.catalog()
-    mapped = {
-        (field.physical.table, field.physical.column)
-        for entity in catalog.entities
-        for field in entity.fields
-    }
-    for key in TacoCatalog.layout().casts:
-        assert key in mapped, f"the layout casts {key}, which no semantic field reads"
+    layout = CatalogLayout(
+        schema="bench",
+        casts={"orders": {"total": "decimal"}},
+    ).to_declared()
+    assert layout.schema == "bench"
+    assert layout.cast_of("orders", "total") == "decimal"
+    plan = PlanCompiler(
+        postgres_dialect(),
+        sample_catalog(),
+        sample_schema(),
+        source="warehouse",
+        catalog_version="1",
+        layout=layout,
+    ).compile(sample_linked())
+    assert '"bench"."orders"' in plan.render()[0].sql

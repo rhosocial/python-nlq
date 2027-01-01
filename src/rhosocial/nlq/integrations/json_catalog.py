@@ -5,16 +5,27 @@
 The catalog is not NLQ's: a data owner publishes it, addresses it by version and
 never edits a published one. This adapter therefore does exactly three things --
 read the file named by an environment variable, validate its *whole* content as
-one typed document (version, catalog and content digest included) and answer it
-only for the source and version asked for. There is no "current version"
-fallback, no rewrite and no cache invalidation to think about: a published
-version is immutable, so the parsed document is parsed once and answered as an
-immutable value.
+one typed document (version, catalog, optional layout and content digest
+included) and answer it only for the source and version asked for. There is no
+"current version" fallback, no rewrite and no cache invalidation to think about:
+a published version is immutable, so the parsed document is parsed once and
+answered as an immutable value.
+
+A document may carry the source's physical :class:`CatalogLayout` beside the
+semantic catalog: the schema its relations live in and the per-column read casts
+(closed vocabulary from :mod:`rhosocial.nlq.generation.layout`). The provider
+answers that layout alongside the snapshot, so a deployment can build
+:class:`~rhosocial.nlq.services.runs.NlqRunService`'s ``layouts=`` provider from
+the same JSON document instead of hand-written entity models.
 
 The digest is validated rather than trusted: it is recomputed from the catalog
-the file carries (canonical JSON, sorted keys) and compared with the digest the
-file declares. A file whose content moved without its digest moving is refused
-before any service sees it -- the same guarantee ``prepared_ref`` relies on.
+(and the layout, when present) the file carries -- canonical JSON, sorted keys --
+and compared with the digest the file declares. A file whose content moved
+without its digest moving is refused before any service sees it -- the same
+guarantee ``prepared_ref`` relies on. A document without a layout keeps the
+historical catalog-only digest, so old published documents remain computable
+from the same fields; once a layout is present the digest covers both the
+catalog and the layout.
 
 ``NLQ_WALK_CATALOG_PATH`` names the file; without it the provider answers
 "no such catalog version" and a dry run refuses, which is what an unconfigured
@@ -29,10 +40,68 @@ import os
 from collections.abc import Mapping
 from pathlib import Path
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from ..contracts.errors import SemanticCatalogNotFoundError
 from ..contracts.semantics import SemanticCatalog
+from ..generation.layout import DeclaredLayout, ReadCast, SourceLayout, UndeclaredLayout
+
+
+class CatalogLayout(BaseModel):
+    """The physical layout a published catalog states for its source.
+
+    ``schema`` is the namespace its relations live in (``None`` when the
+    connection resolves names itself). ``casts`` maps a physical table name to
+    a map of physical column name to a word from the closed
+    :data:`~rhosocial.nlq.generation.layout.ReadCast` vocabulary; anything else
+    fails validation here, so a document cannot smuggle SQL into a plan through
+    a type slot. The JSON field is spelled ``schema``; the Python attribute is
+    ``schema_name`` (with a ``schema`` property) because Pydantic reserves the
+    bare name for its deprecated accessor.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True, populate_by_name=True)
+
+    schema_name: str | None = Field(default=None, alias="schema")
+    casts: dict[str, dict[str, ReadCast]] = Field(default_factory=dict)
+
+    @field_validator("schema_name")
+    @classmethod
+    def validate_schema(cls, value: str | None) -> str | None:
+        if value is not None and not value.strip():
+            raise ValueError("schema must be a non-empty string or None")
+        return value
+
+    @field_validator("casts")
+    @classmethod
+    def validate_casts(
+        cls, value: dict[str, dict[str, ReadCast]]
+    ) -> dict[str, dict[str, ReadCast]]:
+        for table, columns in value.items():
+            if not table.strip():
+                raise ValueError("a read cast names a non-empty table")
+            for column in columns:
+                if not column.strip():
+                    raise ValueError("a read cast names a non-empty column")
+        return value
+
+    @property
+    def schema(self) -> str | None:  # type: ignore[override]
+        """The schema relations live in, or ``None``."""
+        return self.schema_name
+
+    def to_declared(self) -> DeclaredLayout:
+        """The same layout as the compiler's :class:`DeclaredLayout` value."""
+        casts = {
+            (table, column): cast
+            for table, columns in self.casts.items()
+            for column, cast in columns.items()
+        }
+        return DeclaredLayout(schema=self.schema_name, casts=casts)
+
+    def to_json_dict(self) -> dict[str, object]:
+        """The canonical JSON payload of this layout (aliases applied)."""
+        return self.model_dump(mode="json", by_alias=True, exclude_none=True)
 
 
 class CatalogDocument(BaseModel):
@@ -40,9 +109,10 @@ class CatalogDocument(BaseModel):
 
     ``catalog_version`` is the opaque name a request names; ``source`` binds the
     version to exactly one source; ``content_sha256`` is the digest of
-    :attr:`catalog` and is *checked* on load. Nothing here is a plain
-    dictionary: a malformed document fails as a Pydantic refusal, with the field
-    that is wrong, before the service is called.
+    :attr:`catalog` together with :attr:`layout` when it is present, and is
+    *checked* on load. Nothing here is a plain dictionary: a malformed document
+    fails as a Pydantic refusal, with the field that is wrong, before the
+    service is called.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -51,24 +121,36 @@ class CatalogDocument(BaseModel):
     catalog_version: str = Field(min_length=1, max_length=200)
     content_sha256: str = Field(min_length=32, max_length=64)
     catalog: SemanticCatalog
+    layout: CatalogLayout | None = None
 
     @model_validator(mode="after")
     def validate_digest(self) -> CatalogDocument:
         if self.content_sha256 != self.digest():
             raise ValueError(
-                "content_sha256 does not match the catalog it declares: the file changed "
+                "content_sha256 does not match the content it declares: the file changed "
                 "without its digest changing, so it is not the published version"
             )
         return self
 
     def digest(self) -> str:
-        """The canonical digest of the catalog this document carries."""
-        return CatalogDocument.digest_of(self.catalog)
+        """The canonical digest of the catalog (and layout) this document carries."""
+        return CatalogDocument.digest_of(self.catalog, self.layout)
 
     @classmethod
-    def digest_of(cls, catalog: SemanticCatalog) -> str:
+    def digest_of(cls, catalog: SemanticCatalog, layout: CatalogLayout | None = None) -> str:
+        """The canonical digest covering *catalog* and, when present, *layout*.
+
+        A layout-free document keeps the historical catalog-only digest so old
+        published documents still validate from the same fields; a document that
+        carries a layout is digested over the pair ``{"catalog": ..., "layout":
+        ...}`` and can therefore never be passed off as one without it.
+        """
+        catalog_payload = catalog.model_dump(mode="json", exclude_none=True)
+        payload: object = catalog_payload
+        if layout is not None:
+            payload = {"catalog": catalog_payload, "layout": layout.to_json_dict()}
         material = json.dumps(
-            catalog.model_dump(mode="json", exclude_none=True),
+            payload,
             sort_keys=True,
             separators=(",", ":"),
             ensure_ascii=False,
@@ -83,20 +165,22 @@ class CatalogDocument(BaseModel):
         source: str,
         catalog_version: str,
         catalog: SemanticCatalog,
+        layout: CatalogLayout | None = None,
     ) -> CatalogDocument:
-        """This document for one catalog, with its digest computed."""
+        """This document for one catalog (and optional layout), digest computed."""
         return cls(
             source=source,
             catalog_version=catalog_version,
-            content_sha256=cls.digest_of(catalog),
+            content_sha256=cls.digest_of(catalog, layout),
             catalog=catalog,
+            layout=layout,
         )
 
     def to_json(self) -> str:
         """The document as the file it is published in."""
         return (
             json.dumps(
-                self.model_dump(mode="json", exclude_none=True),
+                self.model_dump(mode="json", by_alias=True, exclude_none=True),
                 indent=1,
                 sort_keys=True,
                 ensure_ascii=False,
@@ -117,6 +201,9 @@ class JsonCatalogProvider:
     ``snapshot`` answers the exact source and version asked for and refuses
     anything else, including the "current" version: this adapter publishes one
     version, and inventing another would be answering a request nobody made.
+    ``layout`` implements the layout port from the same document: the declared
+    layout for the published source, or an undeclared one when the document
+    carries none (or names another source).
     """
 
     def __init__(self, path: Path | None) -> None:
@@ -185,5 +272,17 @@ class JsonCatalogProvider:
             )
         return document.catalog
 
+    def layout(self, source: str) -> SourceLayout:
+        """The layout *source* published, or an undeclared one.
 
-__all__ = ["CatalogDocument", "JsonCatalogProvider"]
+        The document publishes exactly one source; a request for another source
+        (or a document without a layout) gets the undeclared layout, which reads
+        the connection's own resolution.
+        """
+        document = self.document()
+        if document.source != source or document.layout is None:
+            return UndeclaredLayout()
+        return document.layout.to_declared()
+
+
+__all__ = ["CatalogDocument", "CatalogLayout", "JsonCatalogProvider"]

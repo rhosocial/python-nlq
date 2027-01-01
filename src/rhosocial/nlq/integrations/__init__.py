@@ -16,12 +16,13 @@ credential from a caller.
 
 from __future__ import annotations
 
-from .json_catalog import CatalogDocument, JsonCatalogProvider
+from .json_catalog import CatalogDocument, CatalogLayout, JsonCatalogProvider
 from .postgres_source import AsyncPostgresSourceProvider, PostgresSourceSettings
 
 __all__ = [
     "AsyncPostgresSourceProvider",
     "CatalogDocument",
+    "CatalogLayout",
     "JsonCatalogProvider",
     "PostgresSourceSettings",
 ]
