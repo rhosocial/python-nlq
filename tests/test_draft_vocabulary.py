@@ -238,7 +238,8 @@ def test_empty_not_in_list_is_a_plan_issue() -> None:
     assert [issue.path for issue in caught.value.issues] == ["filters[0].value"]
 
 
-def test_having_without_group_by_stops_at_the_compiler_issue() -> None:
+def test_having_without_group_by_compiles_where_the_dialect_allows_it() -> None:
+    """SQLite accepts HAVING over the whole result as one implicit group."""
     plan_input = sample_linked(
         dimensions=(),
         measures=({"name": "amount", "aggregation": "sum"},),
@@ -247,9 +248,37 @@ def test_having_without_group_by_stops_at_the_compiler_issue() -> None:
     from rhosocial.nlq.generation.compiler import PlanCompiler
     from support import sqlite_dialect
 
+    plan = PlanCompiler(
+        sqlite_dialect(),
+        sample_catalog(),
+        sample_schema(),
+        source="warehouse",
+        catalog_version="1",
+    ).compile(plan_input)
+    rendered = plan.render()[0]
+    assert "GROUP BY" not in rendered.sql
+    assert 'HAVING SUM("orders"."total") > ?' in rendered.sql
+    assert rendered.parameters == (10, 100)
+
+
+def test_having_without_group_by_is_refused_where_the_dialect_forbids_it() -> None:
+    """A dialect that answers False is refused at the semantic slot, by name."""
+    from rhosocial.activerecord.backend.impl.sqlite.dialect import SQLiteDialect
+
+    class _NoHavingWithoutGroupBy(SQLiteDialect):
+        def supports_having_without_group_by(self) -> bool:
+            return False
+
+    plan_input = sample_linked(
+        dimensions=(),
+        measures=({"name": "amount", "aggregation": "sum"},),
+        having=({"field": "amount", "operator": "gt", "value": 10},),
+    )
+    from rhosocial.nlq.generation.compiler import PlanCompiler
+
     with pytest.raises(PlanInvalidError) as caught:
         PlanCompiler(
-            sqlite_dialect(),
+            _NoHavingWithoutGroupBy(version=(3, 45, 0)),
             sample_catalog(),
             sample_schema(),
             source="warehouse",

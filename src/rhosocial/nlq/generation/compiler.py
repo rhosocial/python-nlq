@@ -849,13 +849,14 @@ class PlanCompiler:
             grouped.append(self.column_for(linked, member, field))
             grouped_fields.append(field)
         having = self.having_condition(linked, scope, references, issues)
-        if having is not None and not grouped:
+        allows_having_alone = self.dialect.supports_having_without_group_by()
+        if having is not None and not grouped and not allows_having_alone:
             issues.append(
                 PlanIssue(
                     path="having",
                     message=(
-                        "HAVING needs at least one grouped field; the expression layer "
-                        "groups and filters in one clause"
+                        "this dialect does not accept HAVING without GROUP BY; "
+                        "group the query or filter before aggregation"
                     ),
                 )
             )
