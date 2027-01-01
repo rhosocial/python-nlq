@@ -33,10 +33,6 @@ rewritten or deleted)::
     ALTER TABLE public.nlq_jobs                SET SCHEMA nlq;
     ALTER TABLE public.nlq_job_limits          SET SCHEMA nlq;
     ALTER TABLE public.nlq_schema_migrations   SET SCHEMA nlq;
-    ALTER TABLE public.nlq_semantic_entities   SET SCHEMA nlq;
-    ALTER TABLE public.nlq_semantic_fields     SET SCHEMA nlq;
-    ALTER TABLE public.nlq_semantic_relations  SET SCHEMA nlq;
-    ALTER TABLE public.nlq_semantic_reviews    SET SCHEMA nlq;
     ALTER TABLE public.nlq_results             SET SCHEMA nlq;
     ALTER TABLE public.nlq_task_runs           SET SCHEMA nlq;
     ALTER TABLE public.nlq_task_run_events     SET SCHEMA nlq;
@@ -113,6 +109,10 @@ class NlqMigration:
     column topologies cannot drift. A fresh database gets them from the table's
     ``CREATE`` and the step finds them already present.
 
+    ``drop_tables`` names the retired tables a step drops through their named
+    ``DROP TABLE IF EXISTS`` queries; a fresh database never creates them, so
+    the step is a no-op there.
+
     ``check_placement`` marks the step that states where the tables live; its
     check runs before any DDL, so a database whose tables sit elsewhere is
     refused instead of being given a second, empty set.
@@ -121,6 +121,7 @@ class NlqMigration:
     version: int
     name: str
     add_columns: tuple[AddedColumn, ...] = ()
+    drop_tables: tuple[str, ...] = ()
     check_placement: bool = False
 
 
@@ -172,10 +173,19 @@ class NlqMigrations:
         ),
         NlqMigration(
             version=10,
-            name="a job names the published catalog version it links against",
+            name=(
+                "jobs name the published catalog version; the catalog now lives outside "
+                "this application"
+            ),
             add_columns=(
                 ("nlq_jobs", "source"),
                 ("nlq_jobs", "catalog_version"),
+            ),
+            drop_tables=(
+                "nlq_semantic_entities",
+                "nlq_semantic_fields",
+                "nlq_semantic_relations",
+                "nlq_semantic_reviews",
             ),
         ),
     )
@@ -301,6 +311,7 @@ class NlqMigrator:
                 runner.execute(NlqDDL.create_statement(self._backend.dialect, model.table_name()))
         self._backend.introspector.clear_cache()
         self.add_columns(migration)
+        self.drop_tables(migration)
         NlqSchema.create_indexes(self._backend)
         self._backend.introspector.clear_cache()
 
@@ -311,6 +322,12 @@ class NlqMigrator:
             if self._backend.introspector.column_exists(table, column, schema=self._schema):
                 continue
             runner.execute(NlqDDL.add_column_statement(self._backend.dialect, table, column))
+
+    def drop_tables(self, migration: NlqMigration) -> None:
+        """Drop the retired tables a step removes, with ``IF EXISTS``."""
+        runner = NlqStatementRunner(self._backend)
+        for table in migration.drop_tables:
+            runner.execute(NlqDDL.drop_named_statement(self._backend.dialect, table))
 
 
 class AsyncNlqMigrator:
@@ -412,6 +429,7 @@ class AsyncNlqMigrator:
                 )
         self._backend.introspector.clear_cache()
         await self.add_columns(migration)
+        await self.drop_tables(migration)
         await AsyncNlqSchema.create_indexes(self._backend)
         self._backend.introspector.clear_cache()
 
@@ -425,3 +443,9 @@ class AsyncNlqMigrator:
             if exists:
                 continue
             await runner.execute(NlqDDL.add_column_statement(self._backend.dialect, table, column))
+
+    async def drop_tables(self, migration: NlqMigration) -> None:
+        """Drop the retired tables a step removes, with ``IF EXISTS``."""
+        runner = AsyncNlqStatementRunner(self._backend)
+        for table in migration.drop_tables:
+            await runner.execute(NlqDDL.drop_named_statement(self._backend.dialect, table))

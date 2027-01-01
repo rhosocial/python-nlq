@@ -82,14 +82,16 @@ and content hashing only, never an execution path.
 
 - Storage is activerecord over the `nlq` schema (SQLite in tests, PostgreSQL in
   deployment): `nlq_connections`, `nlq_queries`, `nlq_introspection`, `nlq_executions`,
-  `nlq_jobs`, `nlq_job_limits`, `nlq_semantic_entities`, `nlq_semantic_fields`,
-  `nlq_semantic_relations`, `nlq_semantic_reviews`, `nlq_results`,
+  `nlq_jobs`, `nlq_job_limits`, `nlq_results`,
   `nlq_task_runs`, `nlq_task_run_events`, `nlq_config_tasks`,
   `nlq_config_task_events` and `nlq_schema_migrations`.
   Every table has a sync and an async record twin over the same table name, sharing
   their field declarations; the tracks never import each other. Provision with
   `NlqStorageModule.provision()` or the versioned migrators, never ad-hoc DDL in a
-  request path.
+  request path. The catalog is not one of these tables: migration 10 drops the
+  retired `nlq_semantic_entities`, `nlq_semantic_fields`, `nlq_semantic_relations`
+  and `nlq_semantic_reviews` tables with `DROP TABLE IF EXISTS`, because a catalog
+  version is published outside this application.
 - `NLQ_MASTER_KEY` is a `SecretStr`; stored credentials are AES-256-GCM envelopes
   bound by AAD to the connection name. Plaintext credentials never reach the
   database, a log or a response -- `ConnectionView` carries only the fingerprint and
@@ -103,7 +105,7 @@ and content hashing only, never an execution path.
   one SELECT expression, with no node for a write.
 - Services are paired (`ConnectionService`/`AsyncConnectionService`,
   `QueryService`/`AsyncQueryService`, `JobService`/`AsyncJobService`,
-  `SemanticService`/`AsyncSemanticService`, `ResultRetention`/`AsyncResultRetention`,
+  `ResultRetention`/`AsyncResultRetention`,
   plus `ClarificationService`/`AsyncClarificationService` and `QueryRun`/`AsyncQueryRun`)
   with identical method names. The protocol surfaces are async-only: `nlq.query`
   (REST + MCP `nlq_query`, `nlq.query:invoke`),
@@ -111,10 +113,9 @@ and content hashing only, never an execution path.
   `nlq.executions.get` (`nlq.executions:read`), `nlq.jobs.submit` / `nlq.jobs.status` /
   `nlq.jobs.cancel` (`nlq.jobs:*`, with `nlq.jobs:admin` for cross-principal
   visibility), `nlq.semantics.describe` / `nlq.semantics.resolve`
-  (`nlq.semantics:read`, REST + MCP). The catalog lifecycle (`suggest` / `review` /
-  `activate`) has **no action and no scope**: it is a storage-level workflow on its
-  way out, because a catalog version is published by its data owner and NLQ only
-  reads one, so no protocol surface may mount it again.
+  (`nlq.semantics:read`, REST + MCP). There is **no catalog lifecycle action and no
+  catalog scope**: a catalog version is published by its data owner and NLQ only
+  reads one, so no protocol surface may mount a write path for it.
   The sources / preparation / run surface (`app/surface_specs.py`) declares one
   action per tool, each `rest` + `mcp` + `cli` with its own typed input:
 
@@ -206,13 +207,16 @@ and content hashing only, never an execution path.
   from the injected `CatalogProvider` -- inputs are the `source` and the
   `catalog_version` a caller names -- and this application keeps no catalog and no
   version of its own (`services/catalogs.py`, `AsyncCatalogService`, no synchronous
-  twin because both ports are async). `resolve` runs one bounded `SELECT DISTINCT`
+  twin because both ports are async; `SnapshotReader` is the synchronous twin of the
+  provider port for the query track). `resolve` runs one bounded `SELECT DISTINCT`
   built from activerecord expressions on the source's own backend and matches caller
-  text in Python, never in SQL. The stored draft/review/publish workflow is
-  **storage only** -- no action, no scope -- and exists solely for the legacy
-  `nlq.query` path, which still links against it until it moves onto preparation.
-- The two-stage pipeline is clarify -> run. `ClarificationService` assesses a
-  `QueryDraft` against the active catalog (filtered for the caller) and the schema
+  text in Python, never in SQL. `nlq.query` and `nlq.jobs.submit` take the same
+  `source` and `catalog_version` scalars (`CatalogSnapshotInput`), and a job stores
+  them so its worker links against exactly the submitted version. The suggestion
+  heuristics and mapping validator (`services/suggestions.py`) write nothing.
+- The two-stage pipeline is clarify -> run. `ClarificationService` links a
+  `QueryDraft` against the published catalog version the request names (fetched from
+  the injected snapshot provider and filtered for the caller) and the schema
   snapshot, deterministically: unknown entity/field `unsupported`, no field
   `missing`, a several-label enum value `ambiguous` through the same bounded
   `resolve` lookup, inverted time range / conflicting equalities / disallowed
@@ -227,8 +231,9 @@ and content hashing only, never an execution path.
   artifact -- never a statement, a physical name or a plan object; the plan hash
   binds the compiled expression.
 - A named query is either stored **features** (a `QueryDraft` compiled against the
-  catalog of the moment) or a reviewed `admin_sql` statement. There is no stored
-  plan: a compiled expression is bound by its hash, not persisted as structure.
+  published catalog version the request names) or a reviewed `admin_sql` statement.
+  There is no stored plan: a compiled expression is bound by its hash, not persisted
+  as structure.
 - The preparation and run surface (`services/runs.py`, `services/sources.py`) sits
   behind `NlqApp.build(sources=..., runs=...)`. Three ports are injected, never
   invented: a source provider (one connection configuration per source, opened for
@@ -353,7 +358,9 @@ and content hashing only, never an execution path.
   calls the REST surface over HTTP and changes nothing for REST/MCP when off.
   `/health` stays the REST readiness alias.
 - The playground is one question and one answer -- no chat loop, tools, MCP or
-  skills -- and calls `AsyncQueryService.query` with the session principal.
+  skills -- and calls `AsyncQueryService.query` with the session principal. Its
+  form asks for the `source` and `catalog_version` the answer links against,
+  required exactly as on the REST body.
 - Pages authorize on the server: anonymous goes to `/login`, a missing scope
   renders the 403 page. `/admin/connections` needs `nlq.connections:admin` (the
   credential write also needs a fresh `auth_time`), `/admin/executions` needs

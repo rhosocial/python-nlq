@@ -2,10 +2,10 @@
 
 """Track-neutral helpers of the semantic services.
 
-Nothing here performs I/O: the stored rows become catalog values, a catalog is
-filtered for one caller, and a bounded value lookup is rendered as an
-activerecord SELECT DISTINCT statement. Both service tracks import this module
-and neither imports the other.
+Nothing here performs I/O: a published catalog is filtered for one caller, and
+a bounded value lookup is rendered as an activerecord SELECT DISTINCT
+statement. Both service tracks import this module and neither imports the
+other.
 
 Authorization: scopes are enforced by the protocol shells, so what is left for
 the service is the resource-level question -- may this principal see this
@@ -18,7 +18,7 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Iterable, Mapping, Sequence
-from typing import Any, Protocol, cast
+from typing import Any, Protocol
 
 from rhosocial.activerecord.backend.dialect import SQLDialectBase
 from rhosocial.activerecord.backend.expression import (
@@ -31,21 +31,14 @@ from rhosocial.activerecord.backend.expression.objects import Table
 from rhosocial.activerecord.backend.expression.sources import NamedRelationRef
 from rhosocial.activerecord.backend.expression.statements.dql import SelectModifier
 
-from ..contracts.plan import Aggregate
 from ..contracts.principal import PrincipalKey
 from ..contracts.semantics import (
     EnumLabel,
-    FieldKind,
-    PhysicalMapping,
-    RelationCardinality,
     ResolveCandidate,
     SemanticCatalog,
     SemanticEntity,
-    SemanticField,
-    SemanticRelation,
     SemanticValueType,
 )
-from ..models.semantics import SemanticRows, SemanticStates
 
 
 class SemanticAuthorizer(Protocol):
@@ -62,92 +55,7 @@ class AllowAllSemantics:
 
 
 class SemanticMapping:
-    """Project stored rows onto catalog values, and catalogs onto views' data."""
-
-    @classmethod
-    def catalog(cls, connection_id: int, version: int, rows: SemanticRows) -> SemanticCatalog:
-        """The stored rows of one version as a validated catalog.
-
-        Rejected rows are omitted -- a deprecated entity, field or relation is
-        not part of the catalog any view shows -- and an entity whose fields
-        were all rejected is omitted with them.
-        """
-        entity_names = {int(record.id or 0): record.name for record in rows.entities}
-        fields_by_entity: dict[int, list[SemanticField]] = {}
-        for record in rows.fields:
-            if record.state == "deprecated":
-                continue
-            fields_by_entity.setdefault(int(record.entity_id), []).append(cls.field(record))
-        kept_entities = [
-            record
-            for record in rows.entities
-            if record.state != "deprecated" and fields_by_entity.get(int(record.id or 0))
-        ]
-        kept_names = {record.name for record in kept_entities}
-        relations_by_entity: dict[int, list[SemanticRelation]] = {}
-        for record in rows.relations:
-            source = int(record.from_entity_id)
-            target = int(record.to_entity_id)
-            if record.state == "deprecated":
-                continue
-            if source not in entity_names or target not in entity_names:
-                continue
-            if entity_names[source] not in kept_names or entity_names[target] not in kept_names:
-                continue
-            relations_by_entity.setdefault(source, []).append(
-                cls.relation(record, entity_names[source], entity_names[target])
-            )
-        entities = tuple(
-            SemanticEntity(
-                name=record.name,
-                label=record.label,
-                description=record.description,
-                fields=tuple(fields_by_entity.get(int(record.id or 0), ())),
-                relations=tuple(relations_by_entity.get(int(record.id or 0), ())),
-            )
-            for record in kept_entities
-        )
-        state = SemanticStates.catalog_state([record.state for record in rows.entities])
-        return SemanticCatalog(
-            connection_id=connection_id,
-            version=version,
-            state=state,
-            entities=entities,
-        )
-
-    @classmethod
-    def field(cls, record: Any) -> SemanticField:
-        """One field row as its contract value (the mapping stays server-side)."""
-        aggregation = record.aggregation or None
-        return SemanticField(
-            name=record.name,
-            label=record.label,
-            description=record.description,
-            kind=cast(FieldKind, record.kind),
-            value_type=cast(SemanticValueType, record.value_type),
-            allowed_operators=tuple(record.allowed_operators or ()),
-            unit=record.unit,
-            enum_labels=tuple(
-                EnumLabel.model_validate(entry) for entry in (record.enum_labels or ())
-            ),
-            aggregation=cast(Aggregate | None, aggregation),
-            physical=SemanticMapping.physical(record),
-        )
-
-    @classmethod
-    def physical(cls, record: Any) -> PhysicalMapping:
-        return PhysicalMapping(table=record.physical_table, column=record.physical_column)
-
-    @classmethod
-    def relation(cls, record: Any, source_name: str, target_name: str) -> SemanticRelation:
-        payload = dict(record.join_fields or {})
-        return SemanticRelation(
-            from_entity=source_name,
-            to_entity=target_name,
-            cardinality=cast(RelationCardinality, record.cardinality),
-            from_fields=tuple(payload.get("from", ())),
-            to_fields=tuple(payload.get("to", ())),
-        )
+    """Filter a published catalog for one caller's view."""
 
     @classmethod
     def select(

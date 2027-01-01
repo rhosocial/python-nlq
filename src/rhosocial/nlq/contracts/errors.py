@@ -270,7 +270,7 @@ class QuotaExceededError(NlqError, RateLimited):
 
 
 class SemanticCatalogNotFoundError(NlqError, NotFound):
-    """No active semantic catalog exists for that connection."""
+    """No published catalog version exists for that source."""
 
     code = "semantic_catalog_not_found"
     declared_details: frozenset[str] | None = frozenset({"source", "version"})
@@ -288,28 +288,10 @@ class SemanticFieldNotFoundError(NlqError, NotFound):
     code = "semantic_field_not_found"
 
 
-class SemanticVersionNotFoundError(NlqError, NotFound):
-    """The connection has no catalog version with that number."""
-
-    code = "semantic_version_not_found"
-
-
-class DuplicateSemanticNameError(NlqError, DuplicateObject):
-    """An entity or field with that name already exists in the version."""
-
-    code = "semantic_name_exists"
-
-
 class InvalidSemanticMappingError(NlqError, ValidationError):
     """A semantic field maps to something the schema does not have."""
 
     code = "invalid_semantic_mapping"
-
-
-class SemanticVersionConflictError(NlqError, StateConflict):
-    """The catalog version is not in a state that allows this operation."""
-
-    code = "semantic_version_conflict"
 
 
 class JobNotFoundError(NlqError, NotFound):

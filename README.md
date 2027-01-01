@@ -58,10 +58,10 @@ The P0 slice:
 - the semantic layer: a catalog version published by its data owner -- reached
   through the injected `CatalogProvider` -- with the read-only `describe` /
   `resolve` discovery actions over it (`contracts/semantics.py`,
-  `services/catalogs.py`). The stored draft/review/publish workflow that the
-  legacy query path still links against is **storage only**
-  (`services/suggestions.py`, `services/semantics*.py`, `models/semantics.py`)
-  and has no action and no scope;
+  `services/catalogs.py`), and the suggestion heuristics a publisher may use
+  to draft entities and fields from an introspected schema
+  (`services/suggestions.py`). NLQ stores no catalog and has no lifecycle
+  action or scope;
 - governed result retention (off by default: AES-256-GCM with the execution id
   as AAD, TTL and size bounds) as internal sealed storage
   (`contracts/result.py`, `services/results*.py`, `models/results.py`); the
@@ -287,14 +287,15 @@ rhosocial.nlq.models.impl.postgres.schema.create_nlq_connections`.
 | `nlq_queries` | named query: connection, definition JSON (a validated plan or an `admin_sql` statement), creator, enabled |
 | `nlq_introspection` | cached schema snapshot per connection: fingerprint, schema JSON, captured time (TTL + explicit invalidation) |
 | `nlq_executions` | one immutable row per execution: principal, plan and hashes, model binding, price version, usage, cost, latency, rows, status, error code, idempotency key, the loop's round count and internal trace |
-| `nlq_jobs` | one asynchronous job: owner, connection, sealed (or omitted) question, model hint, state, lease, estimate, linked execution, timestamps |
+| `nlq_jobs` | one asynchronous job: owner, connection, published source and catalog version, sealed (or omitted) question, model hint, state, lease, estimate, linked execution, timestamps |
 | `nlq_job_limits` | per-principal allowance: max concurrent jobs, optional daily maximum, priority |
-| `nlq_semantic_entities` | one semantic entity per catalog version: name, label, description, review state, author |
-| `nlq_semantic_fields` | one semantic field: metadata, operators, enum labels, aggregation and the server-side 1:1 physical mapping |
-| `nlq_semantic_relations` | relations between entities of one version, joined on semantic field names |
-| `nlq_semantic_reviews` | review audit: target, decision, previous/new state, reviewer, note |
 | `nlq_results` | one retained result per execution: AES-256-GCM envelope (AAD = execution id), plaintext size, expiry, creation time |
 | `nlq_schema_migrations` | applied migration versions |
+
+The catalog is not stored here: migration 10 drops the retired
+`nlq_semantic_entities`, `nlq_semantic_fields`, `nlq_semantic_relations` and
+`nlq_semantic_reviews` tables (`DROP TABLE IF EXISTS`), because a catalog
+version is published by its data owner and read through `CatalogProvider`.
 
 `NLQ_MASTER_KEY` seals credentials with AES-256-GCM; the plaintext never
 reaches the database, a log or a response. Registration forces `read_only`,
@@ -330,7 +331,9 @@ the expression layer and run the backend's read-only EXPLAIN -- never
 
 ### Asynchronous jobs
 
-A job is one question queued for background execution. Submission checks the
+A job is one question queued for background execution; its submission carries
+`source` and `catalog_version`, stored with the row, so the worker links against
+exactly the published catalog version the submitter named. Submission checks the
 principal's `nlq_job_limits` row (default: 2 concurrent jobs, no daily cap)
 and inserts the queued row **in one transaction**; over the limit is
 `quota_exceeded` with a retry hint (REST 429 + `Retry-After`), and an
@@ -409,41 +412,15 @@ values = await discovery.resolve(
 )
 ```
 
-The draft -> reviewed -> active lifecycle below is **storage only**: no action
-mounts it and no scope gates it. It is the stored catalog the legacy `nlq.query`
-path still links against, and it disappears with that path:
-
-- `suggest` drafts one entity per table and one field per column from the
-  introspected schema (heuristic labels, value types, operator sets, the 1:1
-  mapping). Re-running it never overwrites reviewed, active or rejected rows:
-  an unchanged run writes nothing, an all-draft version is refreshed in place,
-  and anything else opens the next version.
-- `review` records one audited decision -- `approve`, `reject`, `rename` or
-  `describe` -- on an entity or one of its fields; approving or rejecting an
-  entity cascades to its fields. The lifecycle is `draft -> reviewed ->
-  active`; a rejection is `deprecated` and disappears from every view.
-- `activate` re-validates the version against the connection's current schema
-  and publishes it, deprecating the previously active version. At most one
-  version is active per connection.
-
-```python
-from rhosocial.nlq.contracts.semantics import ActivateInput, ReviewInput, SuggestionInput
-from rhosocial.nlq.services.semantics import SemanticService
-
-semantics = SemanticService(connections, storage)          # stored, legacy path
-draft = semantics.suggest(SuggestionInput(connection="billing"), principal)
-semantics.review(
-    ReviewInput(connection="billing", version=draft.version,
-                entity="order", decision="approve"),
-    principal,
-)
-semantics.activate(ActivateInput(connection="billing", version=draft.version), principal)
-```
-
-The async twins are `AsyncSemanticService` / `AsyncSemanticStore` with the same
-method names; the read-only discovery is `AsyncCatalogService`
-(`services/catalogs.py`), which has no synchronous twin because both of its ports
-are asynchronous.
+There is no stored catalog lifecycle: no action mounts one, no scope gates one
+and no table holds one. `services/suggestions.py` keeps the heuristics a data
+owner or a deployment's publishing tooling may use to draft entities and fields
+from an introspected schema (heuristic labels, value types, operator sets, the
+1:1 mapping) and a validator that checks a published mapping against a live
+schema; it writes nothing. The read-only discovery is `AsyncCatalogService`
+(`services/catalogs.py`), which has no synchronous twin because both of its
+ports are asynchronous; the synchronous query track reads the same published
+snapshot through the `SnapshotReader` twin of the provider port.
 
 ### Semantic drafts (clarify -> query)
 
@@ -628,8 +605,8 @@ benchmark: this service keeps no catalog of its own.
 Eighteen agentplane actions (`app/application.py`, `app/surface_specs.py`),
 declared with their scopes. A spec that declares `rest` + `mcp` + `cli` is served
 by all three; `nlq.sources.register` declares `web` alone, because configuring a
-source is a person's act on the administration page and never a tool call. The
-catalog lifecycle has no action at all: it is storage, not a protocol surface.
+source is a person's act on the administration page and never a tool call. There
+is no catalog lifecycle action: a catalog is published outside this application.
 
 | Action | REST | MCP tool | CLI (`nlq`) | Scope |
 |---|---|---|---|---|
@@ -711,12 +688,14 @@ statement (`QueryCanceledError` / `QueryCanceled`, or SQLSTATE `57014`) answers
 target-unavailable refusal of the `unavailable` family.
 
 
-`POST /v1/query` takes `{"question": ..., "connection" | "query": ..., "model": ...,
-"idempotency_key": ...}` or a semantic `"draft"` in place of the question (exactly
-one of the two, and a draft targets a connection), and answers `{"execution_id",
-"columns", "rows", "row_count", "truncated", "replayed"}` -- never SQL, a plan or a
-schema. A repeated idempotency key returns the recorded execution (`replayed: true`)
-with no rows and never calls the model again.
+`POST /v1/query` takes `{"source": ..., "catalog_version": ..., "question": ...,
+"connection" | "query": ..., "model": ..., "idempotency_key": ...}` or a semantic
+`"draft"` in place of the question (exactly one of the two, and a draft targets a
+connection), and answers `{"execution_id", "columns", "rows", "row_count",
+"truncated", "replayed"}` -- never SQL, a plan or a schema. A repeated idempotency
+key returns the recorded execution (`replayed: true`) with no rows and never calls
+the model again. A submission to `POST /v1/jobs` carries the same `source` and
+`catalog_version` scalars, which the job stores for its worker.
 
 `NlqApp.fastapi()` is the REST factory (actions, `/livez`, `/readyz`, manifest
 at `/.well-known/agent-app.json`); `NlqApp.mcp_server()` mounts the MCP tools.
@@ -760,11 +739,12 @@ in-process; they never call the REST surface over HTTP.
   `zh_CN`, `ar`, `fr`, `ru`, `es`); Chinese is Simplified only and Arabic pages
   render `dir="rtl"`.
 - The playground is one question and one answer: no chat loop, no tools, no
-  MCP, no skills. A form submission calls `AsyncQueryService.query` with the
-  session principal and renders columns, rows, the truncation flag and the
-  execution id. Registering a connection accepts the credential as a
-  write-only field and never echoes it; it needs a fresh authentication
-  (`NLQ_WEB_STEP_UP_SECONDS`).
+  MCP, no skills. Its form names the `source` and `catalog_version` the answer
+  links against (required, like the REST body), then a submission calls
+  `AsyncQueryService.query` with the session principal and renders columns,
+  rows, the truncation flag and the execution id. Registering a connection
+  accepts the credential as a write-only field and never echoes it; it needs a
+  fresh authentication (`NLQ_WEB_STEP_UP_SECONDS`).
 
 ### Configuration tasks
 

@@ -11,22 +11,19 @@ a derived mapping (one field reading several columns) cannot be represented.
 The public projections (:class:`EntityView`, :class:`FieldView`,
 :class:`CatalogView`, :class:`ResolveCandidate`) copy the semantic metadata and
 never the mapping, so a response cannot leak a physical name even by accident.
-A suggested semantic name may start as the physical name, but review is where
-it becomes the published name; the mapping itself is never part of a view.
+A suggested semantic name may start as the physical name, but the data owner's
+published document is where it becomes the published name; the mapping itself
+is never part of a public view.
 
 The catalog itself belongs to its data owner: one immutable version is published
-outside this application and reached through the injected catalog provider, and
-the discovery requests (:class:`DescribeInput`, :class:`ResolveInput`) name a
-**source** and that published version -- never a stored row. The lifecycle types
-below (``draft`` / ``reviewed`` / ``active`` / ``deprecated``, suggestions,
-review decisions) describe the stored catalog the legacy ``nlq.query``
-pipeline still links against while it moves onto preparation;
-they are that storage's vocabulary, not a protocol surface of this service.
+outside this application and reached through the injected catalog provider. Every
+request that links against a catalog -- discovery, query and job submission --
+names a **source** and that published version through
+:class:`CatalogSnapshotInput`, never a stored row.
 """
 
 from __future__ import annotations
 
-from datetime import datetime
 from typing import Any, ClassVar, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -38,7 +35,7 @@ from .plan import Aggregate
 SemanticValueType = Literal["text", "integer", "decimal", "boolean", "timestamp", "date", "enum"]
 #: What a field is for: a grouping attribute or an aggregatable number.
 FieldKind = Literal["dimension", "measure"]
-#: The lifecycle of a catalog version and of the rows it holds.
+#: The state of a catalog version.
 CatalogState = Literal["draft", "reviewed", "active", "deprecated"]
 #: How two entities relate.
 RelationCardinality = Literal["one_to_one", "one_to_many", "many_to_one", "many_to_many"]
@@ -57,14 +54,8 @@ OperatorName = Literal[
     "between",
     "is_null",
 ]
-#: What a reviewer decided about one row.
-ReviewDecision = Literal["approve", "reject", "rename", "describe"]
-
 #: Entity, field and relation names: a letter first, then a safe identifier.
 NAME_PATTERN = r"^[A-Za-z][A-Za-z0-9_.-]*$"
-
-#: States in which a catalog version still accepts review edits.
-EDITABLE_STATES: frozenset[str] = frozenset({"draft", "reviewed"})
 
 
 class EnumLabel(BaseModel):
@@ -408,35 +399,6 @@ class ResolveResult(BaseModel):
     truncated: bool = False
 
 
-class CatalogVersion(BaseModel):
-    """One stored catalog version, summarized for the version listing."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    version: int = Field(ge=1)
-    state: CatalogState
-    entity_count: int = Field(default=0, ge=0)
-    field_count: int = Field(default=0, ge=0)
-    updated_at: datetime | None = None
-
-
-class CatalogVersionList(BaseModel):
-    """Every stored version of one connection, newest first."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    connection: str = ""
-    versions: tuple[CatalogVersion, ...] = ()
-
-
-class SemanticInput(NlqInput):
-    """Base of the stored-lifecycle request models: the connection they act on."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    connection: str = Field(min_length=1, max_length=200)
-
-
 class CatalogSnapshotInput(NlqInput):
     """Base of every request that links against one published catalog version.
 
@@ -481,75 +443,11 @@ class ResolveInput(CatalogSnapshotInput):
     limit: int = Field(default=10, ge=1, le=100)
 
 
-class ActiveValueInput(SemanticInput):
-    """The same value lookup, through the active catalog of one connection.
-
-    This is the stored catalog's own read path, which the storage-level service
-    still carries until the module goes; no request path of this application
-    links against a stored catalog any more.
-    """
-
-    entity: str = Field(min_length=1, max_length=200)
-    field: str = Field(min_length=1, max_length=200)
-    text: str = Field(default="", max_length=200)
-    limit: int = Field(default=10, ge=1, le=100)
-
-
-class SuggestionInput(SemanticInput):
-    """Request a suggestion run; ``refresh`` bypasses the introspection cache."""
-
-    refresh: bool = False
-
-
-class ReviewInput(SemanticInput):
-    """One review decision on an entity or one of its fields.
-
-    ``rename`` needs ``name``; ``describe`` needs ``label`` or ``description``;
-    ``approve`` and ``reject`` take neither (they only change the state).
-    """
-
-    version: int = Field(ge=1)
-    entity: str = Field(min_length=1, max_length=200)
-    field: str | None = Field(default=None, min_length=1, max_length=200)
-    decision: ReviewDecision
-    name: str | None = Field(default=None, min_length=1, max_length=200, pattern=NAME_PATTERN)
-    label: str | None = Field(default=None, min_length=1, max_length=200)
-    description: str | None = Field(default=None, max_length=2_000)
-    note: str = Field(default="", max_length=500)
-
-    @model_validator(mode="after")
-    def validate_decision_payload(self) -> ReviewInput:
-        if self.decision == "rename":
-            if self.name is None:
-                raise ValueError("rename needs the new name")
-            if self.label is not None or self.description is not None:
-                raise ValueError("rename carries only the new name")
-        elif self.decision == "describe":
-            if self.label is None and self.description is None:
-                raise ValueError("describe needs a label or a description")
-            if self.name is not None:
-                raise ValueError("describe carries no name")
-        elif self.name is not None or self.label is not None or self.description is not None:
-            raise ValueError(f"{self.decision} carries no payload")
-        return self
-
-
-class ActivateInput(SemanticInput):
-    """Publish one reviewed catalog version."""
-
-    version: int = Field(ge=1)
-
-
 __all__ = [
-    "ActivateInput",
-    "ActiveValueInput",
     "CatalogSnapshotInput",
     "CatalogState",
-    "CatalogVersion",
-    "CatalogVersionList",
     "CatalogView",
     "DescribeInput",
-    "EDITABLE_STATES",
     "EntityView",
     "EnumLabel",
     "FieldKind",
@@ -562,13 +460,9 @@ __all__ = [
     "ResolveCandidate",
     "ResolveInput",
     "ResolveResult",
-    "ReviewDecision",
-    "ReviewInput",
     "SemanticCatalog",
     "SemanticEntity",
     "SemanticField",
-    "SemanticInput",
     "SemanticRelation",
     "SemanticValueType",
-    "SuggestionInput",
 ]

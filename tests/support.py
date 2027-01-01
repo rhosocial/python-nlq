@@ -209,7 +209,7 @@ def target_catalog() -> SemanticCatalog:
     )
 
 
-#: The source and the published version every legacy-path test links against.
+#: The source and the published version the query-path tests link against.
 PUBLISHED_SOURCE = "warehouse"
 PUBLISHED_VERSION = "2027-01-01"
 

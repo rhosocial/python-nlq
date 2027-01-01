@@ -1,17 +1,15 @@
 # tests/test_semantics.py
 
-"""Semantic layer: contracts, suggestions, review workflow, describe and resolve.
+"""Semantic layer: contracts, suggestions, describe and resolve.
 
-Everything runs on in-process SQLite: the operational store from ``conftest``
-and a small target database. The PostgreSQL walkthrough lives in
-``test_semantics_postgres.py`` and is opt-in.
+Everything runs on in-process SQLite: a small target database behind the fake
+source provider, and published snapshots the test owns. No catalog is stored by
+this application.
 """
 
 from __future__ import annotations
 
 import json
-from collections.abc import Iterator
-from contextlib import contextmanager
 from typing import Any
 
 import pytest
@@ -21,107 +19,37 @@ from rhosocial.activerecord.backend.result import QueryResult as BackendResult
 from rhosocial.activerecord.backend.schema import StatementType
 from test_runs import VERSION, FakeCatalogProvider, FakeSourceProvider
 
-from rhosocial.nlq.contracts.connection import (
-    ConnectionCredential,
-    ConnectionRegistration,
-    ConnectionSettings,
-)
 from rhosocial.nlq.contracts.errors import (
-    DuplicateSemanticNameError,
     InvalidSemanticMappingError,
     SemanticCatalogNotFoundError,
     SemanticEntityNotFoundError,
     SemanticFieldNotFoundError,
-    SemanticVersionConflictError,
 )
 from rhosocial.nlq.contracts.principal import PrincipalKey
 from rhosocial.nlq.contracts.schema import ColumnSchema, SchemaSnapshot, TableSchema
 from rhosocial.nlq.contracts.semantics import (
-    ActivateInput,
-    CatalogView,
     DescribeInput,
     EnumLabel,
     FieldView,
     PhysicalMapping,
     ResolveInput,
-    ReviewInput,
     SemanticCatalog,
     SemanticEntity,
     SemanticField,
-    SuggestionInput,
 )
-from rhosocial.nlq.models.module import NlqStorageModule
-from rhosocial.nlq.models.records import (
-    NlqSemanticEntityRecord,
-    NlqSemanticFieldRecord,
-    NlqSemanticReviewRecord,
-)
-from rhosocial.nlq.services.backends import ConnectionBackendFactory
 from rhosocial.nlq.services.catalogs import AsyncCatalogService
-from rhosocial.nlq.services.connections import ConnectionService
-from rhosocial.nlq.services.connections_async import AsyncConnectionService
 from rhosocial.nlq.services.semantic_support import SemanticAuthorizer
-from rhosocial.nlq.services.semantics import SemanticService
-from rhosocial.nlq.services.semantics_async import AsyncSemanticService
 from rhosocial.nlq.services.sources import AsyncSourceProvider, AsyncSourceSession
 from rhosocial.nlq.services.suggestions import (
     SemanticCatalogValidator,
     SemanticHeuristics,
     SuggestionEngine,
 )
-from rhosocial.nlq.storage.cipher import CredentialCipher
 
 PRINCIPAL = PrincipalKey(issuer="https://id.example", subject="reviewer-1")
-SECRET = "semantic-target-password"
 
 
 # ---- helpers -----------------------------------------------------------------
-
-
-def registration(target_database: str, name: str = "warehouse") -> ConnectionRegistration:
-    return ConnectionRegistration(
-        name=name,
-        backend="sqlite",
-        settings=ConnectionSettings(database=target_database),
-        credential=ConnectionCredential(username="reader", password=SECRET),
-    )
-
-
-def service(
-    storage: NlqStorageModule,
-    cipher: CredentialCipher,
-    target_database: str,
-    *,
-    backends: ConnectionBackendFactory | None = None,
-    authorizer: SemanticAuthorizer | None = None,
-) -> tuple[ConnectionService, SemanticService]:
-    connections = ConnectionService(storage, cipher, backends=backends)
-    connections.register(registration(target_database))
-    return connections, SemanticService(connections, storage, authorizer=authorizer)
-
-
-def reviewed_and_active(semantics: SemanticService, connection: str = "warehouse") -> CatalogView:
-    """Suggest, approve every entity, activate, and return the active view."""
-    draft = semantics.suggest(SuggestionInput(connection=connection), PRINCIPAL)
-    for entity in draft.entities:
-        semantics.review(
-            ReviewInput(
-                connection=connection,
-                version=draft.version,
-                entity=entity.name,
-                decision="approve",
-            ),
-            PRINCIPAL,
-        )
-    return semantics.activate(
-        ActivateInput(connection=connection, version=draft.version), PRINCIPAL
-    )
-
-
-@contextmanager
-def stored_rows(storage: NlqStorageModule) -> Iterator[None]:
-    with storage.connection():
-        yield
 
 
 class RestrictedAuthorizer:
@@ -462,201 +390,6 @@ def test_catalog_validator_rejects_unknown_table_and_column() -> None:
     ) == ("order.state: the mapped column is gone",)
 
 
-# ---- review workflow ---------------------------------------------------------
-
-
-def test_suggest_is_idempotent(
-    storage: NlqStorageModule,
-    cipher: CredentialCipher,
-    target_database: str,
-) -> None:
-    _, semantics = service(storage, cipher, target_database)
-    first = semantics.suggest(SuggestionInput(connection="warehouse"), PRINCIPAL)
-    second = semantics.suggest(SuggestionInput(connection="warehouse"), PRINCIPAL)
-    assert first.version == second.version == 1
-    assert [entity.name for entity in second.entities] == ["order"]
-    with stored_rows(storage):
-        assert NlqSemanticEntityRecord.query().count() == 1
-        assert NlqSemanticFieldRecord.query().count() == 4
-
-
-def test_rerun_after_review_opens_a_new_version_and_never_overwrites(
-    storage: NlqStorageModule,
-    cipher: CredentialCipher,
-    target_database: str,
-) -> None:
-    _, semantics = service(storage, cipher, target_database)
-    draft = semantics.suggest(SuggestionInput(connection="warehouse"), PRINCIPAL)
-    semantics.review(
-        ReviewInput(
-            connection="warehouse",
-            version=draft.version,
-            entity="order",
-            decision="approve",
-        ),
-        PRINCIPAL,
-    )
-    renamed = semantics.review(
-        ReviewInput(
-            connection="warehouse",
-            version=draft.version,
-            entity="order",
-            decision="rename",
-            name="sale",
-        ),
-        PRINCIPAL,
-    )
-    assert renamed.entities[0].name == "sale"
-    second = semantics.suggest(SuggestionInput(connection="warehouse"), PRINCIPAL)
-    assert second.version == draft.version + 1
-    assert second.entities[0].name == "order"
-    versions = semantics.list_versions("warehouse")
-    assert [entry.version for entry in versions.versions] == [2, 1]
-    assert versions.versions[1].state == "reviewed"
-    assert versions.versions[0].state == "draft"
-    with stored_rows(storage):
-        first_row = (
-            NlqSemanticEntityRecord.query().where(NlqSemanticEntityRecord.c.version == 1).one()
-        )
-    assert first_row is not None
-    assert first_row.name == "sale"
-
-
-def test_review_state_machine_and_audit(
-    storage: NlqStorageModule,
-    cipher: CredentialCipher,
-    target_database: str,
-) -> None:
-    _, semantics = service(storage, cipher, target_database)
-    draft = semantics.suggest(SuggestionInput(connection="warehouse"), PRINCIPAL)
-    approved = semantics.review(
-        ReviewInput(
-            connection="warehouse",
-            version=draft.version,
-            entity="order",
-            decision="approve",
-        ),
-        PRINCIPAL,
-    )
-    assert approved.state == "reviewed"
-    with stored_rows(storage):
-        entity = NlqSemanticEntityRecord.query().one()
-        fields = NlqSemanticFieldRecord.query().all()
-    assert entity is not None and entity.state == "reviewed"
-    assert {field.state for field in fields} == {"reviewed"}
-    active = semantics.activate(
-        ActivateInput(connection="warehouse", version=draft.version), PRINCIPAL
-    )
-    assert active.state == "active"
-    with stored_rows(storage):
-        audits = NlqSemanticReviewRecord.query().all()
-    # one row for the entity plus one per cascaded field
-    assert len(audits) == 5
-    assert {audit.decision for audit in audits} == {"approve"}
-    assert {audit.reviewer_subject for audit in audits} == {"reviewer-1"}
-    # an active entity can be neither rejected nor renamed: a new version is due
-    with pytest.raises(SemanticVersionConflictError):
-        semantics.review(
-            ReviewInput(
-                connection="warehouse",
-                version=draft.version,
-                entity="order",
-                decision="reject",
-            ),
-            PRINCIPAL,
-        )
-
-
-def test_rejection_deprecates_and_hides(
-    storage: NlqStorageModule,
-    cipher: CredentialCipher,
-    target_database: str,
-) -> None:
-    _, semantics = service(storage, cipher, target_database)
-    draft = semantics.suggest(SuggestionInput(connection="warehouse"), PRINCIPAL)
-    rejected = semantics.review(
-        ReviewInput(
-            connection="warehouse",
-            version=draft.version,
-            entity="order",
-            decision="reject",
-            note="not customer facing",
-        ),
-        PRINCIPAL,
-    )
-    assert rejected.entities == ()
-    with pytest.raises(SemanticVersionConflictError):
-        semantics.activate(ActivateInput(connection="warehouse", version=draft.version), PRINCIPAL)
-    with stored_rows(storage):
-        entity = NlqSemanticEntityRecord.query().one()
-        audit = NlqSemanticReviewRecord.query().one()
-    assert entity is not None and entity.state == "deprecated"
-    assert audit is not None and audit.note == "not customer facing"
-
-
-def test_activation_requires_review(
-    storage: NlqStorageModule,
-    cipher: CredentialCipher,
-    target_database: str,
-) -> None:
-    _, semantics = service(storage, cipher, target_database)
-    draft = semantics.suggest(SuggestionInput(connection="warehouse"), PRINCIPAL)
-    with pytest.raises(SemanticVersionConflictError):
-        semantics.activate(ActivateInput(connection="warehouse", version=draft.version), PRINCIPAL)
-
-
-def test_rename_refuses_a_duplicate_name(
-    storage: NlqStorageModule,
-    cipher: CredentialCipher,
-    target_database: str,
-) -> None:
-    _, semantics = service(storage, cipher, target_database)
-    draft = semantics.suggest(SuggestionInput(connection="warehouse"), PRINCIPAL)
-    with pytest.raises(DuplicateSemanticNameError):
-        semantics.review(
-            ReviewInput(
-                connection="warehouse",
-                version=draft.version,
-                entity="order",
-                field="id",
-                decision="rename",
-                name="total",
-            ),
-            PRINCIPAL,
-        )
-
-
-def test_activate_refuses_a_mapping_the_schema_lost(
-    storage: NlqStorageModule,
-    cipher: CredentialCipher,
-    target_database: str,
-) -> None:
-    _, semantics = service(storage, cipher, target_database)
-    draft = semantics.suggest(SuggestionInput(connection="warehouse"), PRINCIPAL)
-    semantics.review(
-        ReviewInput(
-            connection="warehouse",
-            version=draft.version,
-            entity="order",
-            decision="approve",
-        ),
-        PRINCIPAL,
-    )
-    with stored_rows(storage):
-        field = (
-            NlqSemanticFieldRecord.query().where(NlqSemanticFieldRecord.c.name == "status").one()
-        )
-        assert field is not None
-        field.physical_column = "no_such_column"
-        field.save()
-    with pytest.raises(InvalidSemanticMappingError) as raised:
-        semantics.activate(ActivateInput(connection="warehouse", version=draft.version), PRINCIPAL)
-    rendered = json.dumps(raised.value.details)
-    assert "order.status" in rendered
-    assert "no_such_column" not in rendered
-    assert "warehouse" not in rendered
-
-
 # ---- describe (a published catalog version, never a stored row) --------------
 
 
@@ -798,73 +531,3 @@ async def test_resolve_statement_is_read_only_and_carries_no_caller_text(
         ResolveInput(**base, entity="order", field="status", text="open"), PRINCIPAL
     )
     assert [candidate.label for candidate in result.candidates] == ["open"]
-
-
-def test_views_never_carry_the_credential(
-    storage: NlqStorageModule,
-    cipher: CredentialCipher,
-    target_database: str,
-) -> None:
-    _, semantics = service(storage, cipher, target_database)
-    draft = semantics.suggest(SuggestionInput(connection="warehouse"), PRINCIPAL)
-    rendered = draft.model_dump_json()
-    assert SECRET not in rendered
-    assert "reader" not in rendered
-
-
-# ---- async parity ------------------------------------------------------------
-
-
-async def test_async_flow_matches_the_sync_one(
-    async_storage: Any,
-    cipher: CredentialCipher,
-    target_database: str,
-) -> None:
-    connections = AsyncConnectionService(async_storage, cipher)
-    await connections.register(registration(target_database))
-    semantics = AsyncSemanticService(connections, async_storage)
-    draft = await semantics.suggest(SuggestionInput(connection="warehouse"), PRINCIPAL)
-    assert [entity.name for entity in draft.entities] == ["order"]
-    approved = await semantics.review(
-        ReviewInput(
-            connection="warehouse",
-            version=draft.version,
-            entity="order",
-            decision="approve",
-        ),
-        PRINCIPAL,
-    )
-    assert approved.state == "reviewed"
-    active = await semantics.activate(
-        ActivateInput(connection="warehouse", version=draft.version), PRINCIPAL
-    )
-    assert active.state == "active"
-    versions = await semantics.list_versions("warehouse")
-    assert versions.versions[0].state == "active"
-    # The read-only discovery answers the published version, not the stored rows.
-    service = discovery(FakeSourceProvider(database=target_database))
-    described = await service.describe(
-        DescribeInput(source="warehouse", catalog_version=VERSION), PRINCIPAL
-    )
-    assert [entity.name for entity in described.entities] == ["order"]
-    resolved = await service.resolve(
-        ResolveInput(
-            source="warehouse",
-            catalog_version=VERSION,
-            entity="order",
-            field="status",
-            text="pa",
-        ),
-        PRINCIPAL,
-    )
-    assert [candidate.label for candidate in resolved.candidates] == ["paid"]
-    with pytest.raises(SemanticVersionConflictError):
-        await semantics.review(
-            ReviewInput(
-                connection="warehouse",
-                version=draft.version,
-                entity="order",
-                decision="reject",
-            ),
-            PRINCIPAL,
-        )

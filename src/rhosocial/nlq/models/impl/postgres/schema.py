@@ -86,10 +86,6 @@ from ...records import (
     AsyncNlqQueryRecord,
     AsyncNlqResultRecord,
     AsyncNlqSchemaMigrationRecord,
-    AsyncNlqSemanticEntityRecord,
-    AsyncNlqSemanticFieldRecord,
-    AsyncNlqSemanticRelationRecord,
-    AsyncNlqSemanticReviewRecord,
     NlqConnectionRecord,
     NlqExecutionRecord,
     NlqIntrospectionRecord,
@@ -98,10 +94,6 @@ from ...records import (
     NlqQueryRecord,
     NlqResultRecord,
     NlqSchemaMigrationRecord,
-    NlqSemanticEntityRecord,
-    NlqSemanticFieldRecord,
-    NlqSemanticRelationRecord,
-    NlqSemanticReviewRecord,
 )
 from ...runs import (
     AsyncNlqTaskRunEventRecord,
@@ -154,10 +146,6 @@ class NlqTables:
         NlqJobRecord,
         NlqJobLimitRecord,
         NlqSchemaMigrationRecord,
-        NlqSemanticEntityRecord,
-        NlqSemanticFieldRecord,
-        NlqSemanticRelationRecord,
-        NlqSemanticReviewRecord,
         NlqResultRecord,
         NlqTaskRunRecord,
         NlqTaskRunEventRecord,
@@ -174,10 +162,6 @@ class NlqTables:
         AsyncNlqJobRecord,
         AsyncNlqJobLimitRecord,
         AsyncNlqSchemaMigrationRecord,
-        AsyncNlqSemanticEntityRecord,
-        AsyncNlqSemanticFieldRecord,
-        AsyncNlqSemanticRelationRecord,
-        AsyncNlqSemanticReviewRecord,
         AsyncNlqResultRecord,
         AsyncNlqTaskRunRecord,
         AsyncNlqTaskRunEventRecord,
@@ -203,21 +187,6 @@ class NlqTables:
             "nlq_job_limits",
             "uq_nlq_job_limits_principal",
             ("principal_issuer", "principal_subject", "principal_type"),
-        ),
-        (
-            "nlq_semantic_entities",
-            "uq_nlq_semantic_entities_name",
-            ("connection_id", "version", "name"),
-        ),
-        (
-            "nlq_semantic_fields",
-            "uq_nlq_semantic_fields_name",
-            ("connection_id", "version", "entity_id", "name"),
-        ),
-        (
-            "nlq_semantic_relations",
-            "uq_nlq_semantic_relations_pair",
-            ("connection_id", "version", "from_entity_id", "to_entity_id"),
         ),
         ("nlq_results", "uq_nlq_results_execution", ("execution_id",)),
         (
@@ -256,18 +225,6 @@ class NlqTables:
         ),
         ("nlq_jobs", "ix_nlq_jobs_state", ("state", "created_at")),
         ("nlq_jobs", "ix_nlq_jobs_lease", ("state", "lease_until")),
-        (
-            "nlq_semantic_entities",
-            "ix_nlq_semantic_entities_version",
-            ("connection_id", "version", "state"),
-        ),
-        ("nlq_semantic_fields", "ix_nlq_semantic_fields_entity", ("entity_id",)),
-        ("nlq_semantic_relations", "ix_nlq_semantic_relations_from", ("from_entity_id",)),
-        (
-            "nlq_semantic_reviews",
-            "ix_nlq_semantic_reviews_version",
-            ("connection_id", "version", "created_at"),
-        ),
         ("nlq_results", "ix_nlq_results_expires", ("expires_at",)),
         (
             "nlq_task_runs",
@@ -633,118 +590,6 @@ def create_nlq_schema_migrations(
     )
 
 
-def create_nlq_semantic_entities(
-    dialect: Any, *, if_not_exists: bool = True
-) -> CreateTableStatement:
-    """The ``CREATE TABLE`` for ``nlq_semantic_entities``."""
-    return CreateTableStatement(
-        dialect,
-        NlqObjects.table(dialect, "nlq_semantic_entities"),
-        [
-            NlqColumns.stamp(dialect, "created_at"),
-            NlqColumns.stamp(dialect, "updated_at"),
-            NlqColumns.integer(dialect, "connection_id"),
-            NlqColumns.integer(dialect, "version"),
-            NlqColumns.string(dialect, "state", 16),
-            NlqColumns.string(dialect, "name", 200),
-            NlqColumns.string(dialect, "label", 200),
-            NlqColumns.text(dialect, "description"),
-            NlqColumns.string(dialect, "created_by_issuer", 200),
-            NlqColumns.string(dialect, "created_by_subject", 200),
-            NlqColumns.string(dialect, "created_by_type", 16),
-            NlqColumns.identifier(dialect),
-        ],
-        if_not_exists=if_not_exists,
-    )
-
-
-def create_nlq_semantic_fields(dialect: Any, *, if_not_exists: bool = True) -> CreateTableStatement:
-    """The ``CREATE TABLE`` for ``nlq_semantic_fields``."""
-    return CreateTableStatement(
-        dialect,
-        NlqObjects.table(dialect, "nlq_semantic_fields"),
-        [
-            NlqColumns.stamp(dialect, "created_at"),
-            NlqColumns.stamp(dialect, "updated_at"),
-            NlqColumns.integer(dialect, "connection_id"),
-            NlqColumns.integer(dialect, "version"),
-            NlqColumns.integer(dialect, "entity_id"),
-            NlqColumns.string(dialect, "state", 16),
-            NlqColumns.string(dialect, "name", 200),
-            NlqColumns.string(dialect, "label", 200),
-            NlqColumns.text(dialect, "description"),
-            NlqColumns.string(dialect, "kind", 16),
-            NlqColumns.string(dialect, "value_type", 16),
-            NlqColumns.json(dialect, "allowed_operators"),
-            NlqColumns.string(dialect, "unit", 50),
-            NlqColumns.json(dialect, "enum_labels"),
-            NlqColumns.string(dialect, "aggregation", 16),
-            NlqColumns.string(dialect, "physical_table", 200),
-            NlqColumns.string(dialect, "physical_column", 200),
-            NlqColumns.string(dialect, "created_by_issuer", 200),
-            NlqColumns.string(dialect, "created_by_subject", 200),
-            NlqColumns.string(dialect, "created_by_type", 16),
-            NlqColumns.identifier(dialect),
-        ],
-        if_not_exists=if_not_exists,
-    )
-
-
-def create_nlq_semantic_relations(
-    dialect: Any, *, if_not_exists: bool = True
-) -> CreateTableStatement:
-    """The ``CREATE TABLE`` for ``nlq_semantic_relations``."""
-    return CreateTableStatement(
-        dialect,
-        NlqObjects.table(dialect, "nlq_semantic_relations"),
-        [
-            NlqColumns.stamp(dialect, "created_at"),
-            NlqColumns.stamp(dialect, "updated_at"),
-            NlqColumns.integer(dialect, "connection_id"),
-            NlqColumns.integer(dialect, "version"),
-            NlqColumns.string(dialect, "state", 16),
-            NlqColumns.integer(dialect, "from_entity_id"),
-            NlqColumns.integer(dialect, "to_entity_id"),
-            NlqColumns.string(dialect, "cardinality", 24),
-            NlqColumns.json(dialect, "join_fields"),
-            NlqColumns.string(dialect, "created_by_issuer", 200),
-            NlqColumns.string(dialect, "created_by_subject", 200),
-            NlqColumns.string(dialect, "created_by_type", 16),
-            NlqColumns.identifier(dialect),
-        ],
-        if_not_exists=if_not_exists,
-    )
-
-
-def create_nlq_semantic_reviews(
-    dialect: Any, *, if_not_exists: bool = True
-) -> CreateTableStatement:
-    """The ``CREATE TABLE`` for ``nlq_semantic_reviews``."""
-    return CreateTableStatement(
-        dialect,
-        NlqObjects.table(dialect, "nlq_semantic_reviews"),
-        [
-            NlqColumns.stamp(dialect, "created_at"),
-            NlqColumns.stamp(dialect, "updated_at"),
-            NlqColumns.integer(dialect, "connection_id"),
-            NlqColumns.integer(dialect, "version"),
-            NlqColumns.string(dialect, "target_kind", 16),
-            NlqColumns.string(dialect, "target_name", 200),
-            NlqColumns.string(dialect, "field_name", 200),
-            NlqColumns.string(dialect, "decision", 16),
-            NlqColumns.string(dialect, "previous_state", 16),
-            NlqColumns.string(dialect, "new_state", 16),
-            NlqColumns.string(dialect, "note", 500),
-            NlqColumns.json(dialect, "detail"),
-            NlqColumns.string(dialect, "reviewer_issuer", 200),
-            NlqColumns.string(dialect, "reviewer_subject", 200),
-            NlqColumns.string(dialect, "reviewer_type", 16),
-            NlqColumns.identifier(dialect),
-        ],
-        if_not_exists=if_not_exists,
-    )
-
-
 def create_nlq_results(dialect: Any, *, if_not_exists: bool = True) -> CreateTableStatement:
     """The ``CREATE TABLE`` for ``nlq_results``."""
     return CreateTableStatement(
@@ -902,6 +747,31 @@ def drop_nlq_table(dialect: Any, *, table: str, if_exists: bool = True) -> DropT
     return DropTableStatement(dialect, NlqObjects.table(dialect, table), if_exists=if_exists)
 
 
+def drop_nlq_semantic_entities(dialect: Any) -> DropTableStatement:
+    """Drop ``nlq_semantic_entities`` (migration 10).
+
+    The catalog now lives outside this application: its data owner publishes an
+    immutable version through the injected catalog provider, so this application
+    keeps no stored copy of it.
+    """
+    return drop_nlq_table(dialect, table="nlq_semantic_entities", if_exists=True)
+
+
+def drop_nlq_semantic_fields(dialect: Any) -> DropTableStatement:
+    """Drop ``nlq_semantic_fields`` (migration 10); the catalog lives outside."""
+    return drop_nlq_table(dialect, table="nlq_semantic_fields", if_exists=True)
+
+
+def drop_nlq_semantic_relations(dialect: Any) -> DropTableStatement:
+    """Drop ``nlq_semantic_relations`` (migration 10); the catalog lives outside."""
+    return drop_nlq_table(dialect, table="nlq_semantic_relations", if_exists=True)
+
+
+def drop_nlq_semantic_reviews(dialect: Any) -> DropTableStatement:
+    """Drop ``nlq_semantic_reviews`` (migration 10); the catalog lives outside."""
+    return drop_nlq_table(dialect, table="nlq_semantic_reviews", if_exists=True)
+
+
 def add_nlq_executions_rounds(dialect: Any) -> AlterTableStatement:
     """``ALTER TABLE nlq_executions ADD COLUMN rounds`` (migration 4)."""
     return AlterTableStatement(
@@ -1013,10 +883,6 @@ class NlqDDL:
             "nlq_jobs": create_nlq_jobs,
             "nlq_job_limits": create_nlq_job_limits,
             "nlq_schema_migrations": create_nlq_schema_migrations,
-            "nlq_semantic_entities": create_nlq_semantic_entities,
-            "nlq_semantic_fields": create_nlq_semantic_fields,
-            "nlq_semantic_relations": create_nlq_semantic_relations,
-            "nlq_semantic_reviews": create_nlq_semantic_reviews,
             "nlq_results": create_nlq_results,
             "nlq_task_runs": create_nlq_task_runs,
             "nlq_task_run_events": create_nlq_task_run_events,
@@ -1038,6 +904,16 @@ class NlqDDL:
         )
     )
 
+    #: ``table name`` -> the named query that drops a retired table.
+    DROP: ClassVar[Mapping[str, Callable[..., DropTableStatement]]] = MappingProxyType(
+        {
+            "nlq_semantic_entities": drop_nlq_semantic_entities,
+            "nlq_semantic_fields": drop_nlq_semantic_fields,
+            "nlq_semantic_relations": drop_nlq_semantic_relations,
+            "nlq_semantic_reviews": drop_nlq_semantic_reviews,
+        }
+    )
+
     @classmethod
     def create_statement(
         cls, dialect: Any, table: str, *, if_not_exists: bool = True
@@ -1054,6 +930,14 @@ class NlqDDL:
     ) -> DropTableStatement:
         """The ``DROP TABLE`` for one table this application owns."""
         return drop_nlq_table(dialect, table=table, if_exists=if_exists)
+
+    @classmethod
+    def drop_named_statement(cls, dialect: Any, table: str) -> DropTableStatement:
+        """The named ``DROP TABLE IF EXISTS`` of a retired table."""
+        query = cls.DROP.get(table)
+        if query is None:
+            raise KeyError(f"no named DROP query for table {table!r}")
+        return query(dialect)
 
     @classmethod
     def add_column_statement(cls, dialect: Any, table: str, column: str) -> AlterTableStatement:

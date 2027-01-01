@@ -29,17 +29,11 @@ from rhosocial.nlq.contracts.connection import (
 from rhosocial.nlq.contracts.principal import PrincipalKey
 from rhosocial.nlq.contracts.query import QueryRequest
 from rhosocial.nlq.contracts.schema import SchemaSnapshot
-from rhosocial.nlq.contracts.semantics import (
-    ActivateInput,
-    ReviewInput,
-    SuggestionInput,
-)
 from rhosocial.nlq.models.module import AsyncNlqStorageModule
 from rhosocial.nlq.services.connections_async import AsyncConnectionService
 from rhosocial.nlq.services.queries_async import AsyncQueryService
-from rhosocial.nlq.services.semantics_async import AsyncSemanticService
 from rhosocial.nlq.storage.cipher import CredentialCipher
-from support import FakeAsyncProvider, async_chat_service
+from support import FakeAsyncProvider, FakeAsyncSnapshotProvider, async_chat_service, target_catalog
 
 PRINCIPAL = PrincipalKey(issuer="https://id.example", subject="walkthrough")
 
@@ -172,7 +166,12 @@ async def test_end_to_end_read_only_query(
         '"aggregate": "count", "alias": "repositories"}], "limit": 10}'
     )
     provider = FakeAsyncProvider([answer_json])
-    queries = AsyncQueryService(tracker, async_chat_service(provider), async_storage)
+    queries = AsyncQueryService(
+        tracker,
+        async_chat_service(provider),
+        async_storage,
+        catalogs=FakeAsyncSnapshotProvider({("tracker", "live"): target_catalog()}),
+    )
     answer = await queries.query(
         QueryRequest(
             question="how many repositories are tracked?",
@@ -192,45 +191,3 @@ async def test_end_to_end_read_only_query(
     assert execution.connection_id == registered.id
     assert execution.plan_hash and execution.result_hash
     assert execution.row_count == 1
-
-
-async def test_semantic_suggestions_from_the_live_schema(
-    async_storage: AsyncNlqStorageModule,
-    tracker: AsyncConnectionService,
-    tracker_snapshot: SchemaSnapshot,
-) -> None:
-    """Suggest, review and publish a catalog of the real schema, read-only.
-
-    The target is only introspected (catalog SELECTs) and never written; the
-    review rows live in the SQLite operational store. No resolve runs here:
-    the value lookup is covered by the SQLite tests and a live column may be
-    of a type DISTINCT cannot compare.
-    """
-    assert ENVIRONMENT is not None
-    assert "ghat_repositories" in tracker_snapshot.table_names()
-    semantics = AsyncSemanticService(tracker, async_storage)
-
-    draft = await semantics.suggest(SuggestionInput(connection="tracker"), PRINCIPAL)
-    assert draft.state == "draft"
-    assert len(draft.entities) >= 50
-    assert all(entity.fields for entity in draft.entities)
-    rendered = draft.model_dump_json()
-    assert "ghat_repositories" not in rendered
-
-    for entity in draft.entities:
-        await semantics.review(
-            ReviewInput(
-                connection="tracker",
-                version=draft.version,
-                entity=entity.name,
-                decision="approve",
-            ),
-            PRINCIPAL,
-        )
-    active = await semantics.activate(
-        ActivateInput(connection="tracker", version=draft.version), PRINCIPAL
-    )
-    assert active.state == "active"
-    # ``describe`` is not here: it answers a catalog version *published* to the
-    # read-only discovery (through the injected catalog provider), not this
-    # stored draft/review catalog the legacy query path still links against.

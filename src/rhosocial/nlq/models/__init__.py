@@ -37,10 +37,6 @@ from .records import (
     AsyncNlqQueryRecord,
     AsyncNlqResultRecord,
     AsyncNlqSchemaMigrationRecord,
-    AsyncNlqSemanticEntityRecord,
-    AsyncNlqSemanticFieldRecord,
-    AsyncNlqSemanticRelationRecord,
-    AsyncNlqSemanticReviewRecord,
     NlqConnectionRecord,
     NlqExecutionRecord,
     NlqIntrospectionRecord,
@@ -49,10 +45,6 @@ from .records import (
     NlqQueryRecord,
     NlqResultRecord,
     NlqSchemaMigrationRecord,
-    NlqSemanticEntityRecord,
-    NlqSemanticFieldRecord,
-    NlqSemanticRelationRecord,
-    NlqSemanticReviewRecord,
 )
 from .results import (
     AsyncResultRepository,
@@ -61,7 +53,6 @@ from .results import (
     ResultRepository,
     ResultTimes,
 )
-from .semantics import AsyncSemanticStore, SemanticStore
 
 __all__ = [
     "SCHEMA",
@@ -77,13 +68,8 @@ __all__ = [
     "AsyncNlqResultRecord",
     "AsyncNlqSchema",
     "AsyncNlqSchemaMigrationRecord",
-    "AsyncNlqSemanticEntityRecord",
-    "AsyncNlqSemanticFieldRecord",
-    "AsyncNlqSemanticRelationRecord",
-    "AsyncNlqSemanticReviewRecord",
     "AsyncNlqStorageModule",
     "AsyncResultRepository",
-    "AsyncSemanticStore",
     "Index",
     "JobRepository",
     "NlqConnectionRecord",
@@ -99,15 +85,10 @@ __all__ = [
     "NlqResultRecord",
     "NlqSchema",
     "NlqSchemaMigrationRecord",
-    "NlqSemanticEntityRecord",
-    "NlqSemanticFieldRecord",
-    "NlqSemanticRelationRecord",
-    "NlqSemanticReviewRecord",
     "NlqStorageModule",
     "NlqTables",
     "ResultEnvelope",
     "ResultPayload",
     "ResultRepository",
     "ResultTimes",
-    "SemanticStore",
 ]

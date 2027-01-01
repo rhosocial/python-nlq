@@ -10,7 +10,7 @@ from .backends import (
     ConnectionBackendFactory,
     ResolvedConnection,
 )
-from .catalogs import AsyncCatalogService, CatalogProvider
+from .catalogs import AsyncCatalogService, CatalogProvider, SnapshotReader
 from .connections import ConnectionService
 from .connections_async import AsyncConnectionService
 from .job_runner import AsyncJobRunner, JobRunner
@@ -51,8 +51,6 @@ from .semantic_support import (
     SemanticStatements,
     SemanticValues,
 )
-from .semantics import SemanticService
-from .semantics_async import AsyncSemanticService
 from .sources import AsyncSourceProvider, AsyncSourceSession, SourceDescriptor, SourceDirectory
 from .suggestions import (
     SemanticCatalogValidator,
@@ -84,7 +82,6 @@ __all__ = [
     "AsyncQueryService",
     "AsyncResultRetention",
     "AsyncRunStore",
-    "AsyncSemanticService",
     "AsyncSourceProvider",
     "AsyncSourceSession",
     "BackendConfigBuilder",
@@ -125,9 +122,9 @@ __all__ = [
     "SemanticEnricher",
     "SemanticHeuristics",
     "SemanticMapping",
-    "SemanticService",
     "SemanticStatements",
     "SemanticValues",
+    "SnapshotReader",
     "SourceDescriptor",
     "SourceDirectory",
     "SuggestionEngine",

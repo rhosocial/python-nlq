@@ -6,8 +6,9 @@ A :class:`SchemaSnapshot` already names every table and column with a
 normalized kind, so a first semantic draft can be derived without a model:
 one entity per table, one field per column, a humanized label, a value type
 from the column kind and an operator set per type. Everything it produces is a
-*draft* -- review is the only way a row becomes published -- and the mapping it
-writes is the 1:1 physical column the column actually is.
+*draft* -- the data owner publishes it outside this application, and nothing
+here stores or publishes it -- and the mapping it drafts is the 1:1 physical
+column the column actually is.
 
 :class:`SemanticCatalogValidator` is the second half of the same promise: a
 catalog is only publishable while every mapped column still exists in the

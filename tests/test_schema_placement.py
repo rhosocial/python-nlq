@@ -181,6 +181,30 @@ def test_every_step_names_itself_and_its_columns() -> None:
         for table, column in migration.add_columns:
             assert table in known, f"{migration.version}: {table}"
             assert (table, column) in NlqDDL.ADD_COLUMN, f"{migration.version}: {table}.{column}"
+        for table in migration.drop_tables:
+            assert table in NlqDDL.DROP, f"{migration.version}: {table}"
+            assert table not in known, f"{migration.version}: retired table still provisioned"
+
+
+def test_migration_ten_drops_the_retired_catalog_tables() -> None:
+    """The catalog moved outside this application, so step 10 drops its tables."""
+    dialect = postgres_dialect()
+    step = next(migration for migration in NlqMigrations.MIGRATIONS if migration.version == 10)
+    assert step.drop_tables == (
+        "nlq_semantic_entities",
+        "nlq_semantic_fields",
+        "nlq_semantic_relations",
+        "nlq_semantic_reviews",
+    )
+    rendered = [
+        NlqDDL.drop_named_statement(dialect, table).to_sql()[0] for table in step.drop_tables
+    ]
+    assert rendered == [
+        'DROP TABLE IF EXISTS "nlq"."nlq_semantic_entities"',
+        'DROP TABLE IF EXISTS "nlq"."nlq_semantic_fields"',
+        'DROP TABLE IF EXISTS "nlq"."nlq_semantic_relations"',
+        'DROP TABLE IF EXISTS "nlq"."nlq_semantic_reviews"',
+    ]
 
 
 def test_exactly_one_step_states_the_placement_and_it_gates_the_run() -> None:
@@ -199,12 +223,15 @@ def test_every_step_renders_cleanly() -> None:
     for migration in NlqMigrations.MIGRATIONS:
         for table, column in migration.add_columns:
             NlqDDL.add_column_statement(dialect, table, column).to_sql()
+        for table in migration.drop_tables:
+            NlqDDL.drop_named_statement(dialect, table).to_sql()
 
 
 @pytest.mark.parametrize("migration", NlqMigrations.MIGRATIONS, ids=lambda m: f"v{m.version}")
 def test_a_step_is_append_only_data(migration: NlqMigration) -> None:
     assert migration.version > 0
     assert isinstance(migration.add_columns, tuple)
+    assert isinstance(migration.drop_tables, tuple)
 
 
 # ---- the placement check the migrator runs ----------------------------------
