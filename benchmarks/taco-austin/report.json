@@ -1,0 +1,108 @@
+{
+ "cases": 187,
+ "failures": {
+  "function_not_exist": 1,
+  "invalid_input_syntax": 4,
+  "operator_mismatch": 2,
+  "scalar_subquery_multiple_rows": 4
+ },
+ "query_files": 215,
+ "skipped": [
+  {
+   "case_id": "taco-austin-52",
+   "detail": "QueryError: more than one row returned by a subquery used as an expression",
+   "failure_kind": "scalar_subquery_multiple_rows",
+   "file": "generated_nl_query_52.json",
+   "question": "Need to query the total contract amounts paid to minority-owned and women-owned businesses by 'Dongcheng District Finance Bureau' and 'Nanshan District Public Service Center' in the first half of 2024, and calculate the proportion of these amounts to their respective total contract expenditures. The results should include institution names, payment amounts, and payment percentages to ensure data accuracy for compliance review and annual report preparation.",
+   "reason": "gold_sql_failed"
+  },
+  {
+   "case_id": "taco-austin-96",
+   "detail": "DatabaseError: invalid input syntax for type real: \"$0.00\"",
+   "failure_kind": "invalid_input_syntax",
+   "file": "generated_nl_query_96.json",
+   "question": "Investigate and summarize the public procurement contracts awarded to minority-owned businesses by government departments across all districts in the city for the year 2023. Aggregate the data by district and department to show the number of contracts, total contract amounts, and actual payment amounts, with a focus on contracts signed throughout 2023. Compare each department's data with the citywide average to help identify departments with insufficient support or those failing to meet policy requirements.",
+   "reason": "gold_sql_failed"
+  },
+  {
+   "case_id": "taco-austin-113",
+   "detail": "DatabaseError: invalid input syntax for type bigint: \"\"",
+   "failure_kind": "invalid_input_syntax",
+   "file": "generated_nl_query_113.json",
+   "question": "Verify which registered golf courses have not received award support in the first quarter of this year, meaning those whose institutional IDs are either missing or not found in the award recipient list. We need the names and relevant information of such golf courses to identify venues that have not yet been included in the support program.",
+   "reason": "gold_sql_failed"
+  },
+  {
+   "case_id": "taco-austin-155",
+   "detail": "QueryError: more than one row returned by a subquery used as an expression",
+   "failure_kind": "scalar_subquery_multiple_rows",
+   "file": "generated_nl_query_155.json",
+   "question": "Verify the total contract amounts paid by the Municipal Education Bureau and its subordinate units to minority-owned and women-owned businesses in 2023, limited to the full year of 2023. Require exact name matching for the Municipal Education Bureau or its subordinate units to exclude data confusion caused by fuzzy matching. Calculate the total payments to certified HUB (Historically Underutilized Business) suppliers. Results should include institution name, supplier name, contract amount, and payment date to accurately reflect each sub-unit's financial support for disadvantaged business enterprises.",
+   "reason": "gold_sql_failed"
+  },
+  {
+   "case_id": "taco-austin-177",
+   "detail": "QueryError: more than one row returned by a subquery used as an expression",
+   "failure_kind": "scalar_subquery_multiple_rows",
+   "file": "generated_nl_query_177.json",
+   "question": "I would like to understand the total contract amounts paid by the Municipal Education Bureau, Municipal Transportation Bureau, and Municipal Health Commission to certified minority-owned businesses between July 2023 and June 2024, summarized by department for comparison of each agency's support for minority enterprises. The data should be accurate and complete for use in preparing the annual government procurement diversity support report and policy evaluation.",
+   "reason": "gold_sql_failed"
+  },
+  {
+   "case_id": "taco-austin-199",
+   "detail": "DatabaseError: invalid input syntax for type real: \"$0.00\"",
+   "failure_kind": "invalid_input_syntax",
+   "file": "generated_nl_query_199.json",
+   "question": "Investigate and summarize the public procurement contracts awarded to minority-owned businesses by government departments across all districts in 2023. Aggregate the data by district and department to show contract counts, contract amounts, and actual payment amounts, specifically filtering for contracts signed during the entire year of 2023. Compare each department's data against the citywide average to help identify departments with insufficient support or those failing to meet policy requirements.",
+   "reason": "gold_sql_failed"
+  },
+  {
+   "case_id": "taco-austin-216",
+   "detail": "DatabaseError: invalid input syntax for type bigint: \"\"",
+   "failure_kind": "invalid_input_syntax",
+   "file": "generated_nl_query_216.json",
+   "question": "It was found in the 2024 contract award summary that some golf courses have empty agency numbers. We now need to verify the contract award status of all golf courses in the Austin area, excluding records with missing agency numbers, and query a complete and compliant list of golf course names to ensure the accuracy of subsequent contract reviews and vendor screening.",
+   "reason": "gold_sql_failed"
+  },
+  {
+   "case_id": "taco-austin-280",
+   "detail": "QueryError: more than one row returned by a subquery used as an expression",
+   "failure_kind": "scalar_subquery_multiple_rows",
+   "file": "generated_nl_query_280.json",
+   "question": "To understand the total contract amounts paid by the Municipal Education Bureau, Municipal Transportation Bureau, and Municipal Health Commission to certified minority-owned businesses between July 2023 and June 2024, categorized by department for comparison of support levels across agencies. This data will ensure accuracy and completeness for compiling the annual government procurement diversity support report and policy evaluation.",
+   "reason": "gold_sql_failed"
+  },
+  {
+   "case_id": "taco-austin-298",
+   "detail": "QueryError: function avg(text) does not exist",
+   "failure_kind": "function_not_exist",
+   "file": "generated_nl_query_298.json",
+   "question": "Investigate the awarding of government procurement contracts in our city over the past year, specifically filtering out organizations that won bids three or more times between June 2023 and June 2024. Count the number of contracts and total amount awarded to each organization, and identify their affiliated government departments or agencies to analyze potential concentration in contract awards.",
+   "reason": "gold_sql_failed"
+  },
+  {
+   "case_id": "taco-austin-305",
+   "detail": "QueryError: operator does not exist: text = bigint",
+   "failure_kind": "operator_mismatch",
+   "file": "generated_nl_query_305.json",
+   "question": "Recently, we've received customer feedback that when planning trips to Austin and wanting to experience golf, they found incomplete contact numbers for golf courses on our platform, causing inconvenience. Could you help provide a detailed list of all golf courses in the Austin area, including names, addresses, and complete valid contact numbers, excluding those without phone numbers or with incomplete information, to ensure the data is accurate and up-to-date? This will help us update our platform content and improve customer service efficiency.",
+   "reason": "gold_sql_failed"
+  },
+  {
+   "case_id": "taco-austin-318",
+   "detail": "QueryError: operator does not exist: text = bigint",
+   "failure_kind": "operator_mismatch",
+   "file": "generated_nl_query_318.json",
+   "question": "There is currently a lack of a complete and accurate contact list for golf courses in and around Austin, particularly hoping to include those within Austin city limits as well as courses outside the city that have official websites with good service ratings. Please provide the names, accurate contact numbers, and official website links of these courses, ensuring the information is up-to-date and facilitates direct contact, to support our efforts in recommending and booking premium golf experiences for high-end clients.",
+   "reason": "gold_sql_failed"
+  }
+ ],
+ "skipped_by_reason": {
+  "gold_sql_failed": 11
+ },
+ "stored_results_consistent": 48,
+ "stored_results_divergent": [],
+ "stored_results_present": 67,
+ "stored_results_truncated": 19,
+ "with_question": 198
+}

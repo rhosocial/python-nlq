@@ -1,0 +1,6446 @@
+{
+ "catalog": {
+  "connection_id": 0,
+  "entities": [
+   {
+    "description": "Golf courses with contact details and locations.",
+    "fields": [
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "contains",
+       "starts_with",
+       "ends_with",
+       "in",
+       "not_in",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Name",
+      "name": "name",
+      "physical": {
+       "column": "name",
+       "table": "golf_courses_in_austin"
+      },
+      "unit": "",
+      "value_type": "text"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "contains",
+       "starts_with",
+       "ends_with",
+       "in",
+       "not_in",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Website",
+      "name": "website",
+      "physical": {
+       "column": "website",
+       "table": "golf_courses_in_austin"
+      },
+      "unit": "",
+      "value_type": "text"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "contains",
+       "starts_with",
+       "ends_with",
+       "in",
+       "not_in",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Phone",
+      "name": "phone",
+      "physical": {
+       "column": "phone",
+       "table": "golf_courses_in_austin"
+      },
+      "unit": "",
+      "value_type": "text"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "contains",
+       "starts_with",
+       "ends_with",
+       "in",
+       "not_in",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Book Tee Time",
+      "name": "book_tee_time",
+      "physical": {
+       "column": "book tee time",
+       "table": "golf_courses_in_austin"
+      },
+      "unit": "",
+      "value_type": "text"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "contains",
+       "starts_with",
+       "ends_with",
+       "in",
+       "not_in",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "View Scorecard",
+      "name": "view_scorecard",
+      "physical": {
+       "column": "view scorecard",
+       "table": "golf_courses_in_austin"
+      },
+      "unit": "",
+      "value_type": "text"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "contains",
+       "starts_with",
+       "ends_with",
+       "in",
+       "not_in",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Location",
+      "name": "location",
+      "physical": {
+       "column": "location",
+       "table": "golf_courses_in_austin"
+      },
+      "unit": "",
+      "value_type": "text"
+     }
+    ],
+    "label": "Golf courses in Austin",
+    "name": "golf_courses",
+    "relations": [
+     {
+      "cardinality": "many_to_many",
+      "from_entity": "golf_courses",
+      "from_fields": [
+       "name"
+      ],
+      "name": "transportation_markings_by_name_subtype",
+      "to_entity": "transportation_markings",
+      "to_fields": [
+       "subtype"
+      ]
+     }
+    ]
+   },
+   {
+    "description": "2024 post-award contract summary by agency.",
+    "fields": [
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Agency Number",
+      "name": "agency_number",
+      "physical": {
+       "column": "agency number",
+       "table": "_2024_srwdbtssbf_post_award_summary"
+      },
+      "unit": "",
+      "value_type": "integer"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "contains",
+       "starts_with",
+       "ends_with",
+       "in",
+       "not_in",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Agency Name",
+      "name": "agency_name",
+      "physical": {
+       "column": "agency name",
+       "table": "_2024_srwdbtssbf_post_award_summary"
+      },
+      "unit": "",
+      "value_type": "text"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "contains",
+       "starts_with",
+       "ends_with",
+       "in",
+       "not_in",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Tentative Award Amount",
+      "name": "tentative_award_amount",
+      "physical": {
+       "column": "tentative award amount",
+       "table": "_2024_srwdbtssbf_post_award_summary"
+      },
+      "unit": "",
+      "value_type": "text"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "contains",
+       "starts_with",
+       "ends_with",
+       "in",
+       "not_in",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Total Dollars Paid To Hubs",
+      "name": "total_dollars_paid_to_hubs",
+      "physical": {
+       "column": "total dollars paid to hubs",
+       "table": "_2024_srwdbtssbf_post_award_summary"
+      },
+      "unit": "",
+      "value_type": "text"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "contains",
+       "starts_with",
+       "ends_with",
+       "in",
+       "not_in",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Total Dollars Paid To Non Hubs",
+      "name": "total_dollars_paid_to_non_hubs",
+      "physical": {
+       "column": "total dollars paid to non-hubs",
+       "table": "_2024_srwdbtssbf_post_award_summary"
+      },
+      "unit": "",
+      "value_type": "text"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "contains",
+       "starts_with",
+       "ends_with",
+       "in",
+       "not_in",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Total Dollars Paid To Hub And Non Hub",
+      "name": "total_dollars_paid_to_hub_and_non_hub",
+      "physical": {
+       "column": "total dollars paid to hub and non-hub",
+       "table": "_2024_srwdbtssbf_post_award_summary"
+      },
+      "unit": "",
+      "value_type": "text"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "contains",
+       "starts_with",
+       "ends_with",
+       "in",
+       "not_in",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Total Number Of Contracts Awarded To Hubs",
+      "name": "total_number_of_contracts_awarded_to_hubs",
+      "physical": {
+       "column": "total number of contracts awarded to hubs",
+       "table": "_2024_srwdbtssbf_post_award_summary"
+      },
+      "unit": "",
+      "value_type": "text"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "contains",
+       "starts_with",
+       "ends_with",
+       "in",
+       "not_in",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Total Number Of Contracts Awarded To Non Hubs",
+      "name": "total_number_of_contracts_awarded_to_non_hubs",
+      "physical": {
+       "column": "total number of contracts awarded to non-hubs",
+       "table": "_2024_srwdbtssbf_post_award_summary"
+      },
+      "unit": "",
+      "value_type": "text"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "contains",
+       "starts_with",
+       "ends_with",
+       "in",
+       "not_in",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Total Number Of Contracts Awarded To Hubs And Non Hubs",
+      "name": "total_number_of_contracts_awarded_to_hubs_and_non_hubs",
+      "physical": {
+       "column": "total number of contracts awarded to hubs and non-hubs",
+       "table": "_2024_srwdbtssbf_post_award_summary"
+      },
+      "unit": "",
+      "value_type": "text"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "contains",
+       "starts_with",
+       "ends_with",
+       "in",
+       "not_in",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Approx Dollar Value Of Solicitations No Bids Received Not Awar",
+      "name": "approx_dollar_value_of_solicitations_no_bids_received_not_awar",
+      "physical": {
+       "column": "approx. dollar value of solicitations no bids received/not awar",
+       "table": "_2024_srwdbtssbf_post_award_summary"
+      },
+      "unit": "",
+      "value_type": "text"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "contains",
+       "starts_with",
+       "ends_with",
+       "in",
+       "not_in",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Number Of Solicitations No Bids Received Awarded",
+      "name": "number_of_solicitations_no_bids_received_awarded",
+      "physical": {
+       "column": "number of solicitations no bids received/awarded",
+       "table": "_2024_srwdbtssbf_post_award_summary"
+      },
+      "unit": "",
+      "value_type": "text"
+     }
+    ],
+    "label": "Post-award summary 2024",
+    "name": "post_award_summary",
+    "relations": [
+     {
+      "cardinality": "many_to_many",
+      "from_entity": "post_award_summary",
+      "from_fields": [
+       "agency_number"
+      ],
+      "name": "fatalities_serious_injuries_by_agency_number_record_id",
+      "to_entity": "fatalities_serious_injuries",
+      "to_fields": [
+       "record_id"
+      ]
+     },
+     {
+      "cardinality": "many_to_many",
+      "from_entity": "post_award_summary",
+      "from_fields": [
+       "agency_name"
+      ],
+      "name": "summer_meal_reimbursement_2023_by_agency_name_reporttype",
+      "to_entity": "summer_meal_reimbursement_2023",
+      "to_fields": [
+       "reporttype"
+      ]
+     },
+     {
+      "cardinality": "many_to_many",
+      "from_entity": "post_award_summary",
+      "from_fields": [
+       "agency_name"
+      ],
+      "name": "transportation_markings_by_agency_name_school_name",
+      "to_entity": "transportation_markings",
+      "to_fields": [
+       "school_name"
+      ]
+     },
+     {
+      "cardinality": "many_to_many",
+      "from_entity": "post_award_summary",
+      "from_fields": [
+       "agency_name"
+      ],
+      "name": "transportation_markings_by_agency_name_subtype",
+      "to_entity": "transportation_markings",
+      "to_fields": [
+       "subtype"
+      ]
+     }
+    ]
+   },
+   {
+    "description": "Short-line road marking assets with school and subtype.",
+    "fields": [
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "contains",
+       "starts_with",
+       "ends_with",
+       "in",
+       "not_in",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "The Geom",
+      "name": "the_geom",
+      "physical": {
+       "column": "the_geom",
+       "table": "transportationmarkings_short_line"
+      },
+      "unit": "",
+      "value_type": "text"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Objectid",
+      "name": "objectid",
+      "physical": {
+       "column": "objectid",
+       "table": "transportationmarkings_short_line"
+      },
+      "unit": "",
+      "value_type": "integer"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Intersection Id",
+      "name": "intersection_id",
+      "physical": {
+       "column": "intersection_id",
+       "table": "transportationmarkings_short_line"
+      },
+      "unit": "",
+      "value_type": "decimal"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Segment Id",
+      "name": "segment_id",
+      "physical": {
+       "column": "segment_id",
+       "table": "transportationmarkings_short_line"
+      },
+      "unit": "",
+      "value_type": "decimal"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "contains",
+       "starts_with",
+       "ends_with",
+       "in",
+       "not_in",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Description",
+      "name": "description",
+      "physical": {
+       "column": "description",
+       "table": "transportationmarkings_short_line"
+      },
+      "unit": "",
+      "value_type": "text"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "contains",
+       "starts_with",
+       "ends_with",
+       "in",
+       "not_in",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Comments",
+      "name": "comments",
+      "physical": {
+       "column": "comments",
+       "table": "transportationmarkings_short_line"
+      },
+      "unit": "",
+      "value_type": "text"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "contains",
+       "starts_with",
+       "ends_with",
+       "in",
+       "not_in",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Short Line Type",
+      "name": "short_line_type",
+      "physical": {
+       "column": "short_line_type",
+       "table": "transportationmarkings_short_line"
+      },
+      "unit": "",
+      "value_type": "text"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "contains",
+       "starts_with",
+       "ends_with",
+       "in",
+       "not_in",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Subtype",
+      "name": "subtype",
+      "physical": {
+       "column": "subtype",
+       "table": "transportationmarkings_short_line"
+      },
+      "unit": "",
+      "value_type": "text"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "contains",
+       "starts_with",
+       "ends_with",
+       "in",
+       "not_in",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Marking Text Note",
+      "name": "marking_text_note",
+      "physical": {
+       "column": "marking_text_note",
+       "table": "transportationmarkings_short_line"
+      },
+      "unit": "",
+      "value_type": "text"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Cbd",
+      "name": "cbd",
+      "physical": {
+       "column": "cbd",
+       "table": "transportationmarkings_short_line"
+      },
+      "unit": "",
+      "value_type": "boolean"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Signal Intersection",
+      "name": "signal_intersection",
+      "physical": {
+       "column": "signal_intersection",
+       "table": "transportationmarkings_short_line"
+      },
+      "unit": "",
+      "value_type": "boolean"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Other Area",
+      "name": "other_area",
+      "physical": {
+       "column": "other_area",
+       "table": "transportationmarkings_short_line"
+      },
+      "unit": "",
+      "value_type": "boolean"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "School",
+      "name": "school",
+      "physical": {
+       "column": "school",
+       "table": "transportationmarkings_short_line"
+      },
+      "unit": "",
+      "value_type": "boolean"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "School Zone Id",
+      "name": "school_zone_id",
+      "physical": {
+       "column": "school_zone_id",
+       "table": "transportationmarkings_short_line"
+      },
+      "unit": "",
+      "value_type": "decimal"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "contains",
+       "starts_with",
+       "ends_with",
+       "in",
+       "not_in",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "School Name",
+      "name": "school_name",
+      "physical": {
+       "column": "school_name",
+       "table": "transportationmarkings_short_line"
+      },
+      "unit": "",
+      "value_type": "text"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "contains",
+       "starts_with",
+       "ends_with",
+       "in",
+       "not_in",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "School Desc",
+      "name": "school_desc",
+      "physical": {
+       "column": "school_desc",
+       "table": "transportationmarkings_short_line"
+      },
+      "unit": "",
+      "value_type": "text"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "contains",
+       "starts_with",
+       "ends_with",
+       "in",
+       "not_in",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Alternate Id",
+      "name": "alternate_id",
+      "physical": {
+       "column": "alternate_id",
+       "table": "transportationmarkings_short_line"
+      },
+      "unit": "",
+      "value_type": "text"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "contains",
+       "starts_with",
+       "ends_with",
+       "in",
+       "not_in",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Location Status",
+      "name": "location_status",
+      "physical": {
+       "column": "location_status",
+       "table": "transportationmarkings_short_line"
+      },
+      "unit": "",
+      "value_type": "text"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "contains",
+       "starts_with",
+       "ends_with",
+       "in",
+       "not_in",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Material",
+      "name": "material",
+      "physical": {
+       "column": "material",
+       "table": "transportationmarkings_short_line"
+      },
+      "unit": "",
+      "value_type": "text"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "contains",
+       "starts_with",
+       "ends_with",
+       "in",
+       "not_in",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Color",
+      "name": "color",
+      "physical": {
+       "column": "color",
+       "table": "transportationmarkings_short_line"
+      },
+      "unit": "",
+      "value_type": "text"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "contains",
+       "starts_with",
+       "ends_with",
+       "in",
+       "not_in",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Direction",
+      "name": "direction",
+      "physical": {
+       "column": "direction",
+       "table": "transportationmarkings_short_line"
+      },
+      "unit": "",
+      "value_type": "text"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "contains",
+       "starts_with",
+       "ends_with",
+       "in",
+       "not_in",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Asset Condition",
+      "name": "asset_condition",
+      "physical": {
+       "column": "asset_condition",
+       "table": "transportationmarkings_short_line"
+      },
+      "unit": "",
+      "value_type": "text"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "contains",
+       "starts_with",
+       "ends_with",
+       "in",
+       "not_in",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Crew Assigned",
+      "name": "crew_assigned",
+      "physical": {
+       "column": "crew_assigned",
+       "table": "transportationmarkings_short_line"
+      },
+      "unit": "",
+      "value_type": "text"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "contains",
+       "starts_with",
+       "ends_with",
+       "in",
+       "not_in",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Created By",
+      "name": "created_by",
+      "physical": {
+       "column": "created_by",
+       "table": "transportationmarkings_short_line"
+      },
+      "unit": "",
+      "value_type": "text"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Created Date",
+      "name": "created_date",
+      "physical": {
+       "column": "created_date",
+       "table": "transportationmarkings_short_line"
+      },
+      "unit": "",
+      "value_type": "timestamp"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "contains",
+       "starts_with",
+       "ends_with",
+       "in",
+       "not_in",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Modified By",
+      "name": "modified_by",
+      "physical": {
+       "column": "modified_by",
+       "table": "transportationmarkings_short_line"
+      },
+      "unit": "",
+      "value_type": "text"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Modified Date",
+      "name": "modified_date",
+      "physical": {
+       "column": "modified_date",
+       "table": "transportationmarkings_short_line"
+      },
+      "unit": "",
+      "value_type": "timestamp"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Markings Short Line Id",
+      "name": "markings_short_line_id",
+      "physical": {
+       "column": "markings_short_line_id",
+       "table": "transportationmarkings_short_line"
+      },
+      "unit": "",
+      "value_type": "decimal"
+     },
+     {
+      "aggregation": "avg",
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "measure",
+      "label": "Shape Length",
+      "name": "shape_length",
+      "physical": {
+       "column": "shape__length",
+       "table": "transportationmarkings_short_line"
+      },
+      "unit": "",
+      "value_type": "decimal"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "contains",
+       "starts_with",
+       "ends_with",
+       "in",
+       "not_in",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Marking Size",
+      "name": "marking_size",
+      "physical": {
+       "column": "marking_size",
+       "table": "transportationmarkings_short_line"
+      },
+      "unit": "",
+      "value_type": "text"
+     },
+     {
+      "aggregation": "sum",
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "measure",
+      "label": "Number Of Assets",
+      "name": "number_of_assets",
+      "physical": {
+       "column": "number_of_assets",
+       "table": "transportationmarkings_short_line"
+      },
+      "unit": "",
+      "value_type": "decimal"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "contains",
+       "starts_with",
+       "ends_with",
+       "in",
+       "not_in",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Globalid",
+      "name": "globalid",
+      "physical": {
+       "column": "globalid",
+       "table": "transportationmarkings_short_line"
+      },
+      "unit": "",
+      "value_type": "text"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Last Work Date",
+      "name": "last_work_date",
+      "physical": {
+       "column": "last_work_date",
+       "table": "transportationmarkings_short_line"
+      },
+      "unit": "",
+      "value_type": "timestamp"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Hin",
+      "name": "hin",
+      "physical": {
+       "column": "hin",
+       "table": "transportationmarkings_short_line"
+      },
+      "unit": "",
+      "value_type": "boolean"
+     }
+    ],
+    "label": "Transportation markings short line",
+    "name": "transportation_markings",
+    "relations": [
+     {
+      "cardinality": "many_to_many",
+      "from_entity": "transportation_markings",
+      "from_fields": [
+       "subtype"
+      ],
+      "name": "golf_courses_by_subtype_name",
+      "to_entity": "golf_courses",
+      "to_fields": [
+       "name"
+      ]
+     },
+     {
+      "cardinality": "many_to_many",
+      "from_entity": "transportation_markings",
+      "from_fields": [
+       "school_name"
+      ],
+      "name": "post_award_summary_by_school_name_agency_name",
+      "to_entity": "post_award_summary",
+      "to_fields": [
+       "agency_name"
+      ]
+     },
+     {
+      "cardinality": "many_to_many",
+      "from_entity": "transportation_markings",
+      "from_fields": [
+       "subtype"
+      ],
+      "name": "post_award_summary_by_subtype_agency_name",
+      "to_entity": "post_award_summary",
+      "to_fields": [
+       "agency_name"
+      ]
+     },
+     {
+      "cardinality": "many_to_many",
+      "from_entity": "transportation_markings",
+      "from_fields": [
+       "school_name"
+      ],
+      "name": "summer_meal_reimbursement_2023_by_school_name_reporttype",
+      "to_entity": "summer_meal_reimbursement_2023",
+      "to_fields": [
+       "reporttype"
+      ]
+     }
+    ]
+   },
+   {
+    "description": "Summer food service program meal reimbursement claims for 2023.",
+    "fields": [
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "contains",
+       "starts_with",
+       "ends_with",
+       "in",
+       "not_in",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Odprecid",
+      "name": "odprecid",
+      "physical": {
+       "column": "odprecid",
+       "table": "summer_meal_programs__summer_food_service_program_sfsp__meal-12"
+      },
+      "unit": "",
+      "value_type": "text"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "contains",
+       "starts_with",
+       "ends_with",
+       "in",
+       "not_in",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Programyear",
+      "name": "programyear",
+      "physical": {
+       "column": "programyear",
+       "table": "summer_meal_programs__summer_food_service_program_sfsp__meal-12"
+      },
+      "unit": "",
+      "value_type": "text"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "contains",
+       "starts_with",
+       "ends_with",
+       "in",
+       "not_in",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Reporttype",
+      "name": "reporttype",
+      "physical": {
+       "column": "reporttype",
+       "table": "summer_meal_programs__summer_food_service_program_sfsp__meal-12"
+      },
+      "unit": "",
+      "value_type": "text"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Ceid",
+      "name": "ceid",
+      "physical": {
+       "column": "ceid",
+       "table": "summer_meal_programs__summer_food_service_program_sfsp__meal-12"
+      },
+      "unit": "",
+      "value_type": "integer"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "contains",
+       "starts_with",
+       "ends_with",
+       "in",
+       "not_in",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Cename",
+      "name": "cename",
+      "physical": {
+       "column": "cename",
+       "table": "summer_meal_programs__summer_food_service_program_sfsp__meal-12"
+      },
+      "unit": "",
+      "value_type": "text"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "contains",
+       "starts_with",
+       "ends_with",
+       "in",
+       "not_in",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Typeofagency",
+      "name": "typeofagency",
+      "physical": {
+       "column": "typeofagency",
+       "table": "summer_meal_programs__summer_food_service_program_sfsp__meal-12"
+      },
+      "unit": "",
+      "value_type": "text"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "contains",
+       "starts_with",
+       "ends_with",
+       "in",
+       "not_in",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Typeoforg",
+      "name": "typeoforg",
+      "physical": {
+       "column": "typeoforg",
+       "table": "summer_meal_programs__summer_food_service_program_sfsp__meal-12"
+      },
+      "unit": "",
+      "value_type": "text"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Esc",
+      "name": "esc",
+      "physical": {
+       "column": "esc",
+       "table": "summer_meal_programs__summer_food_service_program_sfsp__meal-12"
+      },
+      "unit": "",
+      "value_type": "integer"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Tdaregion",
+      "name": "tdaregion",
+      "physical": {
+       "column": "tdaregion",
+       "table": "summer_meal_programs__summer_food_service_program_sfsp__meal-12"
+      },
+      "unit": "",
+      "value_type": "integer"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "contains",
+       "starts_with",
+       "ends_with",
+       "in",
+       "not_in",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Countydistrictcode",
+      "name": "countydistrictcode",
+      "physical": {
+       "column": "countydistrictcode",
+       "table": "summer_meal_programs__summer_food_service_program_sfsp__meal-12"
+      },
+      "unit": "",
+      "value_type": "text"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "contains",
+       "starts_with",
+       "ends_with",
+       "in",
+       "not_in",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Cecounty",
+      "name": "cecounty",
+      "physical": {
+       "column": "cecounty",
+       "table": "summer_meal_programs__summer_food_service_program_sfsp__meal-12"
+      },
+      "unit": "",
+      "value_type": "text"
+     },
+     {
+      "aggregation": "sum",
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "measure",
+      "label": "Sitecount",
+      "name": "sitecount",
+      "physical": {
+       "column": "sitecount",
+       "table": "summer_meal_programs__summer_food_service_program_sfsp__meal-12"
+      },
+      "unit": "",
+      "value_type": "decimal"
+     },
+     {
+      "aggregation": "sum",
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "measure",
+      "label": "Covidmealsitecount",
+      "name": "covidmealsitecount",
+      "physical": {
+       "column": "covidmealsitecount",
+       "table": "summer_meal_programs__summer_food_service_program_sfsp__meal-12"
+      },
+      "unit": "",
+      "value_type": "decimal"
+     },
+     {
+      "aggregation": "sum",
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "measure",
+      "label": "Regularmealsitecount",
+      "name": "regularmealsitecount",
+      "physical": {
+       "column": "regularmealsitecount",
+       "table": "summer_meal_programs__summer_food_service_program_sfsp__meal-12"
+      },
+      "unit": "",
+      "value_type": "decimal"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Claimdate",
+      "name": "claimdate",
+      "physical": {
+       "column": "claimdate",
+       "table": "summer_meal_programs__summer_food_service_program_sfsp__meal-12"
+      },
+      "unit": "",
+      "value_type": "timestamp"
+     },
+     {
+      "aggregation": "sum",
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "measure",
+      "label": "Breakfastmealsreimbursed",
+      "name": "breakfastmealsreimbursed",
+      "physical": {
+       "column": "breakfastmealsreimbursed",
+       "table": "summer_meal_programs__summer_food_service_program_sfsp__meal-12"
+      },
+      "unit": "",
+      "value_type": "integer"
+     },
+     {
+      "aggregation": "sum",
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "measure",
+      "label": "Amsnackmealsreimbursed",
+      "name": "amsnackmealsreimbursed",
+      "physical": {
+       "column": "amsnackmealsreimbursed",
+       "table": "summer_meal_programs__summer_food_service_program_sfsp__meal-12"
+      },
+      "unit": "",
+      "value_type": "integer"
+     },
+     {
+      "aggregation": "sum",
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "measure",
+      "label": "Lunchmealsreimbursed",
+      "name": "lunchmealsreimbursed",
+      "physical": {
+       "column": "lunchmealsreimbursed",
+       "table": "summer_meal_programs__summer_food_service_program_sfsp__meal-12"
+      },
+      "unit": "",
+      "value_type": "integer"
+     },
+     {
+      "aggregation": "sum",
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "measure",
+      "label": "Pmsnackmealsreimbursed",
+      "name": "pmsnackmealsreimbursed",
+      "physical": {
+       "column": "pmsnackmealsreimbursed",
+       "table": "summer_meal_programs__summer_food_service_program_sfsp__meal-12"
+      },
+      "unit": "",
+      "value_type": "integer"
+     },
+     {
+      "aggregation": "sum",
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "measure",
+      "label": "Suppermealsreimbursed",
+      "name": "suppermealsreimbursed",
+      "physical": {
+       "column": "suppermealsreimbursed",
+       "table": "summer_meal_programs__summer_food_service_program_sfsp__meal-12"
+      },
+      "unit": "",
+      "value_type": "integer"
+     },
+     {
+      "aggregation": "sum",
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "measure",
+      "label": "Breakfastreimbursement",
+      "name": "breakfastreimbursement",
+      "physical": {
+       "column": "breakfastreimbursement",
+       "table": "summer_meal_programs__summer_food_service_program_sfsp__meal-12"
+      },
+      "unit": "",
+      "value_type": "decimal"
+     },
+     {
+      "aggregation": "sum",
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "measure",
+      "label": "Amsnackreimbursement",
+      "name": "amsnackreimbursement",
+      "physical": {
+       "column": "amsnackreimbursement",
+       "table": "summer_meal_programs__summer_food_service_program_sfsp__meal-12"
+      },
+      "unit": "",
+      "value_type": "decimal"
+     },
+     {
+      "aggregation": "sum",
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "measure",
+      "label": "Lunchreimbursement",
+      "name": "lunchreimbursement",
+      "physical": {
+       "column": "lunchreimbursement",
+       "table": "summer_meal_programs__summer_food_service_program_sfsp__meal-12"
+      },
+      "unit": "",
+      "value_type": "decimal"
+     },
+     {
+      "aggregation": "sum",
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "measure",
+      "label": "Pmsnackreimbursement",
+      "name": "pmsnackreimbursement",
+      "physical": {
+       "column": "pmsnackreimbursement",
+       "table": "summer_meal_programs__summer_food_service_program_sfsp__meal-12"
+      },
+      "unit": "",
+      "value_type": "decimal"
+     },
+     {
+      "aggregation": "sum",
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "measure",
+      "label": "Supperreimbursement",
+      "name": "supperreimbursement",
+      "physical": {
+       "column": "supperreimbursement",
+       "table": "summer_meal_programs__summer_food_service_program_sfsp__meal-12"
+      },
+      "unit": "",
+      "value_type": "decimal"
+     },
+     {
+      "aggregation": "sum",
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "measure",
+      "label": "Adminreimbursement",
+      "name": "adminreimbursement",
+      "physical": {
+       "column": "adminreimbursement",
+       "table": "summer_meal_programs__summer_food_service_program_sfsp__meal-12"
+      },
+      "unit": "",
+      "value_type": "decimal"
+     },
+     {
+      "aggregation": "sum",
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "measure",
+      "label": "Totalreimbursement",
+      "name": "totalreimbursement",
+      "physical": {
+       "column": "totalreimbursement",
+       "table": "summer_meal_programs__summer_food_service_program_sfsp__meal-12"
+      },
+      "unit": "",
+      "value_type": "decimal"
+     }
+    ],
+    "label": "Summer meal reimbursement 2023",
+    "name": "summer_meal_reimbursement_2023",
+    "relations": [
+     {
+      "cardinality": "many_to_many",
+      "from_entity": "summer_meal_reimbursement_2023",
+      "from_fields": [
+       "reporttype"
+      ],
+      "name": "post_award_summary_by_reporttype_agency_name",
+      "to_entity": "post_award_summary",
+      "to_fields": [
+       "agency_name"
+      ]
+     },
+     {
+      "cardinality": "many_to_many",
+      "from_entity": "summer_meal_reimbursement_2023",
+      "from_fields": [
+       "reporttype"
+      ],
+      "name": "transportation_markings_by_reporttype_school_name",
+      "to_entity": "transportation_markings",
+      "to_fields": [
+       "school_name"
+      ]
+     }
+    ]
+   },
+   {
+    "description": "Yearly counts and percentage differences on the high-injury network.",
+    "fields": [
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Record Id",
+      "name": "record_id",
+      "physical": {
+       "column": "record id",
+       "table": "strategic_measure_number_of_fatalities_and_serious_injuries_on_"
+      },
+      "unit": "",
+      "value_type": "integer"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Year",
+      "name": "year",
+      "physical": {
+       "column": "year",
+       "table": "strategic_measure_number_of_fatalities_and_serious_injuries_on_"
+      },
+      "unit": "",
+      "value_type": "integer"
+     },
+     {
+      "aggregation": "sum",
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "measure",
+      "label": "Crash Count",
+      "name": "crash_count",
+      "physical": {
+       "column": "crash count",
+       "table": "strategic_measure_number_of_fatalities_and_serious_injuries_on_"
+      },
+      "unit": "",
+      "value_type": "integer"
+     },
+     {
+      "aggregation": "avg",
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "measure",
+      "label": "Percent Crash Difference",
+      "name": "percent_crash_difference",
+      "physical": {
+       "column": "percent crash difference",
+       "table": "strategic_measure_number_of_fatalities_and_serious_injuries_on_"
+      },
+      "unit": "",
+      "value_type": "decimal"
+     },
+     {
+      "aggregation": "sum",
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "measure",
+      "label": "Count Of Persons Killed",
+      "name": "count_of_persons_killed",
+      "physical": {
+       "column": "count of persons killed",
+       "table": "strategic_measure_number_of_fatalities_and_serious_injuries_on_"
+      },
+      "unit": "",
+      "value_type": "integer"
+     },
+     {
+      "aggregation": "avg",
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "measure",
+      "label": "Percent Persons Killed Difference",
+      "name": "percent_persons_killed_difference",
+      "physical": {
+       "column": "percent persons killed difference",
+       "table": "strategic_measure_number_of_fatalities_and_serious_injuries_on_"
+      },
+      "unit": "",
+      "value_type": "decimal"
+     },
+     {
+      "aggregation": "sum",
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "measure",
+      "label": "Count Of Persons Suspected Serious Injury Crash",
+      "name": "count_of_persons_suspected_serious_injury_crash",
+      "physical": {
+       "column": "count of persons suspected serious injury crash",
+       "table": "strategic_measure_number_of_fatalities_and_serious_injuries_on_"
+      },
+      "unit": "",
+      "value_type": "integer"
+     },
+     {
+      "aggregation": "avg",
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "measure",
+      "label": "Percent Persons Suspected Serious Injury Difference",
+      "name": "percent_persons_suspected_serious_injury_difference",
+      "physical": {
+       "column": "percent persons suspected serious injury difference",
+       "table": "strategic_measure_number_of_fatalities_and_serious_injuries_on_"
+      },
+      "unit": "",
+      "value_type": "decimal"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Crash Year Date",
+      "name": "crash_year_date",
+      "physical": {
+       "column": "crash year date",
+       "table": "strategic_measure_number_of_fatalities_and_serious_injuries_on_"
+      },
+      "unit": "",
+      "value_type": "timestamp"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Date Updated",
+      "name": "date_updated",
+      "physical": {
+       "column": "date updated",
+       "table": "strategic_measure_number_of_fatalities_and_serious_injuries_on_"
+      },
+      "unit": "",
+      "value_type": "timestamp"
+     },
+     {
+      "aggregation": "sum",
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "measure",
+      "label": "Count Of Persons Killed Or Suspected Serious Injury",
+      "name": "count_of_persons_killed_or_suspected_serious_injury",
+      "physical": {
+       "column": "count of persons killed or suspected serious injury",
+       "table": "strategic_measure_number_of_fatalities_and_serious_injuries_on_"
+      },
+      "unit": "",
+      "value_type": "integer"
+     }
+    ],
+    "label": "Fatalities and serious injuries",
+    "name": "fatalities_serious_injuries",
+    "relations": [
+     {
+      "cardinality": "many_to_many",
+      "from_entity": "fatalities_serious_injuries",
+      "from_fields": [
+       "record_id"
+      ],
+      "name": "post_award_summary_by_record_id_agency_number",
+      "to_entity": "post_award_summary",
+      "to_fields": [
+       "agency_number"
+      ]
+     }
+    ]
+   },
+   {
+    "description": "Parcel, ownership, valuation and land-use records for Austin 2021.",
+    "fields": [
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "contains",
+       "starts_with",
+       "ends_with",
+       "in",
+       "not_in",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "The Geom",
+      "name": "the_geom",
+      "physical": {
+       "column": "the_geom",
+       "table": "land_database_2021"
+      },
+      "unit": "",
+      "value_type": "text"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Objectid",
+      "name": "objectid",
+      "physical": {
+       "column": "objectid",
+       "table": "land_database_2021"
+      },
+      "unit": "",
+      "value_type": "integer"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Land Use",
+      "name": "land_use",
+      "physical": {
+       "column": "land_use",
+       "table": "land_database_2021"
+      },
+      "unit": "",
+      "value_type": "integer"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "General La",
+      "name": "general_la",
+      "physical": {
+       "column": "general_la",
+       "table": "land_database_2021"
+      },
+      "unit": "",
+      "value_type": "integer"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Pid 10",
+      "name": "pid_10",
+      "physical": {
+       "column": "pid_10",
+       "table": "land_database_2021"
+      },
+      "unit": "",
+      "value_type": "decimal"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "contains",
+       "starts_with",
+       "ends_with",
+       "in",
+       "not_in",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Prop Id",
+      "name": "prop_id",
+      "physical": {
+       "column": "prop_id",
+       "table": "land_database_2021"
+      },
+      "unit": "",
+      "value_type": "text"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "contains",
+       "starts_with",
+       "ends_with",
+       "in",
+       "not_in",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Created By",
+      "name": "created_by",
+      "physical": {
+       "column": "created_by",
+       "table": "land_database_2021"
+      },
+      "unit": "",
+      "value_type": "text"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Created Da",
+      "name": "created_da",
+      "physical": {
+       "column": "created_da",
+       "table": "land_database_2021"
+      },
+      "unit": "",
+      "value_type": "timestamp"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "contains",
+       "starts_with",
+       "ends_with",
+       "in",
+       "not_in",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Modified B",
+      "name": "modified_b",
+      "physical": {
+       "column": "modified_b",
+       "table": "land_database_2021"
+      },
+      "unit": "",
+      "value_type": "text"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Modified D",
+      "name": "modified_d",
+      "physical": {
+       "column": "modified_d",
+       "table": "land_database_2021"
+      },
+      "unit": "",
+      "value_type": "timestamp"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Previouslu",
+      "name": "previouslu",
+      "physical": {
+       "column": "previouslu",
+       "table": "land_database_2021"
+      },
+      "unit": "",
+      "value_type": "integer"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Previousge",
+      "name": "previousge",
+      "physical": {
+       "column": "previousge",
+       "table": "land_database_2021"
+      },
+      "unit": "",
+      "value_type": "integer"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "contains",
+       "starts_with",
+       "ends_with",
+       "in",
+       "not_in",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Zoning Zty",
+      "name": "zoning_zty",
+      "physical": {
+       "column": "zoning_zty",
+       "table": "land_database_2021"
+      },
+      "unit": "",
+      "value_type": "text"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Council Di",
+      "name": "council_di",
+      "physical": {
+       "column": "council_di",
+       "table": "land_database_2021"
+      },
+      "unit": "",
+      "value_type": "decimal"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "contains",
+       "starts_with",
+       "ends_with",
+       "in",
+       "not_in",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "I35side",
+      "name": "i35side",
+      "physical": {
+       "column": "i35side",
+       "table": "land_database_2021"
+      },
+      "unit": "",
+      "value_type": "text"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "contains",
+       "starts_with",
+       "ends_with",
+       "in",
+       "not_in",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Basezone",
+      "name": "basezone",
+      "physical": {
+       "column": "basezone",
+       "table": "land_database_2021"
+      },
+      "unit": "",
+      "value_type": "text"
+     },
+     {
+      "aggregation": "avg",
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "measure",
+      "label": "Ilr",
+      "name": "ilr",
+      "physical": {
+       "column": "ilr",
+       "table": "land_database_2021"
+      },
+      "unit": "",
+      "value_type": "decimal"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Constraine",
+      "name": "constraine",
+      "physical": {
+       "column": "constraine",
+       "table": "land_database_2021"
+      },
+      "unit": "",
+      "value_type": "integer"
+     },
+     {
+      "aggregation": "sum",
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "measure",
+      "label": "Sum Imprv",
+      "name": "sum_imprv",
+      "physical": {
+       "column": "sum_imprv_",
+       "table": "land_database_2021"
+      },
+      "unit": "",
+      "value_type": "decimal"
+     },
+     {
+      "aggregation": "avg",
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "measure",
+      "label": "Far",
+      "name": "far",
+      "physical": {
+       "column": "far",
+       "table": "land_database_2021"
+      },
+      "unit": "",
+      "value_type": "decimal"
+     },
+     {
+      "aggregation": "sum",
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "measure",
+      "label": "Employees",
+      "name": "employees",
+      "physical": {
+       "column": "employees",
+       "table": "land_database_2021"
+      },
+      "unit": "",
+      "value_type": "integer"
+     },
+     {
+      "aggregation": "sum",
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "measure",
+      "label": "Units",
+      "name": "units",
+      "physical": {
+       "column": "units",
+       "table": "land_database_2021"
+      },
+      "unit": "",
+      "value_type": "integer"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "contains",
+       "starts_with",
+       "ends_with",
+       "in",
+       "not_in",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Condoid",
+      "name": "condoid",
+      "physical": {
+       "column": "condoid",
+       "table": "land_database_2021"
+      },
+      "unit": "",
+      "value_type": "text"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Prop Id2",
+      "name": "prop_id2",
+      "physical": {
+       "column": "prop_id2",
+       "table": "land_database_2021"
+      },
+      "unit": "",
+      "value_type": "decimal"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Py Owner I",
+      "name": "py_owner_i",
+      "physical": {
+       "column": "py_owner_i",
+       "table": "land_database_2021"
+      },
+      "unit": "",
+      "value_type": "decimal"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "contains",
+       "starts_with",
+       "ends_with",
+       "in",
+       "not_in",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Owner",
+      "name": "owner",
+      "physical": {
+       "column": "owner",
+       "table": "land_database_2021"
+      },
+      "unit": "",
+      "value_type": "text"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "contains",
+       "starts_with",
+       "ends_with",
+       "in",
+       "not_in",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Dba",
+      "name": "dba",
+      "physical": {
+       "column": "dba",
+       "table": "land_database_2021"
+      },
+      "unit": "",
+      "value_type": "text"
+     },
+     {
+      "aggregation": "sum",
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "measure",
+      "label": "Land Hstd",
+      "name": "land_hstd",
+      "physical": {
+       "column": "land_hstd_",
+       "table": "land_database_2021"
+      },
+      "unit": "",
+      "value_type": "decimal"
+     },
+     {
+      "aggregation": "sum",
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "measure",
+      "label": "Land Non H",
+      "name": "land_non_h",
+      "physical": {
+       "column": "land_non_h",
+       "table": "land_database_2021"
+      },
+      "unit": "",
+      "value_type": "decimal"
+     },
+     {
+      "aggregation": "sum",
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "measure",
+      "label": "Imprv Hstd",
+      "name": "imprv_hstd",
+      "physical": {
+       "column": "imprv_hstd",
+       "table": "land_database_2021"
+      },
+      "unit": "",
+      "value_type": "decimal"
+     },
+     {
+      "aggregation": "sum",
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "measure",
+      "label": "Imprv Non",
+      "name": "imprv_non",
+      "physical": {
+       "column": "imprv_non_",
+       "table": "land_database_2021"
+      },
+      "unit": "",
+      "value_type": "decimal"
+     },
+     {
+      "aggregation": "sum",
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "measure",
+      "label": "Appraised",
+      "name": "appraised",
+      "physical": {
+       "column": "appraised_",
+       "table": "land_database_2021"
+      },
+      "unit": "",
+      "value_type": "decimal"
+     },
+     {
+      "aggregation": "sum",
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "measure",
+      "label": "Assessed V",
+      "name": "assessed_v",
+      "physical": {
+       "column": "assessed_v",
+       "table": "land_database_2021"
+      },
+      "unit": "",
+      "value_type": "decimal"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Hs Exempt",
+      "name": "hs_exempt",
+      "physical": {
+       "column": "hs_exempt",
+       "table": "land_database_2021"
+      },
+      "unit": "",
+      "value_type": "boolean"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Ex Exempt",
+      "name": "ex_exempt",
+      "physical": {
+       "column": "ex_exempt",
+       "table": "land_database_2021"
+      },
+      "unit": "",
+      "value_type": "boolean"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "contains",
+       "starts_with",
+       "ends_with",
+       "in",
+       "not_in",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Entities",
+      "name": "entities",
+      "physical": {
+       "column": "entities",
+       "table": "land_database_2021"
+      },
+      "unit": "",
+      "value_type": "text"
+     },
+     {
+      "aggregation": "sum",
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "measure",
+      "label": "Land Acres",
+      "name": "land_acres",
+      "physical": {
+       "column": "land_acres",
+       "table": "land_database_2021"
+      },
+      "unit": "",
+      "value_type": "decimal"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Yr Built",
+      "name": "yr_built",
+      "physical": {
+       "column": "yr_built",
+       "table": "land_database_2021"
+      },
+      "unit": "",
+      "value_type": "decimal"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Depreciati",
+      "name": "depreciati",
+      "physical": {
+       "column": "depreciati",
+       "table": "land_database_2021"
+      },
+      "unit": "",
+      "value_type": "decimal"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "contains",
+       "starts_with",
+       "ends_with",
+       "in",
+       "not_in",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Imprv Type",
+      "name": "imprv_type",
+      "physical": {
+       "column": "imprv_type",
+       "table": "land_database_2021"
+      },
+      "unit": "",
+      "value_type": "text"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Deed Dt",
+      "name": "deed_dt",
+      "physical": {
+       "column": "deed_dt",
+       "table": "land_database_2021"
+      },
+      "unit": "",
+      "value_type": "decimal"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "contains",
+       "starts_with",
+       "ends_with",
+       "in",
+       "not_in",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Legal Desc",
+      "name": "legal_desc",
+      "physical": {
+       "column": "legal_desc",
+       "table": "land_database_2021"
+      },
+      "unit": "",
+      "value_type": "text"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "contains",
+       "starts_with",
+       "ends_with",
+       "in",
+       "not_in",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Situs",
+      "name": "situs",
+      "physical": {
+       "column": "situs",
+       "table": "land_database_2021"
+      },
+      "unit": "",
+      "value_type": "text"
+     },
+     {
+      "aggregation": "sum",
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "measure",
+      "label": "Coa Taxabl",
+      "name": "coa_taxabl",
+      "physical": {
+       "column": "coa_taxabl",
+       "table": "land_database_2021"
+      },
+      "unit": "",
+      "value_type": "decimal"
+     },
+     {
+      "aggregation": "sum",
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "measure",
+      "label": "Travis Tax",
+      "name": "travis_tax",
+      "physical": {
+       "column": "travis_tax",
+       "table": "land_database_2021"
+      },
+      "unit": "",
+      "value_type": "decimal"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Propval Yr",
+      "name": "propval_yr",
+      "physical": {
+       "column": "propval_yr",
+       "table": "land_database_2021"
+      },
+      "unit": "",
+      "value_type": "decimal"
+     },
+     {
+      "aggregation": "sum",
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "measure",
+      "label": "Ag Use Val",
+      "name": "ag_use_val",
+      "physical": {
+       "column": "ag_use_val",
+       "table": "land_database_2021"
+      },
+      "unit": "",
+      "value_type": "decimal"
+     },
+     {
+      "aggregation": "sum",
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "measure",
+      "label": "Ag Market",
+      "name": "ag_market",
+      "physical": {
+       "column": "ag_market",
+       "table": "land_database_2021"
+      },
+      "unit": "",
+      "value_type": "decimal"
+     },
+     {
+      "aggregation": "avg",
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "measure",
+      "label": "Ten Percen",
+      "name": "ten_percen",
+      "physical": {
+       "column": "ten_percen",
+       "table": "land_database_2021"
+      },
+      "unit": "",
+      "value_type": "decimal"
+     },
+     {
+      "aggregation": "sum",
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "measure",
+      "label": "Market Val",
+      "name": "market_val",
+      "physical": {
+       "column": "market_val",
+       "table": "land_database_2021"
+      },
+      "unit": "",
+      "value_type": "decimal"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Ov65 Exemp",
+      "name": "ov65_exemp",
+      "physical": {
+       "column": "ov65_exemp",
+       "table": "land_database_2021"
+      },
+      "unit": "",
+      "value_type": "boolean"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "contains",
+       "starts_with",
+       "ends_with",
+       "in",
+       "not_in",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Block",
+      "name": "block",
+      "physical": {
+       "column": "block",
+       "table": "land_database_2021"
+      },
+      "unit": "",
+      "value_type": "text"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "contains",
+       "starts_with",
+       "ends_with",
+       "in",
+       "not_in",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Tract Or L",
+      "name": "tract_or_l",
+      "physical": {
+       "column": "tract_or_l",
+       "table": "land_database_2021"
+      },
+      "unit": "",
+      "value_type": "text"
+     },
+     {
+      "aggregation": "sum",
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "measure",
+      "label": "Total Imp",
+      "name": "total_imp",
+      "physical": {
+       "column": "total_imp_",
+       "table": "land_database_2021"
+      },
+      "unit": "",
+      "value_type": "decimal"
+     },
+     {
+      "aggregation": "sum",
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "measure",
+      "label": "Total Land",
+      "name": "total_land",
+      "physical": {
+       "column": "total_land",
+       "table": "land_database_2021"
+      },
+      "unit": "",
+      "value_type": "decimal"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "contains",
+       "starts_with",
+       "ends_with",
+       "in",
+       "not_in",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Lu Desc",
+      "name": "lu_desc",
+      "physical": {
+       "column": "lu_desc",
+       "table": "land_database_2021"
+      },
+      "unit": "",
+      "value_type": "text"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "contains",
+       "starts_with",
+       "ends_with",
+       "in",
+       "not_in",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Gen Lu Des",
+      "name": "gen_lu_des",
+      "physical": {
+       "column": "gen_lu_des",
+       "table": "land_database_2021"
+      },
+      "unit": "",
+      "value_type": "text"
+     },
+     {
+      "aggregation": "avg",
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "measure",
+      "label": "Shape Leng",
+      "name": "shape_leng",
+      "physical": {
+       "column": "shape_leng",
+       "table": "land_database_2021"
+      },
+      "unit": "",
+      "value_type": "decimal"
+     },
+     {
+      "aggregation": "avg",
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "measure",
+      "label": "Shape Area",
+      "name": "shape_area",
+      "physical": {
+       "column": "shape_area",
+       "table": "land_database_2021"
+      },
+      "unit": "",
+      "value_type": "decimal"
+     }
+    ],
+    "label": "Land database 2021",
+    "name": "land_database_2021",
+    "relations": [
+     {
+      "cardinality": "many_to_many",
+      "from_entity": "land_database_2021",
+      "from_fields": [
+       "pid_10"
+      ],
+      "name": "summer_meal_count_2020_by_pid_10_siteid",
+      "to_entity": "summer_meal_count_2020",
+      "to_fields": [
+       "siteid"
+      ]
+     }
+    ]
+   },
+   {
+    "description": "Summer meal count information for the 2020 program period.",
+    "fields": [
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "contains",
+       "starts_with",
+       "ends_with",
+       "in",
+       "not_in",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Odprecid",
+      "name": "odprecid",
+      "physical": {
+       "column": "odprecid",
+       "table": "summer_food_service_program_sfsp_and_seamless_summer_option_-5"
+      },
+      "unit": "",
+      "value_type": "text"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "contains",
+       "starts_with",
+       "ends_with",
+       "in",
+       "not_in",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Programyear",
+      "name": "programyear",
+      "physical": {
+       "column": "programyear",
+       "table": "summer_food_service_program_sfsp_and_seamless_summer_option_-5"
+      },
+      "unit": "",
+      "value_type": "text"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "contains",
+       "starts_with",
+       "ends_with",
+       "in",
+       "not_in",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Program",
+      "name": "program",
+      "physical": {
+       "column": "program",
+       "table": "summer_food_service_program_sfsp_and_seamless_summer_option_-5"
+      },
+      "unit": "",
+      "value_type": "text"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Ceid",
+      "name": "ceid",
+      "physical": {
+       "column": "ceid",
+       "table": "summer_food_service_program_sfsp_and_seamless_summer_option_-5"
+      },
+      "unit": "",
+      "value_type": "integer"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "contains",
+       "starts_with",
+       "ends_with",
+       "in",
+       "not_in",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Cename",
+      "name": "cename",
+      "physical": {
+       "column": "cename",
+       "table": "summer_food_service_program_sfsp_and_seamless_summer_option_-5"
+      },
+      "unit": "",
+      "value_type": "text"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "contains",
+       "starts_with",
+       "ends_with",
+       "in",
+       "not_in",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Typeofagency",
+      "name": "typeofagency",
+      "physical": {
+       "column": "typeofagency",
+       "table": "summer_food_service_program_sfsp_and_seamless_summer_option_-5"
+      },
+      "unit": "",
+      "value_type": "text"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "contains",
+       "starts_with",
+       "ends_with",
+       "in",
+       "not_in",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Typeoforg",
+      "name": "typeoforg",
+      "physical": {
+       "column": "typeoforg",
+       "table": "summer_food_service_program_sfsp_and_seamless_summer_option_-5"
+      },
+      "unit": "",
+      "value_type": "text"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Esc",
+      "name": "esc",
+      "physical": {
+       "column": "esc",
+       "table": "summer_food_service_program_sfsp_and_seamless_summer_option_-5"
+      },
+      "unit": "",
+      "value_type": "integer"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Tdaregion",
+      "name": "tdaregion",
+      "physical": {
+       "column": "tdaregion",
+       "table": "summer_food_service_program_sfsp_and_seamless_summer_option_-5"
+      },
+      "unit": "",
+      "value_type": "integer"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Siteid",
+      "name": "siteid",
+      "physical": {
+       "column": "siteid",
+       "table": "summer_food_service_program_sfsp_and_seamless_summer_option_-5"
+      },
+      "unit": "",
+      "value_type": "integer"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "contains",
+       "starts_with",
+       "ends_with",
+       "in",
+       "not_in",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Sitename",
+      "name": "sitename",
+      "physical": {
+       "column": "sitename",
+       "table": "summer_food_service_program_sfsp_and_seamless_summer_option_-5"
+      },
+      "unit": "",
+      "value_type": "text"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Covidmealsite",
+      "name": "covidmealsite",
+      "physical": {
+       "column": "covidmealsite",
+       "table": "summer_food_service_program_sfsp_and_seamless_summer_option_-5"
+      },
+      "unit": "",
+      "value_type": "boolean"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "contains",
+       "starts_with",
+       "ends_with",
+       "in",
+       "not_in",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Countydistrictcode",
+      "name": "countydistrictcode",
+      "physical": {
+       "column": "countydistrictcode",
+       "table": "summer_food_service_program_sfsp_and_seamless_summer_option_-5"
+      },
+      "unit": "",
+      "value_type": "text"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "contains",
+       "starts_with",
+       "ends_with",
+       "in",
+       "not_in",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Cecounty",
+      "name": "cecounty",
+      "physical": {
+       "column": "cecounty",
+       "table": "summer_food_service_program_sfsp_and_seamless_summer_option_-5"
+      },
+      "unit": "",
+      "value_type": "text"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "contains",
+       "starts_with",
+       "ends_with",
+       "in",
+       "not_in",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Sitecounty",
+      "name": "sitecounty",
+      "physical": {
+       "column": "sitecounty",
+       "table": "summer_food_service_program_sfsp_and_seamless_summer_option_-5"
+      },
+      "unit": "",
+      "value_type": "text"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Claimdate",
+      "name": "claimdate",
+      "physical": {
+       "column": "claimdate",
+       "table": "summer_food_service_program_sfsp_and_seamless_summer_option_-5"
+      },
+      "unit": "",
+      "value_type": "timestamp"
+     },
+     {
+      "aggregation": "sum",
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "measure",
+      "label": "Breakfastdays",
+      "name": "breakfastdays",
+      "physical": {
+       "column": "breakfastdays",
+       "table": "summer_food_service_program_sfsp_and_seamless_summer_option_-5"
+      },
+      "unit": "",
+      "value_type": "decimal"
+     },
+     {
+      "aggregation": "sum",
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "measure",
+      "label": "Breakfast",
+      "name": "breakfast",
+      "physical": {
+       "column": "breakfast",
+       "table": "summer_food_service_program_sfsp_and_seamless_summer_option_-5"
+      },
+      "unit": "",
+      "value_type": "decimal"
+     },
+     {
+      "aggregation": "sum",
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "measure",
+      "label": "Secondbreakfast",
+      "name": "secondbreakfast",
+      "physical": {
+       "column": "secondbreakfast",
+       "table": "summer_food_service_program_sfsp_and_seamless_summer_option_-5"
+      },
+      "unit": "",
+      "value_type": "decimal"
+     },
+     {
+      "aggregation": "sum",
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "measure",
+      "label": "Breakfasttotal",
+      "name": "breakfasttotal",
+      "physical": {
+       "column": "breakfasttotal",
+       "table": "summer_food_service_program_sfsp_and_seamless_summer_option_-5"
+      },
+      "unit": "",
+      "value_type": "decimal"
+     },
+     {
+      "aggregation": "sum",
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "measure",
+      "label": "Amsnackdays",
+      "name": "amsnackdays",
+      "physical": {
+       "column": "amsnackdays",
+       "table": "summer_food_service_program_sfsp_and_seamless_summer_option_-5"
+      },
+      "unit": "",
+      "value_type": "decimal"
+     },
+     {
+      "aggregation": "sum",
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "measure",
+      "label": "Amsnack",
+      "name": "amsnack",
+      "physical": {
+       "column": "amsnack",
+       "table": "summer_food_service_program_sfsp_and_seamless_summer_option_-5"
+      },
+      "unit": "",
+      "value_type": "decimal"
+     },
+     {
+      "aggregation": "sum",
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "measure",
+      "label": "Secondamsnack",
+      "name": "secondamsnack",
+      "physical": {
+       "column": "secondamsnack",
+       "table": "summer_food_service_program_sfsp_and_seamless_summer_option_-5"
+      },
+      "unit": "",
+      "value_type": "decimal"
+     },
+     {
+      "aggregation": "sum",
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "measure",
+      "label": "Amsnacktotal",
+      "name": "amsnacktotal",
+      "physical": {
+       "column": "amsnacktotal",
+       "table": "summer_food_service_program_sfsp_and_seamless_summer_option_-5"
+      },
+      "unit": "",
+      "value_type": "decimal"
+     },
+     {
+      "aggregation": "sum",
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "measure",
+      "label": "Lunchdays",
+      "name": "lunchdays",
+      "physical": {
+       "column": "lunchdays",
+       "table": "summer_food_service_program_sfsp_and_seamless_summer_option_-5"
+      },
+      "unit": "",
+      "value_type": "decimal"
+     },
+     {
+      "aggregation": "sum",
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "measure",
+      "label": "Lunch",
+      "name": "lunch",
+      "physical": {
+       "column": "lunch",
+       "table": "summer_food_service_program_sfsp_and_seamless_summer_option_-5"
+      },
+      "unit": "",
+      "value_type": "decimal"
+     },
+     {
+      "aggregation": "sum",
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "measure",
+      "label": "Secondlunch",
+      "name": "secondlunch",
+      "physical": {
+       "column": "secondlunch",
+       "table": "summer_food_service_program_sfsp_and_seamless_summer_option_-5"
+      },
+      "unit": "",
+      "value_type": "decimal"
+     },
+     {
+      "aggregation": "sum",
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "measure",
+      "label": "Lunchtotal",
+      "name": "lunchtotal",
+      "physical": {
+       "column": "lunchtotal",
+       "table": "summer_food_service_program_sfsp_and_seamless_summer_option_-5"
+      },
+      "unit": "",
+      "value_type": "decimal"
+     },
+     {
+      "aggregation": "sum",
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "measure",
+      "label": "Pmsnackdays",
+      "name": "pmsnackdays",
+      "physical": {
+       "column": "pmsnackdays",
+       "table": "summer_food_service_program_sfsp_and_seamless_summer_option_-5"
+      },
+      "unit": "",
+      "value_type": "decimal"
+     },
+     {
+      "aggregation": "sum",
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "measure",
+      "label": "Pmsnack",
+      "name": "pmsnack",
+      "physical": {
+       "column": "pmsnack",
+       "table": "summer_food_service_program_sfsp_and_seamless_summer_option_-5"
+      },
+      "unit": "",
+      "value_type": "decimal"
+     },
+     {
+      "aggregation": "sum",
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "measure",
+      "label": "Secondpmsnack",
+      "name": "secondpmsnack",
+      "physical": {
+       "column": "secondpmsnack",
+       "table": "summer_food_service_program_sfsp_and_seamless_summer_option_-5"
+      },
+      "unit": "",
+      "value_type": "decimal"
+     },
+     {
+      "aggregation": "sum",
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "measure",
+      "label": "Pmsnacktotal",
+      "name": "pmsnacktotal",
+      "physical": {
+       "column": "pmsnacktotal",
+       "table": "summer_food_service_program_sfsp_and_seamless_summer_option_-5"
+      },
+      "unit": "",
+      "value_type": "decimal"
+     },
+     {
+      "aggregation": "sum",
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "measure",
+      "label": "Supperdays",
+      "name": "supperdays",
+      "physical": {
+       "column": "supperdays",
+       "table": "summer_food_service_program_sfsp_and_seamless_summer_option_-5"
+      },
+      "unit": "",
+      "value_type": "decimal"
+     },
+     {
+      "aggregation": "sum",
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "measure",
+      "label": "Supper",
+      "name": "supper",
+      "physical": {
+       "column": "supper",
+       "table": "summer_food_service_program_sfsp_and_seamless_summer_option_-5"
+      },
+      "unit": "",
+      "value_type": "decimal"
+     },
+     {
+      "aggregation": "sum",
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "measure",
+      "label": "Secondsupper",
+      "name": "secondsupper",
+      "physical": {
+       "column": "secondsupper",
+       "table": "summer_food_service_program_sfsp_and_seamless_summer_option_-5"
+      },
+      "unit": "",
+      "value_type": "decimal"
+     },
+     {
+      "aggregation": "sum",
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "measure",
+      "label": "Suppertotal",
+      "name": "suppertotal",
+      "physical": {
+       "column": "suppertotal",
+       "table": "summer_food_service_program_sfsp_and_seamless_summer_option_-5"
+      },
+      "unit": "",
+      "value_type": "decimal"
+     },
+     {
+      "aggregation": "sum",
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "measure",
+      "label": "Totalsnacks",
+      "name": "totalsnacks",
+      "physical": {
+       "column": "totalsnacks",
+       "table": "summer_food_service_program_sfsp_and_seamless_summer_option_-5"
+      },
+      "unit": "",
+      "value_type": "decimal"
+     },
+     {
+      "aggregation": "sum",
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "measure",
+      "label": "Totalmeals Snacks",
+      "name": "totalmeals_snacks",
+      "physical": {
+       "column": "totalmeals_snacks",
+       "table": "summer_food_service_program_sfsp_and_seamless_summer_option_-5"
+      },
+      "unit": "",
+      "value_type": "decimal"
+     }
+    ],
+    "label": "Summer meal count 2020",
+    "name": "summer_meal_count_2020",
+    "relations": [
+     {
+      "cardinality": "many_to_many",
+      "from_entity": "summer_meal_count_2020",
+      "from_fields": [
+       "siteid"
+      ],
+      "name": "land_database_2021_by_siteid_pid_10",
+      "to_entity": "land_database_2021",
+      "to_fields": [
+       "pid_10"
+      ]
+     }
+    ]
+   },
+   {
+    "description": "Police immigration status inquiry records.",
+    "fields": [
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Case Report Number",
+      "name": "case_report_number",
+      "physical": {
+       "column": "case report number",
+       "table": "apd_immigration_status_inquiries"
+      },
+      "unit": "",
+      "value_type": "integer"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Occurred Year",
+      "name": "occurred_year",
+      "physical": {
+       "column": "occurred year",
+       "table": "apd_immigration_status_inquiries"
+      },
+      "unit": "",
+      "value_type": "integer"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "contains",
+       "starts_with",
+       "ends_with",
+       "in",
+       "not_in",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Reason For Stop",
+      "name": "reason_for_stop",
+      "physical": {
+       "column": "reason for stop",
+       "table": "apd_immigration_status_inquiries"
+      },
+      "unit": "",
+      "value_type": "text"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "contains",
+       "starts_with",
+       "ends_with",
+       "in",
+       "not_in",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Reason For Immigration Inquiry",
+      "name": "reason_for_immigration_inquiry",
+      "physical": {
+       "column": "reason for immigration inquiry",
+       "table": "apd_immigration_status_inquiries"
+      },
+      "unit": "",
+      "value_type": "text"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "contains",
+       "starts_with",
+       "ends_with",
+       "in",
+       "not_in",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Subject Race Ethnicity",
+      "name": "subject_race_ethnicity",
+      "physical": {
+       "column": "subject race/ethnicity",
+       "table": "apd_immigration_status_inquiries"
+      },
+      "unit": "",
+      "value_type": "text"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Number Of Officers Arrived",
+      "name": "number_of_officers_arrived",
+      "physical": {
+       "column": "number of officers arrived",
+       "table": "apd_immigration_status_inquiries"
+      },
+      "unit": "",
+      "value_type": "integer"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Zip Code",
+      "name": "zip_code",
+      "physical": {
+       "column": "zip code",
+       "table": "apd_immigration_status_inquiries"
+      },
+      "unit": "",
+      "value_type": "integer"
+     }
+    ],
+    "label": "APD immigration status inquiries",
+    "name": "immigration_status_inquiries",
+    "relations": []
+   },
+   {
+    "description": "Summer meal count information for the 2016 program period.",
+    "fields": [
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "contains",
+       "starts_with",
+       "ends_with",
+       "in",
+       "not_in",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Programyear",
+      "name": "programyear",
+      "physical": {
+       "column": "programyear",
+       "table": "summer_meal_programs__summer_food_service_program_sfsp__meal-2"
+      },
+      "unit": "",
+      "value_type": "text"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "contains",
+       "starts_with",
+       "ends_with",
+       "in",
+       "not_in",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Reporttype",
+      "name": "reporttype",
+      "physical": {
+       "column": "reporttype",
+       "table": "summer_meal_programs__summer_food_service_program_sfsp__meal-2"
+      },
+      "unit": "",
+      "value_type": "text"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Ceid",
+      "name": "ceid",
+      "physical": {
+       "column": "ceid",
+       "table": "summer_meal_programs__summer_food_service_program_sfsp__meal-2"
+      },
+      "unit": "",
+      "value_type": "integer"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "contains",
+       "starts_with",
+       "ends_with",
+       "in",
+       "not_in",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Cename",
+      "name": "cename",
+      "physical": {
+       "column": "cename",
+       "table": "summer_meal_programs__summer_food_service_program_sfsp__meal-2"
+      },
+      "unit": "",
+      "value_type": "text"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "contains",
+       "starts_with",
+       "ends_with",
+       "in",
+       "not_in",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Cecounty",
+      "name": "cecounty",
+      "physical": {
+       "column": "cecounty",
+       "table": "summer_meal_programs__summer_food_service_program_sfsp__meal-2"
+      },
+      "unit": "",
+      "value_type": "text"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Esc",
+      "name": "esc",
+      "physical": {
+       "column": "esc",
+       "table": "summer_meal_programs__summer_food_service_program_sfsp__meal-2"
+      },
+      "unit": "",
+      "value_type": "decimal"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Tdaregion",
+      "name": "tdaregion",
+      "physical": {
+       "column": "tdaregion",
+       "table": "summer_meal_programs__summer_food_service_program_sfsp__meal-2"
+      },
+      "unit": "",
+      "value_type": "decimal"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "contains",
+       "starts_with",
+       "ends_with",
+       "in",
+       "not_in",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Typeofagency",
+      "name": "typeofagency",
+      "physical": {
+       "column": "typeofagency",
+       "table": "summer_meal_programs__summer_food_service_program_sfsp__meal-2"
+      },
+      "unit": "",
+      "value_type": "text"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "contains",
+       "starts_with",
+       "ends_with",
+       "in",
+       "not_in",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Typeofsfsporg",
+      "name": "typeofsfsporg",
+      "physical": {
+       "column": "typeofsfsporg",
+       "table": "summer_meal_programs__summer_food_service_program_sfsp__meal-2"
+      },
+      "unit": "",
+      "value_type": "text"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Siteid",
+      "name": "siteid",
+      "physical": {
+       "column": "siteid",
+       "table": "summer_meal_programs__summer_food_service_program_sfsp__meal-2"
+      },
+      "unit": "",
+      "value_type": "decimal"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "contains",
+       "starts_with",
+       "ends_with",
+       "in",
+       "not_in",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Sitename",
+      "name": "sitename",
+      "physical": {
+       "column": "sitename",
+       "table": "summer_meal_programs__summer_food_service_program_sfsp__meal-2"
+      },
+      "unit": "",
+      "value_type": "text"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "contains",
+       "starts_with",
+       "ends_with",
+       "in",
+       "not_in",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Sitecounty",
+      "name": "sitecounty",
+      "physical": {
+       "column": "sitecounty",
+       "table": "summer_meal_programs__summer_food_service_program_sfsp__meal-2"
+      },
+      "unit": "",
+      "value_type": "text"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "contains",
+       "starts_with",
+       "ends_with",
+       "in",
+       "not_in",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Ruralorurbancode",
+      "name": "ruralorurbancode",
+      "physical": {
+       "column": "ruralorurbancode",
+       "table": "summer_meal_programs__summer_food_service_program_sfsp__meal-2"
+      },
+      "unit": "",
+      "value_type": "text"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Claimdate",
+      "name": "claimdate",
+      "physical": {
+       "column": "claimdate",
+       "table": "summer_meal_programs__summer_food_service_program_sfsp__meal-2"
+      },
+      "unit": "",
+      "value_type": "timestamp"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Combinedclaim",
+      "name": "combinedclaim",
+      "physical": {
+       "column": "combinedclaim",
+       "table": "summer_meal_programs__summer_food_service_program_sfsp__meal-2"
+      },
+      "unit": "",
+      "value_type": "boolean"
+     },
+     {
+      "aggregation": "sum",
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "measure",
+      "label": "Breakfastdays",
+      "name": "breakfastdays",
+      "physical": {
+       "column": "breakfastdays",
+       "table": "summer_meal_programs__summer_food_service_program_sfsp__meal-2"
+      },
+      "unit": "",
+      "value_type": "decimal"
+     },
+     {
+      "aggregation": "sum",
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "measure",
+      "label": "Breakfast",
+      "name": "breakfast",
+      "physical": {
+       "column": "breakfast",
+       "table": "summer_meal_programs__summer_food_service_program_sfsp__meal-2"
+      },
+      "unit": "",
+      "value_type": "decimal"
+     },
+     {
+      "aggregation": "sum",
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "measure",
+      "label": "Secondbreakfast",
+      "name": "secondbreakfast",
+      "physical": {
+       "column": "secondbreakfast",
+       "table": "summer_meal_programs__summer_food_service_program_sfsp__meal-2"
+      },
+      "unit": "",
+      "value_type": "decimal"
+     },
+     {
+      "aggregation": "sum",
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "measure",
+      "label": "Breakfasttotal",
+      "name": "breakfasttotal",
+      "physical": {
+       "column": "breakfasttotal",
+       "table": "summer_meal_programs__summer_food_service_program_sfsp__meal-2"
+      },
+      "unit": "",
+      "value_type": "decimal"
+     },
+     {
+      "aggregation": "sum",
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "measure",
+      "label": "Breakfastadp",
+      "name": "breakfastadp",
+      "physical": {
+       "column": "breakfastadp",
+       "table": "summer_meal_programs__summer_food_service_program_sfsp__meal-2"
+      },
+      "unit": "",
+      "value_type": "decimal"
+     },
+     {
+      "aggregation": "sum",
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "measure",
+      "label": "Amsnackdays",
+      "name": "amsnackdays",
+      "physical": {
+       "column": "amsnackdays",
+       "table": "summer_meal_programs__summer_food_service_program_sfsp__meal-2"
+      },
+      "unit": "",
+      "value_type": "decimal"
+     },
+     {
+      "aggregation": "sum",
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "measure",
+      "label": "Amsnack",
+      "name": "amsnack",
+      "physical": {
+       "column": "amsnack",
+       "table": "summer_meal_programs__summer_food_service_program_sfsp__meal-2"
+      },
+      "unit": "",
+      "value_type": "decimal"
+     },
+     {
+      "aggregation": "sum",
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "measure",
+      "label": "Secondamsnack",
+      "name": "secondamsnack",
+      "physical": {
+       "column": "secondamsnack",
+       "table": "summer_meal_programs__summer_food_service_program_sfsp__meal-2"
+      },
+      "unit": "",
+      "value_type": "decimal"
+     },
+     {
+      "aggregation": "sum",
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "measure",
+      "label": "Amsnacktotal",
+      "name": "amsnacktotal",
+      "physical": {
+       "column": "amsnacktotal",
+       "table": "summer_meal_programs__summer_food_service_program_sfsp__meal-2"
+      },
+      "unit": "",
+      "value_type": "decimal"
+     },
+     {
+      "aggregation": "sum",
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "measure",
+      "label": "Amsnackadp",
+      "name": "amsnackadp",
+      "physical": {
+       "column": "amsnackadp",
+       "table": "summer_meal_programs__summer_food_service_program_sfsp__meal-2"
+      },
+      "unit": "",
+      "value_type": "decimal"
+     },
+     {
+      "aggregation": "sum",
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "measure",
+      "label": "Lunchdays",
+      "name": "lunchdays",
+      "physical": {
+       "column": "lunchdays",
+       "table": "summer_meal_programs__summer_food_service_program_sfsp__meal-2"
+      },
+      "unit": "",
+      "value_type": "decimal"
+     },
+     {
+      "aggregation": "sum",
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "measure",
+      "label": "Lunch",
+      "name": "lunch",
+      "physical": {
+       "column": "lunch",
+       "table": "summer_meal_programs__summer_food_service_program_sfsp__meal-2"
+      },
+      "unit": "",
+      "value_type": "decimal"
+     },
+     {
+      "aggregation": "sum",
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "measure",
+      "label": "Secondlunch",
+      "name": "secondlunch",
+      "physical": {
+       "column": "secondlunch",
+       "table": "summer_meal_programs__summer_food_service_program_sfsp__meal-2"
+      },
+      "unit": "",
+      "value_type": "decimal"
+     },
+     {
+      "aggregation": "sum",
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "measure",
+      "label": "Lunchtotal",
+      "name": "lunchtotal",
+      "physical": {
+       "column": "lunchtotal",
+       "table": "summer_meal_programs__summer_food_service_program_sfsp__meal-2"
+      },
+      "unit": "",
+      "value_type": "decimal"
+     },
+     {
+      "aggregation": "sum",
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "measure",
+      "label": "Lunchadp",
+      "name": "lunchadp",
+      "physical": {
+       "column": "lunchadp",
+       "table": "summer_meal_programs__summer_food_service_program_sfsp__meal-2"
+      },
+      "unit": "",
+      "value_type": "decimal"
+     },
+     {
+      "aggregation": "sum",
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "measure",
+      "label": "Pmsnackdays",
+      "name": "pmsnackdays",
+      "physical": {
+       "column": "pmsnackdays",
+       "table": "summer_meal_programs__summer_food_service_program_sfsp__meal-2"
+      },
+      "unit": "",
+      "value_type": "decimal"
+     },
+     {
+      "aggregation": "sum",
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "measure",
+      "label": "Pmsnack",
+      "name": "pmsnack",
+      "physical": {
+       "column": "pmsnack",
+       "table": "summer_meal_programs__summer_food_service_program_sfsp__meal-2"
+      },
+      "unit": "",
+      "value_type": "decimal"
+     },
+     {
+      "aggregation": "sum",
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "measure",
+      "label": "Secondpmsnack",
+      "name": "secondpmsnack",
+      "physical": {
+       "column": "secondpmsnack",
+       "table": "summer_meal_programs__summer_food_service_program_sfsp__meal-2"
+      },
+      "unit": "",
+      "value_type": "decimal"
+     },
+     {
+      "aggregation": "sum",
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "measure",
+      "label": "Pmsnacktotal",
+      "name": "pmsnacktotal",
+      "physical": {
+       "column": "pmsnacktotal",
+       "table": "summer_meal_programs__summer_food_service_program_sfsp__meal-2"
+      },
+      "unit": "",
+      "value_type": "decimal"
+     },
+     {
+      "aggregation": "sum",
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "measure",
+      "label": "Pmsnackadp",
+      "name": "pmsnackadp",
+      "physical": {
+       "column": "pmsnackadp",
+       "table": "summer_meal_programs__summer_food_service_program_sfsp__meal-2"
+      },
+      "unit": "",
+      "value_type": "decimal"
+     },
+     {
+      "aggregation": "sum",
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "measure",
+      "label": "Supperdays",
+      "name": "supperdays",
+      "physical": {
+       "column": "supperdays",
+       "table": "summer_meal_programs__summer_food_service_program_sfsp__meal-2"
+      },
+      "unit": "",
+      "value_type": "decimal"
+     },
+     {
+      "aggregation": "sum",
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "measure",
+      "label": "Supper",
+      "name": "supper",
+      "physical": {
+       "column": "supper",
+       "table": "summer_meal_programs__summer_food_service_program_sfsp__meal-2"
+      },
+      "unit": "",
+      "value_type": "decimal"
+     },
+     {
+      "aggregation": "sum",
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "measure",
+      "label": "Secondsupper",
+      "name": "secondsupper",
+      "physical": {
+       "column": "secondsupper",
+       "table": "summer_meal_programs__summer_food_service_program_sfsp__meal-2"
+      },
+      "unit": "",
+      "value_type": "decimal"
+     },
+     {
+      "aggregation": "sum",
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "measure",
+      "label": "Suppertotal",
+      "name": "suppertotal",
+      "physical": {
+       "column": "suppertotal",
+       "table": "summer_meal_programs__summer_food_service_program_sfsp__meal-2"
+      },
+      "unit": "",
+      "value_type": "decimal"
+     },
+     {
+      "aggregation": "sum",
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "measure",
+      "label": "Supperadp",
+      "name": "supperadp",
+      "physical": {
+       "column": "supperadp",
+       "table": "summer_meal_programs__summer_food_service_program_sfsp__meal-2"
+      },
+      "unit": "",
+      "value_type": "decimal"
+     }
+    ],
+    "label": "Summer meal count 2016",
+    "name": "summer_meal_count_2016",
+    "relations": []
+   },
+   {
+    "description": "Registered international fuel tax agreement taxpayers.",
+    "fields": [
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "lt",
+       "le",
+       "gt",
+       "ge",
+       "in",
+       "not_in",
+       "between",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Taxpayer Number",
+      "name": "taxpayer_number",
+      "physical": {
+       "column": "taxpayer number",
+       "table": "international_fuel_tax_agreement_taxpayers"
+      },
+      "unit": "",
+      "value_type": "integer"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "contains",
+       "starts_with",
+       "ends_with",
+       "in",
+       "not_in",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Name",
+      "name": "name",
+      "physical": {
+       "column": "name",
+       "table": "international_fuel_tax_agreement_taxpayers"
+      },
+      "unit": "",
+      "value_type": "text"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "contains",
+       "starts_with",
+       "ends_with",
+       "in",
+       "not_in",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Address",
+      "name": "address",
+      "physical": {
+       "column": "address",
+       "table": "international_fuel_tax_agreement_taxpayers"
+      },
+      "unit": "",
+      "value_type": "text"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "contains",
+       "starts_with",
+       "ends_with",
+       "in",
+       "not_in",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "City",
+      "name": "city",
+      "physical": {
+       "column": "city",
+       "table": "international_fuel_tax_agreement_taxpayers"
+      },
+      "unit": "",
+      "value_type": "text"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "contains",
+       "starts_with",
+       "ends_with",
+       "in",
+       "not_in",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "State",
+      "name": "state",
+      "physical": {
+       "column": "state",
+       "table": "international_fuel_tax_agreement_taxpayers"
+      },
+      "unit": "",
+      "value_type": "text"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "contains",
+       "starts_with",
+       "ends_with",
+       "in",
+       "not_in",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Zip Code",
+      "name": "zip_code",
+      "physical": {
+       "column": "zip code",
+       "table": "international_fuel_tax_agreement_taxpayers"
+      },
+      "unit": "",
+      "value_type": "text"
+     },
+     {
+      "allowed_operators": [
+       "eq",
+       "ne",
+       "contains",
+       "starts_with",
+       "ends_with",
+       "in",
+       "not_in",
+       "is_null",
+       "is_not_null"
+      ],
+      "description": "",
+      "enum_labels": [],
+      "kind": "dimension",
+      "label": "Suspended",
+      "name": "suspended",
+      "physical": {
+       "column": "suspended",
+       "table": "international_fuel_tax_agreement_taxpayers"
+      },
+      "unit": "",
+      "value_type": "text"
+     }
+    ],
+    "label": "International fuel tax agreement taxpayers",
+    "name": "fuel_tax_taxpayers",
+    "relations": []
+   }
+  ],
+  "state": "active",
+  "version": 1
+ },
+ "catalog_version": "taco-benchmark-2027-01-01",
+ "content_sha256": "5998064c03c1892ec99bcb90a8a8e7b8dbc40ff319051b0d10ce834844d1a5b5",
+ "layout": {
+  "casts": {
+   "land_database_2021": {
+    "ag_market": "decimal",
+    "ag_use_val": "decimal",
+    "appraised_": "decimal",
+    "assessed_v": "decimal",
+    "coa_taxabl": "decimal",
+    "council_di": "decimal",
+    "created_da": "timestamp",
+    "deed_dt": "decimal",
+    "depreciati": "decimal",
+    "ex_exempt": "boolean",
+    "far": "decimal",
+    "hs_exempt": "boolean",
+    "imprv_hstd": "decimal",
+    "imprv_non_": "decimal",
+    "land_acres": "decimal",
+    "land_hstd_": "decimal",
+    "land_non_h": "decimal",
+    "market_val": "decimal",
+    "modified_d": "timestamp",
+    "ov65_exemp": "boolean",
+    "pid_10": "decimal",
+    "prop_id2": "decimal",
+    "propval_yr": "decimal",
+    "py_owner_i": "decimal",
+    "sum_imprv_": "decimal",
+    "ten_percen": "decimal",
+    "total_imp_": "decimal",
+    "total_land": "decimal",
+    "travis_tax": "decimal",
+    "yr_built": "decimal"
+   },
+   "strategic_measure_number_of_fatalities_and_serious_injuries_on_": {
+    "crash year date": "timestamp",
+    "date updated": "timestamp",
+    "percent crash difference": "decimal",
+    "percent persons killed difference": "decimal",
+    "percent persons suspected serious injury difference": "decimal"
+   },
+   "summer_food_service_program_sfsp_and_seamless_summer_option_-5": {
+    "amsnack": "decimal",
+    "amsnackdays": "decimal",
+    "amsnacktotal": "decimal",
+    "breakfast": "decimal",
+    "breakfastdays": "decimal",
+    "breakfasttotal": "decimal",
+    "claimdate": "timestamp",
+    "covidmealsite": "boolean",
+    "lunch": "decimal",
+    "lunchdays": "decimal",
+    "lunchtotal": "decimal",
+    "pmsnack": "decimal",
+    "pmsnackdays": "decimal",
+    "pmsnacktotal": "decimal",
+    "secondamsnack": "decimal",
+    "secondbreakfast": "decimal",
+    "secondlunch": "decimal",
+    "secondpmsnack": "decimal",
+    "secondsupper": "decimal",
+    "supper": "decimal",
+    "supperdays": "decimal",
+    "suppertotal": "decimal",
+    "totalmeals_snacks": "decimal",
+    "totalsnacks": "decimal"
+   },
+   "summer_meal_programs__summer_food_service_program_sfsp__meal-12": {
+    "claimdate": "timestamp",
+    "covidmealsitecount": "decimal",
+    "regularmealsitecount": "decimal",
+    "sitecount": "decimal"
+   },
+   "summer_meal_programs__summer_food_service_program_sfsp__meal-2": {
+    "amsnack": "decimal",
+    "amsnackadp": "decimal",
+    "amsnackdays": "decimal",
+    "amsnacktotal": "decimal",
+    "breakfast": "decimal",
+    "breakfastadp": "decimal",
+    "breakfastdays": "decimal",
+    "breakfasttotal": "decimal",
+    "claimdate": "timestamp",
+    "combinedclaim": "boolean",
+    "esc": "decimal",
+    "lunch": "decimal",
+    "lunchadp": "decimal",
+    "lunchdays": "decimal",
+    "lunchtotal": "decimal",
+    "pmsnack": "decimal",
+    "pmsnackadp": "decimal",
+    "pmsnackdays": "decimal",
+    "pmsnacktotal": "decimal",
+    "secondamsnack": "decimal",
+    "secondbreakfast": "decimal",
+    "secondlunch": "decimal",
+    "secondpmsnack": "decimal",
+    "secondsupper": "decimal",
+    "siteid": "decimal",
+    "supper": "decimal",
+    "supperadp": "decimal",
+    "supperdays": "decimal",
+    "suppertotal": "decimal",
+    "tdaregion": "decimal"
+   },
+   "transportationmarkings_short_line": {
+    "cbd": "boolean",
+    "created_date": "timestamp",
+    "hin": "boolean",
+    "intersection_id": "decimal",
+    "last_work_date": "timestamp",
+    "markings_short_line_id": "decimal",
+    "modified_date": "timestamp",
+    "number_of_assets": "decimal",
+    "other_area": "boolean",
+    "school": "boolean",
+    "school_zone_id": "decimal",
+    "segment_id": "decimal",
+    "shape__length": "decimal",
+    "signal_intersection": "boolean"
+   }
+  },
+  "schema": "nlq_walkthrough"
+ },
+ "source": "taco-austin"
+}

@@ -179,7 +179,7 @@ class ExternalDatasetDocument(BaseModel):
     def write(self, path: Path) -> ExternalDatasetDocument:
         """Publish this document at *path*."""
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(self.to_json(), encoding="utf-8")
+        path.write_text(self.to_json(), encoding="utf-8", newline="\n")
         return self
 
 

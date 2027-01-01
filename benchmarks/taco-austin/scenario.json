@@ -1,0 +1,11 @@
+{
+ "catalog": "catalog.json",
+ "catalog_version": "taco-benchmark-2027-01-01",
+ "dataset": "dataset.json",
+ "description": "City of Austin open-data natural-language benchmark imported into PostgreSQL schema nlq_walkthrough; relations derived from gold JOIN conditions.",
+ "name": "taco-austin",
+ "source": "taco-austin",
+ "target": {
+  "kind": "postgres"
+ }
+}
