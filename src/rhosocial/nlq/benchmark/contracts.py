@@ -29,6 +29,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ..contracts.query import QueryDefinition
 from ..contracts.semantics import SemanticRelation
+from .reference import ReferenceResult
 
 #: Difficulty buckets the report breaks down by.
 Difficulty = Literal["easy", "medium", "hard"]
@@ -49,7 +50,10 @@ class BenchmarkCase(BaseModel):
 
     ``gold_sql`` is a read statement (the same guard as an administrator named
     query applies) and is only ever executed through the read-only reference
-    connection. It is the answer a model's compilation is judged against.
+    connection. It is the answer a model's compilation is judged against. When
+    a dataset already recorded that answer (for example an imported benchmark
+    whose gold result was computed at load time), ``gold_result`` carries it
+    and the runner compares against it instead of executing ``gold_sql`` again.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -59,6 +63,7 @@ class BenchmarkCase(BaseModel):
     gold_sql: str = Field(min_length=1, max_length=20_000)
     difficulty: Difficulty
     tags: tuple[str, ...] = ()
+    gold_result: ReferenceResult | None = None
 
     @model_validator(mode="after")
     def validate_gold_sql(self) -> BenchmarkCase:
@@ -74,7 +79,8 @@ class BenchmarkDataset(BaseModel):
 
     name: str = Field(min_length=1, max_length=100, pattern=r"^[a-z][a-z0-9-]*$")
     dialect: str = Field(default="sqlite", min_length=1, max_length=64)
-    schema_sql: tuple[str, ...] = Field(min_length=1)
+    #: DDL of an owned SQLite dataset; empty for an externally materialized one.
+    schema_sql: tuple[str, ...] = ()
     seed_sql: tuple[str, ...] = ()
     #: The catalog relations the dataset declares over its own tables/columns.
     relations: tuple[SemanticRelation, ...] = ()
@@ -85,6 +91,8 @@ class BenchmarkDataset(BaseModel):
         ids = [case.id for case in self.cases]
         if len(set(ids)) != len(ids):
             raise ValueError("a dataset declares duplicate case ids")
+        if self.dialect == "sqlite" and not self.schema_sql:
+            raise ValueError("a sqlite dataset declares the schema_sql it materializes")
         return self
 
     def content_hash(self) -> str:

@@ -278,6 +278,9 @@ class BenchmarkRunner:
         executor = ReferenceExecutor(backend)
         answers: dict[str, ReferenceResult] = {}
         for case in dataset.cases:
+            if case.gold_result is not None:
+                answers[case.id] = case.gold_result
+                continue
             try:
                 answers[case.id] = executor.execute(case.gold_sql)
             except Exception as exc:  # noqa: BLE001 - dataset integrity, not a model error

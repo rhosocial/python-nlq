@@ -30,6 +30,13 @@ from .reference import (
 )
 from .report import JsonRecord, MarkdownReport, ModelReportBuilder, WilsonScore
 from .runner import BenchmarkRunner, MeteredChatPort, MeteredUsage
+from .taco import (
+    SkippedCase,
+    TacoDatasetLoad,
+    TacoDatasetLoader,
+    TacoIdentifierMap,
+    TacoLoadReport,
+)
 
 __all__ = [
     "BenchmarkCase",
@@ -56,5 +63,10 @@ __all__ = [
     "ReferenceExecutor",
     "ReferenceResult",
     "ResultNormalizer",
+    "SkippedCase",
+    "TacoDatasetLoad",
+    "TacoDatasetLoader",
+    "TacoIdentifierMap",
+    "TacoLoadReport",
     "WilsonScore",
 ]
