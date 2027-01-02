@@ -216,6 +216,7 @@ def outcome(
     latency_ms: float = 10.0,
     cost: str = "0.5",
     attempts: int = 1,
+    by_scoring: dict[Scoring, bool] | None = None,
 ) -> CaseOutcome:
     """One judged outcome built directly for report tests."""
     return CaseOutcome(
@@ -225,6 +226,7 @@ def outcome(
         attempts=attempts,
         plan_valid=True,
         execution_accuracy=correct,
+        accuracy_by_scoring={} if by_scoring is None else by_scoring,
         error_category=category if not correct else "none",  # type: ignore[arg-type]
         latency_ms=latency_ms,
         cost_amount=Decimal(cost),
@@ -774,6 +776,107 @@ def test_runner_official_ignores_row_order_without_order_by_in_gold_sql() -> Non
     assert official.execution_accuracy is True
 
 
+def test_runner_records_both_verdicts_for_permuted_columns() -> None:
+    dataset = one_case_dataset("cheap-products")
+    answer = json.dumps(
+        {
+            "entity": "products",
+            "fields": [{"name": "price"}, {"name": "name"}],
+            "filters": [{"field": "price", "operator": "lt", "value": 10}],
+            "order_by": [{"field": "price", "direction": "asc"}],
+        }
+    )
+    provider = FakeProvider([answer])
+    multiset = run_one(provider, dataset=dataset, scoring="multiset").outcomes[0]
+    assert multiset.accuracy_by_scoring == {"multiset": False, "official": True}
+    assert multiset.execution_accuracy is False
+    assert multiset.error_category == "wrong_result"
+    official_provider = FakeProvider([answer])
+    official = run_one(official_provider, dataset=dataset, scoring="official").outcomes[0]
+    assert official.accuracy_by_scoring == {"multiset": False, "official": True}
+    assert official.execution_accuracy is True
+    assert official.error_category == "none"
+    assert len(provider.calls) == 1
+    assert len(official_provider.calls) == 1
+
+    multiset_record = run_one(FakeProvider([answer]), dataset=dataset, scoring="multiset")
+    assert multiset_record.scoring == "multiset"
+    assert multiset_record.outcomes[0].execution_accuracy is False
+    official_record = run_one(FakeProvider([answer]), dataset=dataset, scoring="official")
+    assert official_record.scoring == "official"
+    assert official_record.outcomes[0].execution_accuracy is True
+
+
+def test_runner_records_both_verdicts_for_swapped_rows_with_order_by() -> None:
+    dataset = one_case_dataset("customer-names")
+    answer = json.dumps(
+        {
+            "entity": "customers",
+            "fields": [{"name": "name"}],
+            "order_by": [{"field": "name", "direction": "desc"}],
+        }
+    )
+    multiset = run_one(FakeProvider([answer]), dataset=dataset, scoring="multiset").outcomes[0]
+    assert multiset.accuracy_by_scoring == {"multiset": True, "official": False}
+    assert multiset.execution_accuracy is True
+    assert multiset.error_category == "none"
+    official = run_one(FakeProvider([answer]), dataset=dataset, scoring="official").outcomes[0]
+    assert official.accuracy_by_scoring == {"multiset": True, "official": False}
+    assert official.execution_accuracy is False
+    assert official.error_category == "wrong_result"
+
+
+def test_runner_records_equal_verdicts_for_an_ordinary_case() -> None:
+    case = one_case_dataset().cases[0]
+    record = run_one(FakeProvider([answer_for(case)]))
+    result = record.outcomes[0]
+    assert result.accuracy_by_scoring == {"multiset": True, "official": True}
+    assert result.execution_accuracy is True
+
+
+def test_runner_failed_case_records_both_verdicts_false() -> None:
+    record = run_one(FailingProvider())
+    result = record.outcomes[0]
+    assert result.accuracy_by_scoring == {"multiset": False, "official": False}
+    assert result.execution_accuracy is False
+
+
+def test_case_outcome_scoring_verdicts_require_both_rules_and_a_plan() -> None:
+    with pytest.raises(ValueError, match="both scoring rules"):
+        CaseOutcome(
+            case_id="c1",
+            difficulty="easy",
+            model="m1",
+            plan_valid=True,
+            execution_accuracy=True,
+            accuracy_by_scoring={"multiset": True},  # type: ignore[arg-type]
+        )
+    with pytest.raises(ValueError, match="requires a valid plan"):
+        CaseOutcome(
+            case_id="c1",
+            difficulty="easy",
+            model="m1",
+            plan_valid=False,
+            execution_accuracy=False,
+            accuracy_by_scoring={"multiset": False, "official": True},  # type: ignore[arg-type]
+            error_category="generation_failed",
+        )
+
+
+def test_experiment_record_requires_selected_scoring_verdict_to_match() -> None:
+    outcome_value = outcome(
+        by_scoring={"multiset": False, "official": True},
+    )
+    with pytest.raises(ValueError, match="selected scoring rule"):
+        ExperimentRecord(
+            dataset="bundled",
+            dataset_hash="abc123",
+            scoring="multiset",
+            timestamp=datetime(2026, 12, 19, tzinfo=timezone.utc),
+            outcomes=(outcome_value,),
+        )
+
+
 def test_repeats_produce_one_outcome_each() -> None:
     case = one_case_dataset().cases[0]
     provider = FakeProvider([answer_for(case), answer_for(case)])
@@ -853,6 +956,56 @@ def test_experiment_record_without_scoring_loads_with_multiset_default() -> None
     loaded = ExperimentRecord.model_validate_json(json.dumps(payload))
     assert loaded.scoring == "multiset"
     assert loaded == sample_record()
+
+
+def test_model_report_and_markdown_expose_both_scoring_rules() -> None:
+    outcomes = (
+        outcome("c1", "m1", by_scoring={"multiset": True, "official": True}),
+        outcome("c2", "m1", by_scoring={"multiset": True, "official": False}),
+    )
+    record = ExperimentRecord(
+        dataset="bundled",
+        dataset_hash="abc123",
+        scoring="multiset",
+        timestamp=datetime(2026, 12, 19, tzinfo=timezone.utc),
+        outcomes=outcomes,
+        reports=ModelReportBuilder().build(outcomes),
+    )
+    report = record.reports[0]
+    assert report.execution_accuracy == pytest.approx(1.0)
+    assert report.correct == 2
+    buckets = {bucket.scoring: bucket for bucket in report.by_scoring}
+    assert set(buckets) == {"multiset", "official"}
+    assert buckets["multiset"].correct == 2
+    assert buckets["multiset"].outcomes == 2
+    assert buckets["multiset"].execution_accuracy == pytest.approx(1.0)
+    assert buckets["official"].correct == 1
+    assert buckets["official"].outcomes == 2
+    assert buckets["official"].execution_accuracy == pytest.approx(0.5)
+    text = MarkdownReport().render(record)
+    assert "## Execution accuracy by scoring rule" in text
+    assert "| m1 | multiset | 100.0% |" in text
+    assert "| m1 | official | 50.0% |" in text
+    assert "| m1 | 100.0% |" in text
+    payload = json.loads(JsonRecord.render(record))
+    by_scoring = payload["reports"][0]["by_scoring"]
+    assert [bucket["scoring"] for bucket in by_scoring] == ["multiset", "official"]
+    assert [bucket["correct"] for bucket in by_scoring] == [2, 1]
+    assert [bucket["outcomes"] for bucket in by_scoring] == [2, 2]
+    assert payload["scoring"] == "multiset"
+
+
+def test_old_json_without_scoring_verdicts_still_loads() -> None:
+    payload = json.loads(JsonRecord.render(sample_record()))
+    assert payload["outcomes"][0]["accuracy_by_scoring"] == {}
+    for item in payload["outcomes"]:
+        item.pop("accuracy_by_scoring")
+    for report in payload["reports"]:
+        report.pop("by_scoring")
+    loaded = ExperimentRecord.model_validate_json(json.dumps(payload))
+    assert all(item.accuracy_by_scoring == {} for item in loaded.outcomes)
+    assert all(report.by_scoring == () for report in loaded.reports)
+    assert MarkdownReport().render(loaded).startswith("# NLQ benchmark report")
 
 
 # ---- CLI ---------------------------------------------------------------------

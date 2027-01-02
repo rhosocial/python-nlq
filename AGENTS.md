@@ -359,6 +359,13 @@ and content hashing only, never an execution path.
   test). Both share the reference canonical value tokens (`num:`/`text:`/
   `time:`/...), a documented approximation of TACO's raw SQLite equality that
   differs only in numeric formatting (e.g. `"007"` normalizes to a number).
+  Every outcome records both rules' verdicts for the same executed answer in
+  `CaseOutcome.accuracy_by_scoring` (validated to have both keys when present;
+  old records without it load with an empty map and no rule check), with
+  `execution_accuracy` equal to the selected rule's verdict; `ModelReport`
+  carries a per-scoring aggregate and the Markdown/JSON report exposes both
+  rules' accuracy and counts per model, so the two rules compare without
+  re-running the model.
 - Gold SQL executes only through the read-only reference connection
   (`ReadOnlySQLiteConnection`, a SQLite `mode=ro` URI, or
   `ReadOnlyPostgresConnection`, a PostgreSQL session with

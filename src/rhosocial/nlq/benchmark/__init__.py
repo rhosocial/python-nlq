@@ -15,6 +15,7 @@ from .contracts import (
     ExperimentRecord,
     ModelReport,
     Scoring,
+    ScoringReport,
 )
 from .datasets import (
     BundledDataset,
@@ -74,6 +75,7 @@ __all__ = [
     "ReferenceResult",
     "ResultNormalizer",
     "Scoring",
+    "ScoringReport",
     "ScenarioEnvironmentBuilder",
     "ScenarioLoader",
     "ScenarioManifest",

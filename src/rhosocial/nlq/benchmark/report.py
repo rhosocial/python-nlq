@@ -23,7 +23,9 @@ from .contracts import (
     DifficultyReport,
     ExperimentRecord,
     ModelReport,
+    ScoringReport,
 )
+from .scoring import AnswerScorer
 
 
 class WilsonScore:
@@ -74,12 +76,39 @@ class ModelReportBuilder:
             execution_accuracy=correct / len(outcomes) if outcomes else 0.0,
             wilson_low=low,
             wilson_high=high,
+            by_scoring=self.by_scoring(outcomes),
             by_difficulty=self.by_difficulty(outcomes),
             error_counts=self.error_counts(outcomes),
             average_attempts=self.average(outcome.attempts for outcome in outcomes),
             average_latency_ms=self.average(outcome.latency_ms for outcome in outcomes),
             average_cost_amount=self.average_cost(outcomes),
         )
+
+    def by_scoring(self, outcomes: Sequence[CaseOutcome]) -> tuple[ScoringReport, ...]:
+        """One accuracy report per scoring rule recorded on the outcomes."""
+        reports: list[ScoringReport] = []
+        for scoring in AnswerScorer.MODES:
+            verdicts = [
+                outcome.accuracy_by_scoring[scoring]
+                for outcome in outcomes
+                if scoring in outcome.accuracy_by_scoring
+            ]
+            if not verdicts:
+                continue
+            correct = sum(1 for verdict in verdicts if verdict)
+            total = len(verdicts)
+            low, high = WilsonScore.interval(correct, total)
+            reports.append(
+                ScoringReport(
+                    scoring=scoring,
+                    outcomes=total,
+                    correct=correct,
+                    execution_accuracy=correct / total,
+                    wilson_low=low,
+                    wilson_high=high,
+                )
+            )
+        return tuple(reports)
 
     def by_difficulty(self, outcomes: Sequence[CaseOutcome]) -> tuple[DifficultyReport, ...]:
         """One accuracy report per difficulty bucket that occurred."""
@@ -131,6 +160,7 @@ class MarkdownReport:
         lines: list[str] = ["# NLQ benchmark report", ""]
         lines.extend(self.header(record))
         lines.extend(self.accuracy_table(record))
+        lines.extend(self.scoring_table(record))
         lines.extend(self.difficulty_table(record))
         lines.extend(self.error_table(record))
         lines.extend(self.notes(record))
@@ -168,6 +198,25 @@ class MarkdownReport:
                 f"| {report.average_attempts:.2f} "
                 f"| {report.average_latency_ms:.1f} "
                 f"| {report.average_cost_amount} |"
+            )
+        lines.append("")
+        return lines
+
+    def scoring_table(self, record: ExperimentRecord) -> list[str]:
+        rows = [(report.model, bucket) for report in record.reports for bucket in report.by_scoring]
+        if not rows:
+            return []
+        lines = [
+            "## Execution accuracy by scoring rule",
+            "",
+            "| Model | Scoring | EX | 95% CI (Wilson) | Correct | Outcomes |",
+            "|---|---|---|---|---|---|",
+        ]
+        for model, bucket in rows:
+            lines.append(
+                f"| {model} | {bucket.scoring} | {bucket.execution_accuracy:.1%} "
+                f"| {bucket.wilson_low:.1%} - {bucket.wilson_high:.1%} "
+                f"| {bucket.correct} | {bucket.outcomes} |"
             )
         lines.append("")
         return lines
@@ -221,7 +270,9 @@ class MarkdownReport:
             "",
             "- **EX (execution accuracy)**: the model's validated plan executed and its "
             "normalized answer matched the gold statement's answer under the record's "
-            f"scoring mode ({scoring}). Values are compared by shared canonical tokens "
+            f"scoring mode ({scoring}). Every outcome also records both scoring rules' "
+            "verdicts for that same answer, and the table by scoring rule reports each "
+            "rule's accuracy and counts. Values are compared by shared canonical tokens "
             "(numbers and temporal values normalized; text exact), never SQL text.",
             "- **95% CI (Wilson)**: the Wilson score interval of the EX proportion; "
             "repeats are pooled as independent trials.",

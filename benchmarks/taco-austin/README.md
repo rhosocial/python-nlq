@@ -83,10 +83,13 @@ this directory.
 
 ### Scoring modes
 
-`run --scoring {multiset,official}` selects how an answer is judged; the
-default is `multiset`, and the chosen mode is stored in the record's `scoring`
-field (older records without the field load as `multiset`). The report and
-`report.md` state the mode and its rule.
+`run --scoring {multiset,official}` selects which verdict is the headline
+`execution_accuracy`; the default is `multiset`, and the chosen mode is stored
+in the record's `scoring` field (older records without the field load as
+`multiset`). Every outcome stores both rules' verdicts for the same answer
+(`accuracy_by_scoring`), and the report and `report.md` expose each rule's
+accuracy and counts per model, so the two rules can be compared without
+re-running the model.
 
 | Mode | Row order | Column order | Rule |
 |---|---|---|---|
@@ -116,10 +119,11 @@ field (older records without the field load as `multiset`). The report and
   only in numeric formatting (for example the text `"007"` normalizes to the
   number `7`).
 
-A stored `gold_result` carries the sorted row multiset only; when `official`
-scoring needs row order for a case whose gold SQL contains `order by`, the
-runner re-executes that gold statement once through the read-only reference
-connection to recover the driver's row order.
+A stored `gold_result` carries the sorted row multiset only; when the
+`official` verdict needs row order for a case whose gold SQL contains
+`order by` (always evaluated alongside `multiset`), the runner re-executes
+that gold statement once through the read-only reference connection to recover
+the driver's row order, before judging the model answer.
 
 ## Scope note (honest limits)
 

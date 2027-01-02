@@ -169,6 +169,10 @@ class CaseOutcome(BaseModel):
     calls (1, or 2 after the repair round); ``repaired`` says the accepted plan
     came from the repair round. ``plan_valid`` means a validated plan was
     produced at all, even if it later failed to execute.
+    ``accuracy_by_scoring`` records the verdict of both scoring rules for the
+    same executed answer; ``execution_accuracy`` is the selected rule's verdict
+    (``ExperimentRecord.scoring``). Old records without the map load with an
+    empty map and no rule check.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -181,6 +185,7 @@ class CaseOutcome(BaseModel):
     repaired: bool = False
     plan_valid: bool = False
     execution_accuracy: bool = False
+    accuracy_by_scoring: dict[Scoring, bool] = Field(default_factory=dict)
     error_category: ErrorCategory = "none"
     latency_ms: float = Field(default=0.0, ge=0.0)
     input_tokens: int = Field(default=0, ge=0)
@@ -198,6 +203,11 @@ class CaseOutcome(BaseModel):
             raise ValueError("execution accuracy requires a valid plan")
         if self.error_category == "none" and not self.execution_accuracy:
             raise ValueError("a case without an error must be an accurate answer")
+        if self.accuracy_by_scoring:
+            if set(self.accuracy_by_scoring) != {"multiset", "official"}:
+                raise ValueError("accuracy_by_scoring must record both scoring rules")
+            if any(self.accuracy_by_scoring.values()) and not self.plan_valid:
+                raise ValueError("a scoring verdict of accuracy requires a valid plan")
         return self
 
 
@@ -214,6 +224,19 @@ class DifficultyReport(BaseModel):
     wilson_high: float = Field(default=0.0, ge=0.0, le=1.0)
 
 
+class ScoringReport(BaseModel):
+    """Execution accuracy of one model under one scoring rule."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    scoring: Scoring
+    outcomes: int = Field(ge=0)
+    correct: int = Field(ge=0)
+    execution_accuracy: float = Field(default=0.0, ge=0.0, le=1.0)
+    wilson_low: float = Field(default=0.0, ge=0.0, le=1.0)
+    wilson_high: float = Field(default=0.0, ge=0.0, le=1.0)
+
+
 class ModelReport(BaseModel):
     """Aggregates of one model: accuracy with its interval, cost and errors.
 
@@ -221,6 +244,9 @@ class ModelReport(BaseModel):
     proportion. Repeats are pooled as independent trials, which is the usual
     benchmark convention; a run with ``repeats > 1`` is better read as the
     spread of individual attempts than as a population estimate.
+    ``by_scoring`` carries the same aggregate under each scoring rule recorded
+    on the outcomes; it is empty for an old record whose outcomes predate the
+    per-rule verdicts.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -231,6 +257,7 @@ class ModelReport(BaseModel):
     execution_accuracy: float = Field(default=0.0, ge=0.0, le=1.0)
     wilson_low: float = Field(default=0.0, ge=0.0, le=1.0)
     wilson_high: float = Field(default=0.0, ge=0.0, le=1.0)
+    by_scoring: tuple[ScoringReport, ...] = ()
     by_difficulty: tuple[DifficultyReport, ...] = ()
     error_counts: dict[str, int] = Field(default_factory=dict)
     average_attempts: float = Field(default=0.0, ge=0.0)
@@ -260,6 +287,18 @@ class ExperimentRecord(BaseModel):
     timestamp: datetime
     outcomes: tuple[CaseOutcome, ...] = ()
     reports: tuple[ModelReport, ...] = ()
+
+    @model_validator(mode="after")
+    def validate_selected_scoring_matches(self) -> ExperimentRecord:
+        for outcome in self.outcomes:
+            if not outcome.accuracy_by_scoring:
+                continue
+            verdict = outcome.accuracy_by_scoring[self.scoring]
+            if verdict != outcome.execution_accuracy:
+                raise ValueError(
+                    "execution_accuracy must equal the selected scoring rule's verdict"
+                )
+        return self
 
     def report(self, model: str) -> ModelReport | None:
         for report in self.reports:

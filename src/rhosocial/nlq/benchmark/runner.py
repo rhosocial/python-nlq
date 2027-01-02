@@ -8,9 +8,11 @@ repair round as production -- links the parsed draft to a semantic request, lets
 the production :class:`~rhosocial.nlq.generation.compiler.PlanCompiler` build the
 expression and executes it through the normal
 :class:`~rhosocial.nlq.engine.executor.PlanExecutor`. The answer it returns is
-compared with the reference answer of the case using the selected ``scoring``
-rule (``multiset`` by default, or ``official``; see :mod:`.scoring`), and the
-rule is recorded on the experiment record.
+compared with the reference answer of the case under both scoring rules
+(``multiset`` and ``official``; see :mod:`.scoring`). Both verdicts are stored
+on the outcome -- the selected ``scoring`` rule's verdict is
+``execution_accuracy`` and the selected rule is recorded on the experiment
+record -- so one run answers the two rules for the very same model answer.
 
 Nothing about the model execution path changes here. The only benchmark-specific
 pieces are around it:
@@ -424,17 +426,17 @@ class BenchmarkRunner:
         return answers
 
     def needs_ordered_gold(self, case: BenchmarkCase, stored: ReferenceResult) -> bool:
-        """Whether ``official`` scoring must re-run gold SQL to recover row order.
+        """Whether the reference must re-run gold SQL to recover row order.
 
         A stored ``gold_result`` carries the sorted multiset only. Under the
         official rule a gold statement containing ``order by`` is compared as an
-        ordered sequence, so the read-only reference executes it once to keep
-        the driver's row order. The other stored columns and rows still agree;
-        the freshly normalized result replaces them.
+        ordered sequence, so whenever both rules are recorded the read-only
+        reference executes it once to keep the driver's row order. The other
+        stored columns and rows still agree; the freshly normalized result
+        replaces them.
         """
         return (
-            self._scoring == "official"
-            and bool(stored.rows)
+            bool(stored.rows)
             and not stored.ordered_rows
             and OfficialEquivalence.order_matters(case.gold_sql)
         )
@@ -505,6 +507,7 @@ class BenchmarkRunner:
         repaired = False
         plan_valid = False
         accuracy = False
+        verdicts: dict[Scoring, bool] = {"multiset": False, "official": False}
         category: ErrorCategory = "none"
         detail = ""
         try:
@@ -538,11 +541,13 @@ class BenchmarkRunner:
         if category == "provider_error":
             attempts = min(usage.calls, 2)
         if plan_valid:
-            category, accuracy, detail = self.judge(plan, executor, reference, case.gold_sql)
+            category, verdicts, detail = self.judge(plan, executor, reference, case.gold_sql)
+            accuracy = verdicts[self._scoring]
         latency_ms = max(0.0, (self._clock.now() - started) * 1_000.0)
         if latency_ms > self._case_timeout_seconds * 1_000.0:
             category = "timeout"
             accuracy = False
+            verdicts = {"multiset": False, "official": False}
             detail = detail or "case exceeded its time budget"
         return CaseOutcome(
             case_id=case.id,
@@ -553,6 +558,7 @@ class BenchmarkRunner:
             repaired=repaired,
             plan_valid=plan_valid,
             execution_accuracy=accuracy,
+            accuracy_by_scoring=verdicts,
             error_category=category,
             latency_ms=latency_ms,
             input_tokens=usage.input_tokens,
@@ -571,23 +577,31 @@ class BenchmarkRunner:
         executor: PlanExecutor,
         reference: ReferenceResult,
         gold_sql: str,
-    ) -> tuple[ErrorCategory, bool, str]:
-        """Execute the compiled plan and compare; the tuple is category, EX, detail."""
+    ) -> tuple[ErrorCategory, dict[Scoring, bool], str]:
+        """Execute the compiled plan and compare under every scoring rule.
+
+        The tuple is category, both rules' verdicts on the same normalized
+        answer, and detail. The selected rule only decides the error category.
+        """
+        failed: dict[Scoring, bool] = {"multiset": False, "official": False}
         try:
             result = executor.execute(plan)
         except QueryTimeoutError as exc:
-            return "timeout", False, self.short(exc)
+            return "timeout", failed, self.short(exc)
         except UnsupportedPlanFeatureError as exc:
-            return "unsupported", False, self.short(exc)
+            return "unsupported", failed, self.short(exc)
         except PlanInvalidError as exc:
-            return "execution_error", False, self.short(exc)
+            return "execution_error", failed, self.short(exc)
         except Exception as exc:  # noqa: BLE001 - a failed execution is a case outcome
-            return "execution_error", False, self.short(exc)
+            return "execution_error", failed, self.short(exc)
         predicted = ReferenceResult.from_query_result(result)
-        accuracy = AnswerScorer.matches(self._scoring, reference, predicted, gold_sql)
-        if not accuracy:
-            return "wrong_result", False, "result differs from the reference answer"
-        return "none", True, ""
+        verdicts: dict[Scoring, bool] = {
+            mode: AnswerScorer.matches(mode, reference, predicted, gold_sql)
+            for mode in AnswerScorer.MODES
+        }
+        if not verdicts[self._scoring]:
+            return "wrong_result", verdicts, "result differs from the reference answer"
+        return "none", verdicts, ""
 
     @classmethod
     def short(cls, exc: BaseException) -> str:

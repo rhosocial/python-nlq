@@ -193,6 +193,12 @@ Two scoring modes are available, selected with `--scoring {multiset,official}`
   equality this differs only in numeric formatting (e.g. `"007"` normalizes to a
   number), a documented approximation.
 
+Every outcome stores both rules' verdicts for the same executed answer
+(`accuracy_by_scoring`: `multiset` and `official`), and the report exposes each
+rule's accuracy and counts per model, so the two rules can be compared without
+re-running the model; `--scoring` only selects which verdict is the headline
+`execution_accuracy`.
+
 ```powershell
 # The chat service is built from the NLQ_LLM_CENTER_* environment (the llm-center
 # REST deployment and the caller's access token).
@@ -250,6 +256,7 @@ carries a bounded deadline and output-token budget.
 |---|---|
 | EX | execution accuracy, the primary metric, judged under the record's `scoring` mode |
 | Scoring | `multiset` (default) or `official` (TACO `result_eq` equivalence); see above |
+| EX by scoring rule | per model, the accuracy and counts under both `multiset` and `official` recorded on the same answers |
 | 95% CI (Wilson) | score interval of the EX proportion; repeats are pooled as independent trials |
 | Attempts | draft parses spent per case (1, or 2 after the repair round) |
 | Error taxonomy | `generation_failed`, `provider_error`, `execution_error`, `unsupported`, `timeout`, `wrong_result` |
