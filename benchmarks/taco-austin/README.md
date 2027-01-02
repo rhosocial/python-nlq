@@ -13,7 +13,7 @@ query files; its SQLite database is not committed here).
 | `scenario.json` | manifest: source, catalog version, relative paths and target (`postgres`) |
 | `catalog.json` | published `CatalogDocument`: 10 entities, their fields, relations, read casts and the `nlq_walkthrough` layout, with `content_sha256` |
 | `dataset.json` | `ExternalDatasetDocument`: the runnable cases with rewritten gold SQL and normalized `gold_result`, with `content_sha256` |
-| `report.json` | what generation found: query/case counts, skipped cases with reasons and failure kinds, stored-result comparison |
+| `report.json` | what generation found: query/case counts, skipped cases with reasons and failure kinds, stored-result comparison, and the `validity` audit (coverage, SQL feature profile, mismatch signals with manual triage, clean subset) |
 | `tools/import_taco.py` | import the TACO SQLite database into PostgreSQL (`nlq_walkthrough`) |
 | `tools/generate.py` | generate `dataset.json`, `catalog.json`, `scenario.json` and `report.json` |
 | `tools/selftest.py` | validate the scenario files and digests; print counts (no model needed) |
@@ -124,6 +124,59 @@ A stored `gold_result` carries the sorted row multiset only; when the
 `order by` (always evaluated alongside `multiset`), the runner re-executes
 that gold statement once through the read-only reference connection to recover
 the driver's row order, before judging the model answer.
+
+## Dataset validity
+
+The TACO dataset itself has validity and expressiveness gaps. The database and
+the stored data are authoritative: nothing in the data, catalog, gold SQL or
+gold results is rewritten to fit the dataset. The generator records the gaps
+truthfully in `report.json` under `validity` so every score can be read with its
+coverage.
+
+- **Coverage**: 215 query files, 198 with a natural-language question, 187
+  runnable on the imported schema; 11 skipped (all `gold_sql_failed`): 4
+  `scalar_subquery_multiple_rows`, 4 `invalid_input_syntax`, 2
+  `operator_mismatch`, 1 `function_not_exist`. These are SQLite-specific gold
+  statements or source-data spellings that do not run as-is on PostgreSQL
+  (`$0.00` cast to `real`, `''` cast to `bigint`, `avg(text)`, `text = bigint`),
+  not NLQ system errors.
+- **Stored results**: the raw files store at most the first 10 rows. Of the 67
+  runnable cases that carry stored results, 48 match the reference answer on the
+  full imported database, 19 are truncated by that 10-row cap and 0 diverge.
+  The 19 truncations are a raw-dataset artifact, not a system error.
+- **Gold SQL feature profile** (187 runnable cases, inspected regex over the
+  rewritten gold SQL): JOIN 28, subquery 27, GROUP BY 67, HAVING 9, DISTINCT 21,
+  ORDER BY 0, LIMIT 7, CAST 19, `COUNT(*)` 20, LIKE 6, any aggregate 72
+  (COUNT 60, AVG 11, MIN 11, MAX 11; no SUM). Today's semantic draft vocabulary
+  can express joins (inner/left/right/full), grouping/HAVING, distinct, ordering,
+  limit, `in`/`not_in`/`between`/`is_null`/`is_not_null`/`contains`, comparisons,
+  `count_distinct` and aggregates on fields. It cannot express subqueries (27
+  cases; listed as `validity.inexpressible_gold_cases`), arithmetic/CAST
+  expressions, `COUNT(*)` over rows, or cross-column expressions. Those 27
+  subquery cases are the clear-cut inexpressible class.
+- **Question ↔ gold mismatch signals**: a transparent heuristic (keyword checks
+  for phone, website, address/location, distance, ratings/reviews, booking, email,
+  hours, coordinates, and a question mentioning golf while the gold SQL does not
+  query the golf table) flags 66 candidate cases whose natural-language question
+  asks for something the gold SQL does not deliver. Every candidate was manually
+  triaged (`validity.reviewed_mismatches`): 54 confirmed mismatches, 12 false
+  positives (the keyword appears only as motivation or scenario prose).
+  Representative confirmed mismatches ask for distance, ratings, opening hours,
+  coordinates, websites, email or reservation support while the gold projects
+  only `name, phone, location`; several late cases pair a golf/traffic/procurement
+  question with an unrelated `land_database_2021` or summer-meal query. The
+  candidate list is heuristic and reviewed, not exhaustive.
+- **Clean subset**: runnable cases whose gold SQL has no subquery and that are
+  not flagged by any mismatch signal; flagged candidates stay excluded even when
+  triaged as false positives. That is **100 clean cases** (`validity.clean_cases`
+  and `validity.clean_case_ids`).
+
+Policy for reporting execution accuracy (EX): always state the coverage. Report
+both **EX on the 187 runnable cases** and **EX on the clean subset of 100 cases**;
+they answer different questions (coverage-dependent performance versus
+performance on cases whose question, gold SQL and schema agree and whose gold is
+expressible in the draft vocabulary). The clean-subset EX is derived from the
+same experiment outcomes, filtered by case id; no model is re-run for it.
 
 ## Scope note (honest limits)
 

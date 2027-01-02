@@ -191,6 +191,109 @@ class SkippedCase(BaseModel):
     detail: str = ""
 
 
+class CoverageSummary(BaseModel):
+    """How the 215 raw query files reduce to runnable cases."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    query_files: int = Field(ge=0)
+    with_question: int = Field(ge=0)
+    runnable: int = Field(ge=0)
+    skipped: int = Field(ge=0)
+    skipped_by_reason: dict[str, int] = Field(default_factory=dict)
+    skipped_by_failure_kind: dict[str, int] = Field(default_factory=dict)
+
+
+class StoredResultsSummary(BaseModel):
+    """Comparison of the raw dataset's stored first-10 results with the reference."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    present: int = Field(ge=0)
+    consistent: int = Field(ge=0)
+    truncated: int = Field(ge=0)
+    divergent: int = Field(ge=0)
+    divergent_case_ids: tuple[str, ...] = ()
+
+
+class FeatureProfile(BaseModel):
+    """Regex-based SQL feature counts over the runnable rewritten gold SQL.
+
+    ``features`` holds one count per inspected regex; ``notes`` states for each
+    feature whether the semantic draft vocabulary can express it today.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    features: dict[str, int] = Field(default_factory=dict)
+    aggregate_calls: dict[str, int] = Field(default_factory=dict)
+    expressible_today: tuple[str, ...] = ()
+    not_expressible_today: tuple[str, ...] = ()
+    notes: dict[str, str] = Field(default_factory=dict)
+    can_express: tuple[str, ...] = ()
+    cannot_express: tuple[str, ...] = ()
+
+
+class InexpressibleGoldCases(BaseModel):
+    """The clear-cut inexpressible class: gold SQL with a subquery."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    count: int = Field(ge=0)
+    case_ids: tuple[str, ...] = ()
+    reason: str = "gold SQL contains a subquery (SELECT inside parentheses)"
+
+
+class MismatchRule(BaseModel):
+    """One transparent keyword/column heuristic check."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    signal: str
+    question_pattern: str
+    gold_evidence_pattern: str
+
+
+class MismatchSignal(BaseModel):
+    """A candidate case and the heuristic signals that fired on it."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    case_id: str
+    signals: tuple[str, ...]
+
+
+class ReviewedMismatch(BaseModel):
+    """Manual triage of one heuristic candidate."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    case_id: str
+    question_gold_mismatch: bool
+    reason: str
+
+
+class ValidityReport(BaseModel):
+    """Dataset validity audit: coverage, stored results, SQL profile, mismatches."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    coverage: CoverageSummary
+    stored_results: StoredResultsSummary
+    feature_profile: FeatureProfile
+    inexpressible_gold_cases: InexpressibleGoldCases
+    mismatch_heuristic: tuple[MismatchRule, ...] = ()
+    mismatch_signals: tuple[MismatchSignal, ...] = ()
+    mismatch_signal_count: int = Field(default=0, ge=0)
+    reviewed_mismatches: tuple[ReviewedMismatch, ...] = ()
+    reviewed_mismatch_count: int = Field(default=0, ge=0)
+    reviewed_true_count: int = Field(default=0, ge=0)
+    reviewed_false_count: int = Field(default=0, ge=0)
+    clean_definition: str = ""
+    clean_cases: int = Field(default=0, ge=0)
+    clean_case_ids: tuple[str, ...] = ()
+
+
 class LoadReport(BaseModel):
     """What loading the query directory found, with its skip breakdown."""
 
@@ -206,6 +309,7 @@ class LoadReport(BaseModel):
     stored_results_consistent: int = Field(default=0, ge=0)
     stored_results_truncated: int = Field(default=0, ge=0)
     stored_results_divergent: tuple[str, ...] = ()
+    validity: ValidityReport | None = None
 
 
 @dataclass(frozen=True)
@@ -607,6 +711,570 @@ class CatalogBuilder:
         return candidate
 
 
+class DatasetAudit:
+    """Truthful, reproducible validity audit computed over the runnable cases.
+
+    Every check is an explicit, inspected regular expression or a stored manual
+    triage entry: nothing is inferred from the model or rewritten to fit the
+    dataset. The data and the database stay authoritative.
+    """
+
+    #: Inspected regexes over the rewritten gold SQL (case-insensitive).
+    FEATURE_RULES: tuple[tuple[str, str], ...] = (
+        ("join", r"\bJOIN\b"),
+        ("subquery", r"\(\s*SELECT\b"),
+        ("group_by", r"\bGROUP\s+BY\b"),
+        ("having", r"\bHAVING\b"),
+        ("distinct", r"\bDISTINCT\b"),
+        ("order_by", r"\bORDER\s+BY\b"),
+        ("limit", r"\bLIMIT\b"),
+        ("cast", r"\bCAST\s*\("),
+        ("count_star", r"\bCOUNT\s*\(\s*\*\s*\)"),
+        ("like", r"\bLIKE\b"),
+        ("aggregate", r"\b(?:COUNT|SUM|AVG|MIN|MAX)\s*\("),
+    )
+
+    #: Aggregate function calls counted separately by function name.
+    AGGREGATE_FUNCTIONS: tuple[str, ...] = ("count", "sum", "avg", "min", "max")
+
+    #: Whether today's semantic draft vocabulary can express each SQL feature.
+    FEATURE_EXPRESSIBILITY: dict[str, tuple[bool, str]] = {
+        "join": (
+            True,
+            "draft joins name catalog relations (inner/left/right/full); the join "
+            "kinds used here are expressible",
+        ),
+        "subquery": (False, "the draft vocabulary has no subquery node"),
+        "group_by": (True, "grouping by semantic fields"),
+        "having": (True, "HAVING on grouped aggregates"),
+        "distinct": (True, "distinct flag"),
+        "order_by": (True, "field ordering terms"),
+        "limit": (True, "row limit"),
+        "cast": (
+            False,
+            "arithmetic/CAST expressions over SQL columns are not in the draft vocabulary",
+        ),
+        "count_star": (
+            False,
+            "COUNT(*) over rows is not expressible; only aggregates on fields and "
+            "count_distinct exist",
+        ),
+        "like": (True, "contains filter (LIKE)"),
+        "aggregate": (
+            True,
+            "aggregates on fields (COUNT/SUM/AVG/MIN/MAX) and count_distinct",
+        ),
+    }
+
+    CAN_EXPRESS: tuple[str, ...] = (
+        "joins (inner/left/right/full)",
+        "grouping and HAVING",
+        "distinct",
+        "ordering (including nulls first/last)",
+        "limit",
+        "in / not_in / between / is_null / is_not_null / contains / comparisons",
+        "count_distinct",
+        "aggregates on fields (COUNT/SUM/AVG/MIN/MAX)",
+    )
+    CANNOT_EXPRESS: tuple[str, ...] = (
+        "subqueries",
+        "arithmetic or CAST expressions over SQL columns",
+        "COUNT(*) over rows",
+        "cross-column expressions",
+    )
+
+    #: Heuristic keyword/column checks. Each rule fires when the question
+    #: matches ``question_pattern`` and the rewritten gold SQL contains no
+    #: ``gold_evidence_pattern``. They are coarse, transparent candidates for
+    #: manual triage -- not proof of a mismatch, and not exhaustive.
+    MISMATCH_RULES: tuple[tuple[str, str, str], ...] = (
+        (
+            "question_mentions_phone",
+            r"\b(phone|telephone|contact numbers?|contact details?|contact information)\b",
+            r"\b(phone|telephone|contact)\b",
+        ),
+        (
+            "question_mentions_website",
+            r"\b(websites?|web sites?|url|official sites?|booking links?)\b",
+            r"\b(website|url)\b",
+        ),
+        (
+            "question_mentions_address_or_location",
+            r"\b(address(?:es)?|locations?|streets?)\b",
+            r"\b(location|address|street)\b",
+        ),
+        (
+            "question_mentions_distance",
+            r"\b(distance|nearest|closest|nearby|near me|proximity|radius|"
+            r"within \d+ (?:miles?|minutes?)|miles away)\b",
+            r"\b(distance|latitude|longitude|lat|lon|geom|st_distance|haversine|6371)\b",
+        ),
+        (
+            "question_mentions_rating_or_reviews",
+            r"\b(ratings?|reviews?|stars?|scorecards?|score cards?|well-reviewed|"
+            r"well-rated|highly-rated)\b",
+            r"\b(rating|review|star|scorecard)\b",
+        ),
+        (
+            "question_mentions_booking",
+            r"\b(book|booking|bookable|reserve|reservation|tee ?times?)\b",
+            r"\b(book|tee_time|teetime|reservation)\b",
+        ),
+        ("question_mentions_email", r"\bemails?\b", r"\bemail\b"),
+        (
+            "question_mentions_hours",
+            r"\b(opening hours|office hours|hours of operation|business hours|"
+            r"open hours|operating hours|specific hours)\b",
+            r"\b(hours|opening|business_hours|open_time)\b",
+        ),
+        (
+            "question_mentions_coordinates",
+            r"\b(latitude|longitude|coordinates|geographic coordinates)\b",
+            r"\b(latitude|longitude|lat|lon|geom|point)\b",
+        ),
+        (
+            "question_mentions_golf_but_gold_does_not_query_golf_courses",
+            r"\b(golf|tee ?times?)\b",
+            r"golf_courses_in_austin",
+        ),
+    )
+
+    #: Manual triage of every current heuristic candidate (one-line verdict).
+    #: ``case_id -> (question_gold_mismatch, reason)``. The builder refuses to
+    #: write a report when the candidate set and this table drift apart.
+    REVIEWED_MISMATCHES: dict[str, tuple[bool, str]] = {
+        "taco-austin-3": (
+            True,
+            "asks distance, service ratings and tee-time booking; gold projects only "
+            "name/phone/location.",
+        ),
+        "taco-austin-9": (
+            False,
+            "opening hours and booking are inquiry purposes; gold delivers the requested "
+            "phone/address with filters.",
+        ),
+        "taco-austin-10": (
+            False,
+            "booking is only a motivation; gold projects the requested name/phone/location.",
+        ),
+        "taco-austin-26": (
+            True,
+            "asks addresses; gold projects name/phone with a NOT IN subquery only.",
+        ),
+        "taco-austin-39": (
+            True,
+            "asks geographic-location vicinity checks and a golf-name filter; gold only "
+            "counts markings per subtype via a name join.",
+        ),
+        "taco-austin-41": (
+            False,
+            "'bookable' describes the venues; gold projects the requested name/phone/address "
+            "with non-null filters.",
+        ),
+        "taco-austin-46": (
+            True,
+            "asks geographical coordinates and scale/features; gold projects "
+            "name/phone/location only.",
+        ),
+        "taco-austin-56": (
+            True,
+            "asks addresses and business hours; gold projects name/phone only.",
+        ),
+        "taco-austin-59": (
+            True,
+            "asks latitude/longitude coordinates and a complete-address filter; gold "
+            "projects name/phone with location IS NOT NULL.",
+        ),
+        "taco-austin-73": (
+            True,
+            "asks funding totals by period, category and location; gold projects course "
+            "name plus one HUB scalar subquery.",
+        ),
+        "taco-austin-74": (
+            True,
+            "asks specific time and location; gold projects year and fatality count only.",
+        ),
+        "taco-austin-75": (
+            True,
+            "asks address; gold projects name/phone only.",
+        ),
+        "taco-austin-83": (
+            True,
+            "asks to check online booking support; gold projects name/phone/location with "
+            "a phone filter.",
+        ),
+        "taco-austin-92": (
+            False,
+            "booking is only a motivation; gold projects the requested name/phone/location.",
+        ),
+        "taco-austin-93": (
+            True,
+            "asks business hours; gold projects name/phone/location/website.",
+        ),
+        "taco-austin-94": (
+            True,
+            "asks addresses and highly-rated courses; gold filters three course names and "
+            "projects name/phone.",
+        ),
+        "taco-austin-95": (
+            False,
+            "'key locations' refers to road sections, not a column; gold returns "
+            "max/min fatalities per year.",
+        ),
+        "taco-austin-100": (
+            True,
+            "asks distance, ratings and tee-time booking; gold projects "
+            "name/phone/location only.",
+        ),
+        "taco-austin-104": (
+            True,
+            "asks latitude/longitude coordinates; gold projects name/phone/location only.",
+        ),
+        "taco-austin-108": (
+            True,
+            "asks sorting by distance and mentions opening hours; gold has no distance sort "
+            "or hours column.",
+        ),
+        "taco-austin-112": (
+            True,
+            "asks business hours, websites and email addresses; gold projects "
+            "name/phone/location only.",
+        ),
+        "taco-austin-117": (
+            True,
+            "asks business hours and group reservation/booking info; gold projects "
+            "name/phone/location/website.",
+        ),
+        "taco-austin-129": (
+            True,
+            "asks location, scale and management status; gold projects name/phone with a "
+            "NOT IN filter only.",
+        ),
+        "taco-austin-132": (
+            True,
+            "asks precise geographic coordinates; gold projects "
+            "name/phone/location/website only.",
+        ),
+        "taco-austin-150": (
+            False,
+            "booking is only a purpose; gold projects the requested name/phone.",
+        ),
+        "taco-austin-152": (
+            True,
+            "asks MBE payments and traffic-safety correlation; gold selects HUB payments "
+            "via a single agency/record join.",
+        ),
+        "taco-austin-159": (
+            True,
+            "asks addresses; gold projects name/phone only.",
+        ),
+        "taco-austin-160": (
+            False,
+            "opening hours and booking are inquiry purposes; gold delivers the requested "
+            "phone/address with filters.",
+        ),
+        "taco-austin-161": (
+            True,
+            "asks addresses and highly-rated courses; gold filters three course names and "
+            "projects name/phone.",
+        ),
+        "taco-austin-162": (
+            True,
+            "asks latitude/longitude coordinates and a complete-address filter; gold "
+            "projects name/phone with location IS NOT NULL.",
+        ),
+        "taco-austin-167": (
+            False,
+            "'bookable' describes the venues; gold returns the requested name/phone for all "
+            "courses.",
+        ),
+        "taco-austin-176": (
+            True,
+            "asks MBE totals, proportions and quarterly distribution; gold projects course "
+            "name plus one HUB scalar subquery.",
+        ),
+        "taco-austin-178": (
+            True,
+            "asks address; gold projects name/phone only.",
+        ),
+        "taco-austin-184": (
+            True,
+            "asks location coordinates and scale; gold groups by location text with a "
+            "distinct course count.",
+        ),
+        "taco-austin-186": (
+            True,
+            "asks bookable courses and online-booking availability/features; gold projects "
+            "name/phone/location with a phone filter.",
+        ),
+        "taco-austin-190": (
+            True,
+            "asks district/location and coverage percentages; gold projects agency/school "
+            "and a row count only.",
+        ),
+        "taco-austin-194": (
+            True,
+            "asks geographic coordinates; gold projects name/phone/location only.",
+        ),
+        "taco-austin-195": (
+            False,
+            "booking is only a motivation; gold projects the requested "
+            "name/phone/location with a phone filter.",
+        ),
+        "taco-austin-196": (
+            True,
+            "asks ratings, map distribution and opening hours/pricing; gold projects "
+            "name/phone/location/website.",
+        ),
+        "taco-austin-197": (
+            False,
+            "opening hours are an inquiry topic; gold delivers the requested contact "
+            "numbers for the three named clubs.",
+        ),
+        "taco-austin-203": (
+            False,
+            "booking is only a purpose; gold projects the requested name/phone/address "
+            "with a phone filter.",
+        ),
+        "taco-austin-207": (
+            True,
+            "asks map coordinates; gold projects name/phone/location only.",
+        ),
+        "taco-austin-211": (
+            True,
+            "asks business hours and phone-reservation support; gold projects "
+            "name/phone/location with a phone filter.",
+        ),
+        "taco-austin-227": (
+            False,
+            "booking is only a motivation; gold projects the requested name/phone/location.",
+        ),
+        "taco-austin-235": (
+            True,
+            "asks whether online/phone reservations are supported; gold projects "
+            "name/phone/location/website only.",
+        ),
+        "taco-austin-251": (
+            True,
+            "asks whether phone reservations are supported; gold projects "
+            "name/phone/location only.",
+        ),
+        "taco-austin-253": (
+            True,
+            "asks addresses and email addresses; gold projects name/phone only.",
+        ),
+        "taco-austin-259": (
+            True,
+            "asks addresses; gold projects name/phone with a NOT IN subquery only.",
+        ),
+        "taco-austin-262": (
+            True,
+            "asks addresses; gold projects name/phone only.",
+        ),
+        "taco-austin-267": (
+            True,
+            "asks official website links and service ratings; gold projects name/phone only.",
+        ),
+        "taco-austin-270": (
+            True,
+            "asks addresses; gold projects name/phone only.",
+        ),
+        "taco-austin-276": (
+            True,
+            "asks public/reservation filters and distance-or-rating sorting; gold projects "
+            "unfiltered name/phone.",
+        ),
+        "taco-austin-283": (
+            True,
+            "asks addresses, public status and business hours; gold projects name/phone only.",
+        ),
+        "taco-austin-285": (
+            True,
+            "asks well-rated courses and rental/coaching services; gold projects "
+            "name/phone/location with phone/location filters.",
+        ),
+        "taco-austin-297": (
+            True,
+            "asks business hours and course features/services; gold projects "
+            "name/phone/location only.",
+        ),
+        "taco-austin-299": (
+            True,
+            "question asks golf-course contact details; gold selects land_database_2021 "
+            "pid/situs rows.",
+        ),
+        "taco-austin-303": (
+            True,
+            "question asks golf-course location/scale/management status; gold aggregates "
+            "land_database_2021 employees.",
+        ),
+        "taco-austin-306": (
+            True,
+            "question asks traffic-sign subtype counts matching golf-course names; gold "
+            "selects land_database_2021 council/situs.",
+        ),
+        "taco-austin-307": (
+            True,
+            "question asks golf-course names and award status; gold selects "
+            "land_database_2021 council and a comparison flag.",
+        ),
+        "taco-austin-309": (
+            True,
+            "question asks golf-course coordinates/contact/address; gold counts summer-meal "
+            "sites by county.",
+        ),
+        "taco-austin-313": (
+            True,
+            "question asks bookable golf courses near downtown with name/address/contact/"
+            "hours; gold selects land_database_2021 council/situs.",
+        ),
+        "taco-austin-314": (
+            True,
+            "asks contact numbers; gold projects only course name with LIMIT 10.",
+        ),
+        "taco-austin-317": (
+            True,
+            "question asks golf-course names/contact/address; gold selects land_database_2021 "
+            "pid/situs.",
+        ),
+        "taco-austin-320": (
+            True,
+            "question asks golf-course name/address/phone/hours; gold selects "
+            "land_database_2021 council/created_by.",
+        ),
+        "taco-austin-327": (
+            True,
+            "question asks traffic-sign subtype distribution matching golf-course names; "
+            "gold aggregates land_database_2021 employees.",
+        ),
+        "taco-austin-329": (
+            True,
+            "question asks golf-course website/contact/ratings; gold selects "
+            "land_database_2021 council_di.",
+        ),
+    }
+
+    CLEAN_DEFINITION = (
+        "runnable cases whose gold SQL contains no subquery (the clear-cut inexpressible "
+        "class) and that are not flagged by any mismatch signal; flagged candidates stay "
+        "excluded even when reviewed as false positives"
+    )
+
+    def feature_profile(self, cases: Sequence[BenchmarkCase]) -> FeatureProfile:
+        features: dict[str, int] = {}
+        expressible: list[str] = []
+        not_expressible: list[str] = []
+        notes: dict[str, str] = {}
+        for name, pattern in self.FEATURE_RULES:
+            regex = re.compile(pattern, re.IGNORECASE)
+            features[name] = sum(1 for case in cases if regex.search(case.gold_sql))
+            can, note = self.FEATURE_EXPRESSIBILITY[name]
+            (expressible if can else not_expressible).append(name)
+            notes[name] = note
+        aggregate_calls: dict[str, int] = {}
+        for function in self.AGGREGATE_FUNCTIONS:
+            regex = re.compile(rf"\b{function.upper()}\s*\(", re.IGNORECASE)
+            aggregate_calls[function] = sum(1 for case in cases if regex.search(case.gold_sql))
+        return FeatureProfile(
+            features=features,
+            aggregate_calls=aggregate_calls,
+            expressible_today=tuple(expressible),
+            not_expressible_today=tuple(not_expressible),
+            notes=notes,
+            can_express=self.CAN_EXPRESS,
+            cannot_express=self.CANNOT_EXPRESS,
+        )
+
+    def mismatch_signals(self, cases: Sequence[BenchmarkCase]) -> tuple[MismatchSignal, ...]:
+        rules = [
+            (
+                signal,
+                re.compile(question_pattern, re.IGNORECASE),
+                re.compile(gold_evidence, re.IGNORECASE),
+            )
+            for signal, question_pattern, gold_evidence in self.MISMATCH_RULES
+        ]
+        signals: list[MismatchSignal] = []
+        for case in cases:
+            fired = tuple(
+                signal
+                for signal, question_rx, gold_rx in rules
+                if question_rx.search(case.question) and not gold_rx.search(case.gold_sql)
+            )
+            if fired:
+                signals.append(MismatchSignal(case_id=case.id, signals=fired))
+        return tuple(signals)
+
+    def reviewed_mismatches(
+        self, candidates: Sequence[MismatchSignal]
+    ) -> tuple[ReviewedMismatch, ...]:
+        candidate_ids = {candidate.case_id for candidate in candidates}
+        triaged = set(self.REVIEWED_MISMATCHES)
+        missing = sorted(candidate_ids - triaged)
+        extra = sorted(triaged - candidate_ids)
+        if missing or extra:
+            raise ValueError(
+                "manual mismatch triage is out of date: "
+                f"unreviewed={missing} stale={extra}"
+            )
+        return tuple(
+            ReviewedMismatch(
+                case_id=candidate.case_id,
+                question_gold_mismatch=self.REVIEWED_MISMATCHES[candidate.case_id][0],
+                reason=self.REVIEWED_MISMATCHES[candidate.case_id][1],
+            )
+            for candidate in candidates
+        )
+
+    def build(
+        self,
+        cases: Sequence[BenchmarkCase],
+        *,
+        coverage: CoverageSummary,
+        stored: StoredResultsSummary,
+    ) -> ValidityReport:
+        profile = self.feature_profile(cases)
+        subquery_ids = tuple(
+            case.id
+            for case in cases
+            if re.search(r"\(\s*SELECT\b", case.gold_sql, re.IGNORECASE)
+        )
+        candidates = self.mismatch_signals(cases)
+        reviewed = self.reviewed_mismatches(candidates)
+        flagged = {candidate.case_id for candidate in candidates}
+        subquery_set = set(subquery_ids)
+        clean_ids = tuple(
+            case.id
+            for case in cases
+            if case.id not in subquery_set and case.id not in flagged
+        )
+        return ValidityReport(
+            coverage=coverage,
+            stored_results=stored,
+            feature_profile=profile,
+            inexpressible_gold_cases=InexpressibleGoldCases(
+                count=len(subquery_ids), case_ids=subquery_ids
+            ),
+            mismatch_heuristic=tuple(
+                MismatchRule(
+                    signal=signal,
+                    question_pattern=question_pattern,
+                    gold_evidence_pattern=gold_evidence,
+                )
+                for signal, question_pattern, gold_evidence in self.MISMATCH_RULES
+            ),
+            mismatch_signals=candidates,
+            mismatch_signal_count=len(candidates),
+            reviewed_mismatches=reviewed,
+            reviewed_mismatch_count=len(reviewed),
+            reviewed_true_count=sum(1 for item in reviewed if item.question_gold_mismatch),
+            reviewed_false_count=sum(1 for item in reviewed if not item.question_gold_mismatch),
+            clean_definition=self.CLEAN_DEFINITION,
+            clean_cases=len(clean_ids),
+            clean_case_ids=clean_ids,
+        )
+
+
 class DatasetBuilder:
     """Rewrite the TACO query files and compute gold results on the reference."""
 
@@ -796,6 +1464,22 @@ class DatasetBuilder:
             reasons[entry.reason] = reasons.get(entry.reason, 0) + 1
             if entry.failure_kind is not None:
                 failures[entry.failure_kind] = failures.get(entry.failure_kind, 0) + 1
+        coverage = CoverageSummary(
+            query_files=query_files,
+            with_question=with_question,
+            runnable=len(cases),
+            skipped=len(skipped),
+            skipped_by_reason=dict(sorted(reasons.items())),
+            skipped_by_failure_kind=dict(sorted(failures.items())),
+        )
+        stored = StoredResultsSummary(
+            present=stored_present,
+            consistent=stored_consistent,
+            truncated=stored_truncated,
+            divergent=len(stored_divergent),
+            divergent_case_ids=tuple(stored_divergent),
+        )
+        validity = DatasetAudit().build(cases, coverage=coverage, stored=stored)
         report = LoadReport(
             query_files=query_files,
             with_question=with_question,
@@ -807,6 +1491,7 @@ class DatasetBuilder:
             stored_results_consistent=stored_consistent,
             stored_results_truncated=stored_truncated,
             stored_results_divergent=tuple(stored_divergent),
+            validity=validity,
         )
         return document, report, tuple(rewritten_sqls)
 
@@ -949,6 +1634,15 @@ class ScenarioGenerator:
         )
         if report.stored_results_divergent:
             print("divergent cases: " + ", ".join(report.stored_results_divergent))
+        validity = report.validity
+        if validity is not None:
+            print(
+                f"validity: inexpressible(subquery)={validity.inexpressible_gold_cases.count} "
+                f"mismatch_candidates={validity.mismatch_signal_count} "
+                f"reviewed_true={validity.reviewed_true_count} "
+                f"reviewed_false={validity.reviewed_false_count} "
+                f"clean_cases={validity.clean_cases}"
+            )
         print(f"elapsed={elapsed:.1f}s")
 
 

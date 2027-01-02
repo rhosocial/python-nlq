@@ -104,5 +104,1068 @@
  "stored_results_divergent": [],
  "stored_results_present": 67,
  "stored_results_truncated": 19,
+ "validity": {
+  "clean_case_ids": [
+   "taco-austin-1",
+   "taco-austin-2",
+   "taco-austin-4",
+   "taco-austin-6",
+   "taco-austin-7",
+   "taco-austin-11",
+   "taco-austin-12",
+   "taco-austin-13",
+   "taco-austin-14",
+   "taco-austin-17",
+   "taco-austin-25",
+   "taco-austin-27",
+   "taco-austin-38",
+   "taco-austin-57",
+   "taco-austin-58",
+   "taco-austin-60",
+   "taco-austin-61",
+   "taco-austin-62",
+   "taco-austin-63",
+   "taco-austin-65",
+   "taco-austin-77",
+   "taco-austin-81",
+   "taco-austin-85",
+   "taco-austin-86",
+   "taco-austin-87",
+   "taco-austin-105",
+   "taco-austin-107",
+   "taco-austin-110",
+   "taco-austin-111",
+   "taco-austin-114",
+   "taco-austin-116",
+   "taco-austin-120",
+   "taco-austin-121",
+   "taco-austin-124",
+   "taco-austin-128",
+   "taco-austin-139",
+   "taco-austin-140",
+   "taco-austin-141",
+   "taco-austin-142",
+   "taco-austin-144",
+   "taco-austin-147",
+   "taco-austin-148",
+   "taco-austin-149",
+   "taco-austin-151",
+   "taco-austin-157",
+   "taco-austin-163",
+   "taco-austin-164",
+   "taco-austin-165",
+   "taco-austin-166",
+   "taco-austin-168",
+   "taco-austin-170",
+   "taco-austin-173",
+   "taco-austin-175",
+   "taco-austin-179",
+   "taco-austin-180",
+   "taco-austin-181",
+   "taco-austin-182",
+   "taco-austin-183",
+   "taco-austin-185",
+   "taco-austin-188",
+   "taco-austin-189",
+   "taco-austin-192",
+   "taco-austin-198",
+   "taco-austin-208",
+   "taco-austin-213",
+   "taco-austin-214",
+   "taco-austin-217",
+   "taco-austin-220",
+   "taco-austin-223",
+   "taco-austin-224",
+   "taco-austin-242",
+   "taco-austin-243",
+   "taco-austin-244",
+   "taco-austin-247",
+   "taco-austin-250",
+   "taco-austin-252",
+   "taco-austin-254",
+   "taco-austin-255",
+   "taco-austin-260",
+   "taco-austin-263",
+   "taco-austin-264",
+   "taco-austin-273",
+   "taco-austin-278",
+   "taco-austin-282",
+   "taco-austin-284",
+   "taco-austin-286",
+   "taco-austin-288",
+   "taco-austin-291",
+   "taco-austin-293",
+   "taco-austin-295",
+   "taco-austin-300",
+   "taco-austin-301",
+   "taco-austin-304",
+   "taco-austin-308",
+   "taco-austin-310",
+   "taco-austin-315",
+   "taco-austin-321",
+   "taco-austin-325",
+   "taco-austin-326",
+   "taco-austin-328"
+  ],
+  "clean_cases": 100,
+  "clean_definition": "runnable cases whose gold SQL contains no subquery (the clear-cut inexpressible class) and that are not flagged by any mismatch signal; flagged candidates stay excluded even when reviewed as false positives",
+  "coverage": {
+   "query_files": 215,
+   "runnable": 187,
+   "skipped": 11,
+   "skipped_by_failure_kind": {
+    "function_not_exist": 1,
+    "invalid_input_syntax": 4,
+    "operator_mismatch": 2,
+    "scalar_subquery_multiple_rows": 4
+   },
+   "skipped_by_reason": {
+    "gold_sql_failed": 11
+   },
+   "with_question": 198
+  },
+  "feature_profile": {
+   "aggregate_calls": {
+    "avg": 11,
+    "count": 60,
+    "max": 11,
+    "min": 11,
+    "sum": 0
+   },
+   "can_express": [
+    "joins (inner/left/right/full)",
+    "grouping and HAVING",
+    "distinct",
+    "ordering (including nulls first/last)",
+    "limit",
+    "in / not_in / between / is_null / is_not_null / contains / comparisons",
+    "count_distinct",
+    "aggregates on fields (COUNT/SUM/AVG/MIN/MAX)"
+   ],
+   "cannot_express": [
+    "subqueries",
+    "arithmetic or CAST expressions over SQL columns",
+    "COUNT(*) over rows",
+    "cross-column expressions"
+   ],
+   "expressible_today": [
+    "join",
+    "group_by",
+    "having",
+    "distinct",
+    "order_by",
+    "limit",
+    "like",
+    "aggregate"
+   ],
+   "features": {
+    "aggregate": 72,
+    "cast": 19,
+    "count_star": 20,
+    "distinct": 21,
+    "group_by": 67,
+    "having": 9,
+    "join": 28,
+    "like": 6,
+    "limit": 7,
+    "order_by": 0,
+    "subquery": 27
+   },
+   "not_expressible_today": [
+    "subquery",
+    "cast",
+    "count_star"
+   ],
+   "notes": {
+    "aggregate": "aggregates on fields (COUNT/SUM/AVG/MIN/MAX) and count_distinct",
+    "cast": "arithmetic/CAST expressions over SQL columns are not in the draft vocabulary",
+    "count_star": "COUNT(*) over rows is not expressible; only aggregates on fields and count_distinct exist",
+    "distinct": "distinct flag",
+    "group_by": "grouping by semantic fields",
+    "having": "HAVING on grouped aggregates",
+    "join": "draft joins name catalog relations (inner/left/right/full); the join kinds used here are expressible",
+    "like": "contains filter (LIKE)",
+    "limit": "row limit",
+    "order_by": "field ordering terms",
+    "subquery": "the draft vocabulary has no subquery node"
+   }
+  },
+  "inexpressible_gold_cases": {
+   "case_ids": [
+    "taco-austin-26",
+    "taco-austin-44",
+    "taco-austin-49",
+    "taco-austin-73",
+    "taco-austin-76",
+    "taco-austin-84",
+    "taco-austin-106",
+    "taco-austin-109",
+    "taco-austin-115",
+    "taco-austin-119",
+    "taco-austin-129",
+    "taco-austin-130",
+    "taco-austin-146",
+    "taco-austin-156",
+    "taco-austin-171",
+    "taco-austin-176",
+    "taco-austin-187",
+    "taco-austin-209",
+    "taco-austin-212",
+    "taco-austin-218",
+    "taco-austin-222",
+    "taco-austin-233",
+    "taco-austin-249",
+    "taco-austin-259",
+    "taco-austin-274",
+    "taco-austin-290",
+    "taco-austin-309"
+   ],
+   "count": 27,
+   "reason": "gold SQL contains a subquery (SELECT inside parentheses)"
+  },
+  "mismatch_heuristic": [
+   {
+    "gold_evidence_pattern": "\\b(phone|telephone|contact)\\b",
+    "question_pattern": "\\b(phone|telephone|contact numbers?|contact details?|contact information)\\b",
+    "signal": "question_mentions_phone"
+   },
+   {
+    "gold_evidence_pattern": "\\b(website|url)\\b",
+    "question_pattern": "\\b(websites?|web sites?|url|official sites?|booking links?)\\b",
+    "signal": "question_mentions_website"
+   },
+   {
+    "gold_evidence_pattern": "\\b(location|address|street)\\b",
+    "question_pattern": "\\b(address(?:es)?|locations?|streets?)\\b",
+    "signal": "question_mentions_address_or_location"
+   },
+   {
+    "gold_evidence_pattern": "\\b(distance|latitude|longitude|lat|lon|geom|st_distance|haversine|6371)\\b",
+    "question_pattern": "\\b(distance|nearest|closest|nearby|near me|proximity|radius|within \\d+ (?:miles?|minutes?)|miles away)\\b",
+    "signal": "question_mentions_distance"
+   },
+   {
+    "gold_evidence_pattern": "\\b(rating|review|star|scorecard)\\b",
+    "question_pattern": "\\b(ratings?|reviews?|stars?|scorecards?|score cards?|well-reviewed|well-rated|highly-rated)\\b",
+    "signal": "question_mentions_rating_or_reviews"
+   },
+   {
+    "gold_evidence_pattern": "\\b(book|tee_time|teetime|reservation)\\b",
+    "question_pattern": "\\b(book|booking|bookable|reserve|reservation|tee ?times?)\\b",
+    "signal": "question_mentions_booking"
+   },
+   {
+    "gold_evidence_pattern": "\\bemail\\b",
+    "question_pattern": "\\bemails?\\b",
+    "signal": "question_mentions_email"
+   },
+   {
+    "gold_evidence_pattern": "\\b(hours|opening|business_hours|open_time)\\b",
+    "question_pattern": "\\b(opening hours|office hours|hours of operation|business hours|open hours|operating hours|specific hours)\\b",
+    "signal": "question_mentions_hours"
+   },
+   {
+    "gold_evidence_pattern": "\\b(latitude|longitude|lat|lon|geom|point)\\b",
+    "question_pattern": "\\b(latitude|longitude|coordinates|geographic coordinates)\\b",
+    "signal": "question_mentions_coordinates"
+   },
+   {
+    "gold_evidence_pattern": "golf_courses_in_austin",
+    "question_pattern": "\\b(golf|tee ?times?)\\b",
+    "signal": "question_mentions_golf_but_gold_does_not_query_golf_courses"
+   }
+  ],
+  "mismatch_signal_count": 66,
+  "mismatch_signals": [
+   {
+    "case_id": "taco-austin-3",
+    "signals": [
+     "question_mentions_distance",
+     "question_mentions_rating_or_reviews",
+     "question_mentions_booking"
+    ]
+   },
+   {
+    "case_id": "taco-austin-9",
+    "signals": [
+     "question_mentions_booking",
+     "question_mentions_hours"
+    ]
+   },
+   {
+    "case_id": "taco-austin-10",
+    "signals": [
+     "question_mentions_booking"
+    ]
+   },
+   {
+    "case_id": "taco-austin-26",
+    "signals": [
+     "question_mentions_address_or_location"
+    ]
+   },
+   {
+    "case_id": "taco-austin-39",
+    "signals": [
+     "question_mentions_address_or_location"
+    ]
+   },
+   {
+    "case_id": "taco-austin-41",
+    "signals": [
+     "question_mentions_booking"
+    ]
+   },
+   {
+    "case_id": "taco-austin-46",
+    "signals": [
+     "question_mentions_coordinates"
+    ]
+   },
+   {
+    "case_id": "taco-austin-56",
+    "signals": [
+     "question_mentions_address_or_location",
+     "question_mentions_booking",
+     "question_mentions_hours"
+    ]
+   },
+   {
+    "case_id": "taco-austin-59",
+    "signals": [
+     "question_mentions_coordinates"
+    ]
+   },
+   {
+    "case_id": "taco-austin-73",
+    "signals": [
+     "question_mentions_address_or_location"
+    ]
+   },
+   {
+    "case_id": "taco-austin-74",
+    "signals": [
+     "question_mentions_address_or_location"
+    ]
+   },
+   {
+    "case_id": "taco-austin-75",
+    "signals": [
+     "question_mentions_address_or_location"
+    ]
+   },
+   {
+    "case_id": "taco-austin-83",
+    "signals": [
+     "question_mentions_booking"
+    ]
+   },
+   {
+    "case_id": "taco-austin-92",
+    "signals": [
+     "question_mentions_booking"
+    ]
+   },
+   {
+    "case_id": "taco-austin-93",
+    "signals": [
+     "question_mentions_hours"
+    ]
+   },
+   {
+    "case_id": "taco-austin-94",
+    "signals": [
+     "question_mentions_address_or_location",
+     "question_mentions_rating_or_reviews",
+     "question_mentions_booking"
+    ]
+   },
+   {
+    "case_id": "taco-austin-95",
+    "signals": [
+     "question_mentions_address_or_location"
+    ]
+   },
+   {
+    "case_id": "taco-austin-100",
+    "signals": [
+     "question_mentions_distance",
+     "question_mentions_rating_or_reviews",
+     "question_mentions_booking"
+    ]
+   },
+   {
+    "case_id": "taco-austin-104",
+    "signals": [
+     "question_mentions_booking",
+     "question_mentions_coordinates"
+    ]
+   },
+   {
+    "case_id": "taco-austin-108",
+    "signals": [
+     "question_mentions_distance",
+     "question_mentions_hours"
+    ]
+   },
+   {
+    "case_id": "taco-austin-112",
+    "signals": [
+     "question_mentions_website",
+     "question_mentions_email",
+     "question_mentions_hours"
+    ]
+   },
+   {
+    "case_id": "taco-austin-117",
+    "signals": [
+     "question_mentions_booking",
+     "question_mentions_hours"
+    ]
+   },
+   {
+    "case_id": "taco-austin-129",
+    "signals": [
+     "question_mentions_address_or_location"
+    ]
+   },
+   {
+    "case_id": "taco-austin-132",
+    "signals": [
+     "question_mentions_coordinates"
+    ]
+   },
+   {
+    "case_id": "taco-austin-150",
+    "signals": [
+     "question_mentions_booking"
+    ]
+   },
+   {
+    "case_id": "taco-austin-152",
+    "signals": [
+     "question_mentions_rating_or_reviews"
+    ]
+   },
+   {
+    "case_id": "taco-austin-159",
+    "signals": [
+     "question_mentions_address_or_location"
+    ]
+   },
+   {
+    "case_id": "taco-austin-160",
+    "signals": [
+     "question_mentions_booking",
+     "question_mentions_hours"
+    ]
+   },
+   {
+    "case_id": "taco-austin-161",
+    "signals": [
+     "question_mentions_address_or_location",
+     "question_mentions_rating_or_reviews",
+     "question_mentions_booking"
+    ]
+   },
+   {
+    "case_id": "taco-austin-162",
+    "signals": [
+     "question_mentions_coordinates"
+    ]
+   },
+   {
+    "case_id": "taco-austin-167",
+    "signals": [
+     "question_mentions_booking"
+    ]
+   },
+   {
+    "case_id": "taco-austin-176",
+    "signals": [
+     "question_mentions_rating_or_reviews"
+    ]
+   },
+   {
+    "case_id": "taco-austin-178",
+    "signals": [
+     "question_mentions_address_or_location"
+    ]
+   },
+   {
+    "case_id": "taco-austin-184",
+    "signals": [
+     "question_mentions_coordinates"
+    ]
+   },
+   {
+    "case_id": "taco-austin-186",
+    "signals": [
+     "question_mentions_booking"
+    ]
+   },
+   {
+    "case_id": "taco-austin-190",
+    "signals": [
+     "question_mentions_address_or_location"
+    ]
+   },
+   {
+    "case_id": "taco-austin-194",
+    "signals": [
+     "question_mentions_booking",
+     "question_mentions_coordinates"
+    ]
+   },
+   {
+    "case_id": "taco-austin-195",
+    "signals": [
+     "question_mentions_booking"
+    ]
+   },
+   {
+    "case_id": "taco-austin-196",
+    "signals": [
+     "question_mentions_rating_or_reviews",
+     "question_mentions_hours"
+    ]
+   },
+   {
+    "case_id": "taco-austin-197",
+    "signals": [
+     "question_mentions_hours"
+    ]
+   },
+   {
+    "case_id": "taco-austin-203",
+    "signals": [
+     "question_mentions_booking"
+    ]
+   },
+   {
+    "case_id": "taco-austin-207",
+    "signals": [
+     "question_mentions_coordinates"
+    ]
+   },
+   {
+    "case_id": "taco-austin-211",
+    "signals": [
+     "question_mentions_hours"
+    ]
+   },
+   {
+    "case_id": "taco-austin-227",
+    "signals": [
+     "question_mentions_booking"
+    ]
+   },
+   {
+    "case_id": "taco-austin-235",
+    "signals": [
+     "question_mentions_coordinates"
+    ]
+   },
+   {
+    "case_id": "taco-austin-251",
+    "signals": [
+     "question_mentions_booking"
+    ]
+   },
+   {
+    "case_id": "taco-austin-253",
+    "signals": [
+     "question_mentions_address_or_location",
+     "question_mentions_email"
+    ]
+   },
+   {
+    "case_id": "taco-austin-259",
+    "signals": [
+     "question_mentions_address_or_location"
+    ]
+   },
+   {
+    "case_id": "taco-austin-262",
+    "signals": [
+     "question_mentions_address_or_location"
+    ]
+   },
+   {
+    "case_id": "taco-austin-267",
+    "signals": [
+     "question_mentions_rating_or_reviews",
+     "question_mentions_booking"
+    ]
+   },
+   {
+    "case_id": "taco-austin-270",
+    "signals": [
+     "question_mentions_address_or_location",
+     "question_mentions_booking"
+    ]
+   },
+   {
+    "case_id": "taco-austin-276",
+    "signals": [
+     "question_mentions_distance",
+     "question_mentions_rating_or_reviews"
+    ]
+   },
+   {
+    "case_id": "taco-austin-283",
+    "signals": [
+     "question_mentions_address_or_location",
+     "question_mentions_hours"
+    ]
+   },
+   {
+    "case_id": "taco-austin-285",
+    "signals": [
+     "question_mentions_rating_or_reviews"
+    ]
+   },
+   {
+    "case_id": "taco-austin-297",
+    "signals": [
+     "question_mentions_booking",
+     "question_mentions_hours"
+    ]
+   },
+   {
+    "case_id": "taco-austin-299",
+    "signals": [
+     "question_mentions_phone",
+     "question_mentions_website",
+     "question_mentions_address_or_location",
+     "question_mentions_email",
+     "question_mentions_hours",
+     "question_mentions_golf_but_gold_does_not_query_golf_courses"
+    ]
+   },
+   {
+    "case_id": "taco-austin-303",
+    "signals": [
+     "question_mentions_address_or_location",
+     "question_mentions_golf_but_gold_does_not_query_golf_courses"
+    ]
+   },
+   {
+    "case_id": "taco-austin-306",
+    "signals": [
+     "question_mentions_golf_but_gold_does_not_query_golf_courses"
+    ]
+   },
+   {
+    "case_id": "taco-austin-307",
+    "signals": [
+     "question_mentions_rating_or_reviews",
+     "question_mentions_golf_but_gold_does_not_query_golf_courses"
+    ]
+   },
+   {
+    "case_id": "taco-austin-309",
+    "signals": [
+     "question_mentions_phone",
+     "question_mentions_address_or_location",
+     "question_mentions_booking",
+     "question_mentions_coordinates",
+     "question_mentions_golf_but_gold_does_not_query_golf_courses"
+    ]
+   },
+   {
+    "case_id": "taco-austin-313",
+    "signals": [
+     "question_mentions_phone",
+     "question_mentions_address_or_location",
+     "question_mentions_booking",
+     "question_mentions_hours",
+     "question_mentions_golf_but_gold_does_not_query_golf_courses"
+    ]
+   },
+   {
+    "case_id": "taco-austin-314",
+    "signals": [
+     "question_mentions_hours"
+    ]
+   },
+   {
+    "case_id": "taco-austin-317",
+    "signals": [
+     "question_mentions_phone",
+     "question_mentions_address_or_location",
+     "question_mentions_booking",
+     "question_mentions_golf_but_gold_does_not_query_golf_courses"
+    ]
+   },
+   {
+    "case_id": "taco-austin-320",
+    "signals": [
+     "question_mentions_phone",
+     "question_mentions_address_or_location",
+     "question_mentions_hours",
+     "question_mentions_golf_but_gold_does_not_query_golf_courses"
+    ]
+   },
+   {
+    "case_id": "taco-austin-327",
+    "signals": [
+     "question_mentions_golf_but_gold_does_not_query_golf_courses"
+    ]
+   },
+   {
+    "case_id": "taco-austin-329",
+    "signals": [
+     "question_mentions_phone",
+     "question_mentions_website",
+     "question_mentions_rating_or_reviews",
+     "question_mentions_booking",
+     "question_mentions_golf_but_gold_does_not_query_golf_courses"
+    ]
+   }
+  ],
+  "reviewed_false_count": 12,
+  "reviewed_mismatch_count": 66,
+  "reviewed_mismatches": [
+   {
+    "case_id": "taco-austin-3",
+    "question_gold_mismatch": true,
+    "reason": "asks distance, service ratings and tee-time booking; gold projects only name/phone/location."
+   },
+   {
+    "case_id": "taco-austin-9",
+    "question_gold_mismatch": false,
+    "reason": "opening hours and booking are inquiry purposes; gold delivers the requested phone/address with filters."
+   },
+   {
+    "case_id": "taco-austin-10",
+    "question_gold_mismatch": false,
+    "reason": "booking is only a motivation; gold projects the requested name/phone/location."
+   },
+   {
+    "case_id": "taco-austin-26",
+    "question_gold_mismatch": true,
+    "reason": "asks addresses; gold projects name/phone with a NOT IN subquery only."
+   },
+   {
+    "case_id": "taco-austin-39",
+    "question_gold_mismatch": true,
+    "reason": "asks geographic-location vicinity checks and a golf-name filter; gold only counts markings per subtype via a name join."
+   },
+   {
+    "case_id": "taco-austin-41",
+    "question_gold_mismatch": false,
+    "reason": "'bookable' describes the venues; gold projects the requested name/phone/address with non-null filters."
+   },
+   {
+    "case_id": "taco-austin-46",
+    "question_gold_mismatch": true,
+    "reason": "asks geographical coordinates and scale/features; gold projects name/phone/location only."
+   },
+   {
+    "case_id": "taco-austin-56",
+    "question_gold_mismatch": true,
+    "reason": "asks addresses and business hours; gold projects name/phone only."
+   },
+   {
+    "case_id": "taco-austin-59",
+    "question_gold_mismatch": true,
+    "reason": "asks latitude/longitude coordinates and a complete-address filter; gold projects name/phone with location IS NOT NULL."
+   },
+   {
+    "case_id": "taco-austin-73",
+    "question_gold_mismatch": true,
+    "reason": "asks funding totals by period, category and location; gold projects course name plus one HUB scalar subquery."
+   },
+   {
+    "case_id": "taco-austin-74",
+    "question_gold_mismatch": true,
+    "reason": "asks specific time and location; gold projects year and fatality count only."
+   },
+   {
+    "case_id": "taco-austin-75",
+    "question_gold_mismatch": true,
+    "reason": "asks address; gold projects name/phone only."
+   },
+   {
+    "case_id": "taco-austin-83",
+    "question_gold_mismatch": true,
+    "reason": "asks to check online booking support; gold projects name/phone/location with a phone filter."
+   },
+   {
+    "case_id": "taco-austin-92",
+    "question_gold_mismatch": false,
+    "reason": "booking is only a motivation; gold projects the requested name/phone/location."
+   },
+   {
+    "case_id": "taco-austin-93",
+    "question_gold_mismatch": true,
+    "reason": "asks business hours; gold projects name/phone/location/website."
+   },
+   {
+    "case_id": "taco-austin-94",
+    "question_gold_mismatch": true,
+    "reason": "asks addresses and highly-rated courses; gold filters three course names and projects name/phone."
+   },
+   {
+    "case_id": "taco-austin-95",
+    "question_gold_mismatch": false,
+    "reason": "'key locations' refers to road sections, not a column; gold returns max/min fatalities per year."
+   },
+   {
+    "case_id": "taco-austin-100",
+    "question_gold_mismatch": true,
+    "reason": "asks distance, ratings and tee-time booking; gold projects name/phone/location only."
+   },
+   {
+    "case_id": "taco-austin-104",
+    "question_gold_mismatch": true,
+    "reason": "asks latitude/longitude coordinates; gold projects name/phone/location only."
+   },
+   {
+    "case_id": "taco-austin-108",
+    "question_gold_mismatch": true,
+    "reason": "asks sorting by distance and mentions opening hours; gold has no distance sort or hours column."
+   },
+   {
+    "case_id": "taco-austin-112",
+    "question_gold_mismatch": true,
+    "reason": "asks business hours, websites and email addresses; gold projects name/phone/location only."
+   },
+   {
+    "case_id": "taco-austin-117",
+    "question_gold_mismatch": true,
+    "reason": "asks business hours and group reservation/booking info; gold projects name/phone/location/website."
+   },
+   {
+    "case_id": "taco-austin-129",
+    "question_gold_mismatch": true,
+    "reason": "asks location, scale and management status; gold projects name/phone with a NOT IN filter only."
+   },
+   {
+    "case_id": "taco-austin-132",
+    "question_gold_mismatch": true,
+    "reason": "asks precise geographic coordinates; gold projects name/phone/location/website only."
+   },
+   {
+    "case_id": "taco-austin-150",
+    "question_gold_mismatch": false,
+    "reason": "booking is only a purpose; gold projects the requested name/phone."
+   },
+   {
+    "case_id": "taco-austin-152",
+    "question_gold_mismatch": true,
+    "reason": "asks MBE payments and traffic-safety correlation; gold selects HUB payments via a single agency/record join."
+   },
+   {
+    "case_id": "taco-austin-159",
+    "question_gold_mismatch": true,
+    "reason": "asks addresses; gold projects name/phone only."
+   },
+   {
+    "case_id": "taco-austin-160",
+    "question_gold_mismatch": false,
+    "reason": "opening hours and booking are inquiry purposes; gold delivers the requested phone/address with filters."
+   },
+   {
+    "case_id": "taco-austin-161",
+    "question_gold_mismatch": true,
+    "reason": "asks addresses and highly-rated courses; gold filters three course names and projects name/phone."
+   },
+   {
+    "case_id": "taco-austin-162",
+    "question_gold_mismatch": true,
+    "reason": "asks latitude/longitude coordinates and a complete-address filter; gold projects name/phone with location IS NOT NULL."
+   },
+   {
+    "case_id": "taco-austin-167",
+    "question_gold_mismatch": false,
+    "reason": "'bookable' describes the venues; gold returns the requested name/phone for all courses."
+   },
+   {
+    "case_id": "taco-austin-176",
+    "question_gold_mismatch": true,
+    "reason": "asks MBE totals, proportions and quarterly distribution; gold projects course name plus one HUB scalar subquery."
+   },
+   {
+    "case_id": "taco-austin-178",
+    "question_gold_mismatch": true,
+    "reason": "asks address; gold projects name/phone only."
+   },
+   {
+    "case_id": "taco-austin-184",
+    "question_gold_mismatch": true,
+    "reason": "asks location coordinates and scale; gold groups by location text with a distinct course count."
+   },
+   {
+    "case_id": "taco-austin-186",
+    "question_gold_mismatch": true,
+    "reason": "asks bookable courses and online-booking availability/features; gold projects name/phone/location with a phone filter."
+   },
+   {
+    "case_id": "taco-austin-190",
+    "question_gold_mismatch": true,
+    "reason": "asks district/location and coverage percentages; gold projects agency/school and a row count only."
+   },
+   {
+    "case_id": "taco-austin-194",
+    "question_gold_mismatch": true,
+    "reason": "asks geographic coordinates; gold projects name/phone/location only."
+   },
+   {
+    "case_id": "taco-austin-195",
+    "question_gold_mismatch": false,
+    "reason": "booking is only a motivation; gold projects the requested name/phone/location with a phone filter."
+   },
+   {
+    "case_id": "taco-austin-196",
+    "question_gold_mismatch": true,
+    "reason": "asks ratings, map distribution and opening hours/pricing; gold projects name/phone/location/website."
+   },
+   {
+    "case_id": "taco-austin-197",
+    "question_gold_mismatch": false,
+    "reason": "opening hours are an inquiry topic; gold delivers the requested contact numbers for the three named clubs."
+   },
+   {
+    "case_id": "taco-austin-203",
+    "question_gold_mismatch": false,
+    "reason": "booking is only a purpose; gold projects the requested name/phone/address with a phone filter."
+   },
+   {
+    "case_id": "taco-austin-207",
+    "question_gold_mismatch": true,
+    "reason": "asks map coordinates; gold projects name/phone/location only."
+   },
+   {
+    "case_id": "taco-austin-211",
+    "question_gold_mismatch": true,
+    "reason": "asks business hours and phone-reservation support; gold projects name/phone/location with a phone filter."
+   },
+   {
+    "case_id": "taco-austin-227",
+    "question_gold_mismatch": false,
+    "reason": "booking is only a motivation; gold projects the requested name/phone/location."
+   },
+   {
+    "case_id": "taco-austin-235",
+    "question_gold_mismatch": true,
+    "reason": "asks whether online/phone reservations are supported; gold projects name/phone/location/website only."
+   },
+   {
+    "case_id": "taco-austin-251",
+    "question_gold_mismatch": true,
+    "reason": "asks whether phone reservations are supported; gold projects name/phone/location only."
+   },
+   {
+    "case_id": "taco-austin-253",
+    "question_gold_mismatch": true,
+    "reason": "asks addresses and email addresses; gold projects name/phone only."
+   },
+   {
+    "case_id": "taco-austin-259",
+    "question_gold_mismatch": true,
+    "reason": "asks addresses; gold projects name/phone with a NOT IN subquery only."
+   },
+   {
+    "case_id": "taco-austin-262",
+    "question_gold_mismatch": true,
+    "reason": "asks addresses; gold projects name/phone only."
+   },
+   {
+    "case_id": "taco-austin-267",
+    "question_gold_mismatch": true,
+    "reason": "asks official website links and service ratings; gold projects name/phone only."
+   },
+   {
+    "case_id": "taco-austin-270",
+    "question_gold_mismatch": true,
+    "reason": "asks addresses; gold projects name/phone only."
+   },
+   {
+    "case_id": "taco-austin-276",
+    "question_gold_mismatch": true,
+    "reason": "asks public/reservation filters and distance-or-rating sorting; gold projects unfiltered name/phone."
+   },
+   {
+    "case_id": "taco-austin-283",
+    "question_gold_mismatch": true,
+    "reason": "asks addresses, public status and business hours; gold projects name/phone only."
+   },
+   {
+    "case_id": "taco-austin-285",
+    "question_gold_mismatch": true,
+    "reason": "asks well-rated courses and rental/coaching services; gold projects name/phone/location with phone/location filters."
+   },
+   {
+    "case_id": "taco-austin-297",
+    "question_gold_mismatch": true,
+    "reason": "asks business hours and course features/services; gold projects name/phone/location only."
+   },
+   {
+    "case_id": "taco-austin-299",
+    "question_gold_mismatch": true,
+    "reason": "question asks golf-course contact details; gold selects land_database_2021 pid/situs rows."
+   },
+   {
+    "case_id": "taco-austin-303",
+    "question_gold_mismatch": true,
+    "reason": "question asks golf-course location/scale/management status; gold aggregates land_database_2021 employees."
+   },
+   {
+    "case_id": "taco-austin-306",
+    "question_gold_mismatch": true,
+    "reason": "question asks traffic-sign subtype counts matching golf-course names; gold selects land_database_2021 council/situs."
+   },
+   {
+    "case_id": "taco-austin-307",
+    "question_gold_mismatch": true,
+    "reason": "question asks golf-course names and award status; gold selects land_database_2021 council and a comparison flag."
+   },
+   {
+    "case_id": "taco-austin-309",
+    "question_gold_mismatch": true,
+    "reason": "question asks golf-course coordinates/contact/address; gold counts summer-meal sites by county."
+   },
+   {
+    "case_id": "taco-austin-313",
+    "question_gold_mismatch": true,
+    "reason": "question asks bookable golf courses near downtown with name/address/contact/hours; gold selects land_database_2021 council/situs."
+   },
+   {
+    "case_id": "taco-austin-314",
+    "question_gold_mismatch": true,
+    "reason": "asks contact numbers; gold projects only course name with LIMIT 10."
+   },
+   {
+    "case_id": "taco-austin-317",
+    "question_gold_mismatch": true,
+    "reason": "question asks golf-course names/contact/address; gold selects land_database_2021 pid/situs."
+   },
+   {
+    "case_id": "taco-austin-320",
+    "question_gold_mismatch": true,
+    "reason": "question asks golf-course name/address/phone/hours; gold selects land_database_2021 council/created_by."
+   },
+   {
+    "case_id": "taco-austin-327",
+    "question_gold_mismatch": true,
+    "reason": "question asks traffic-sign subtype distribution matching golf-course names; gold aggregates land_database_2021 employees."
+   },
+   {
+    "case_id": "taco-austin-329",
+    "question_gold_mismatch": true,
+    "reason": "question asks golf-course website/contact/ratings; gold selects land_database_2021 council_di."
+   }
+  ],
+  "reviewed_true_count": 54,
+  "stored_results": {
+   "consistent": 48,
+   "divergent": 0,
+   "divergent_case_ids": [],
+   "present": 67,
+   "truncated": 19
+  }
+ },
  "with_question": 198
 }
