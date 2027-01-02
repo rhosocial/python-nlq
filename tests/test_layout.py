@@ -102,7 +102,9 @@ def test_a_declared_read_cast_becomes_a_typed_cast_node() -> None:
         sample_linked(dimensions=("status",), measures=({"name": "amount", "aggregation": "sum"},))
     )
     sql = plan.render()[0].sql
-    assert 'SUM("bench"."orders"."total"::DECIMAL)' in sql
+    parameters = plan.render()[0].parameters
+    assert 'SUM(NULLIF("bench"."orders"."total", %s)::DECIMAL)' in sql
+    assert parameters[0] == ""
     # The physical reference stays unqualified in the plan: validation speaks
     # about the table and column the catalog mapped, not about the namespace.
     assert {reference.qualified() for reference in plan.references} <= {
@@ -181,3 +183,35 @@ def test_a_layout_carried_by_a_catalog_document_reaches_the_compiler() -> None:
         layout=layout,
     ).compile(sample_linked())
     assert '"bench"."orders"' in plan.render()[0].sql
+
+
+def test_a_read_cast_treats_an_empty_string_as_missing() -> None:
+    """NULLIF turns '' into NULL before the cast, so the statement never fails on it."""
+    import sqlite3
+
+    plan = PlanCompiler(
+        sqlite_dialect(),
+        sample_catalog(),
+        sample_schema(),
+        source="warehouse",
+        catalog_version="1",
+        layout=DeclaredLayout(schema=None, casts={("orders", "total"): "decimal"}),
+    ).compile(
+        sample_linked(dimensions=("status",), measures=({"name": "amount", "aggregation": "sum"},))
+    )
+    rendered = plan.render()[0]
+    assert 'CAST(NULLIF("orders"."total", ?) AS NUMERIC)' in rendered.sql
+    assert rendered.parameters[0] == ""
+
+    connection = sqlite3.connect(":memory:")
+    try:
+        connection.execute("CREATE TABLE orders (status TEXT, total TEXT)")
+        connection.executemany(
+            "INSERT INTO orders (status, total) VALUES (?, ?)",
+            [("paid", ""), ("paid", "12.5"), ("open", "3")],
+        )
+        rows = dict(connection.execute(rendered.sql, rendered.parameters).fetchall())
+    finally:
+        connection.close()
+    assert rows["paid"] == 12.5
+    assert rows["open"] == 3

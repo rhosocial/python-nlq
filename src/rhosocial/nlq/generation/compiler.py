@@ -23,7 +23,8 @@ Two facts about the physical surface come from the injected
 the schema namespace object references are qualified with (a plan must mean the
 same thing without a ``search_path``), and the read cast of a column the import
 typed conservatively (a ``text`` column holding a number is read
-``CAST(column AS DECIMAL)``, so the stored rows stay untouched).
+``CAST(NULLIF(column, '') AS DECIMAL)``, so the stored rows stay untouched and
+an empty string counts as a missing value instead of failing the cast).
 
 It is track-neutral: it performs no I/O, so it belongs to neither the
 synchronous nor the asynchronous service track and is imported by both.
@@ -56,9 +57,11 @@ from rhosocial.activerecord.backend.expression import (
     QueryStatement,
     WhereClause,
     avg,
+    cast,
     count,
     max_,
     min_,
+    nullif,
     sum_,
 )
 from rhosocial.activerecord.backend.expression.bases import BaseExpression, SQLPredicate
@@ -1122,10 +1125,18 @@ class PlanCompiler:
                 table=field.physical.table,
                 schema_name=self._layout.schema,
             )
-        cast = self._layout.cast_of(field.physical.table, field.physical.column)
-        if cast is None:
+        cast_word = self._layout.cast_of(field.physical.table, field.physical.column)
+        if cast_word is None:
             return column
-        return column.cast(self.cast_type(cast))
+        # A text column imported conservatively may carry an empty string where
+        # a value is missing. NULLIF turns it into NULL before the cast, so the
+        # read cast tolerates that row instead of failing the whole statement
+        # on ``invalid input syntax``; aggregates then skip the NULL as usual.
+        return cast(
+            self.dialect,
+            nullif(self.dialect, column, ""),
+            self.cast_type(cast_word),
+        )
 
     def cast_type(self, cast: str) -> DataType:
         """The dialect's data type one read-cast word names."""

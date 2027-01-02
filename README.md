@@ -1023,8 +1023,10 @@ of opening something else:
 `SourceLayout` (`generation/layout.py`) is the *physical* half a catalog cannot
 state: the schema a source's relations live in, and a closed vocabulary of
 **read casts** for columns an import typed conservatively. A `text` column whose
-meaning is a number is read `CAST(column AS DECIMAL)` -- a typed node in the
-plan, so no stored row is rewritten and no `search_path` is needed.
+meaning is a number is read `CAST(NULLIF(column, '') AS DECIMAL)` -- a typed node
+in the plan, so no stored row is rewritten and no `search_path` is needed; the
+`NULLIF` turns an empty string (a missing value in such a column) into NULL
+before the cast, so PostgreSQL does not fail the statement on it.
 
 `JsonCatalogProvider` serves one immutable catalog version from the JSON file
 `NLQ_WALK_CATALOG_PATH` names. The document carries its source, its version and

@@ -317,7 +317,9 @@ and content hashing only, never an execution path.
   its relations live in and, per column, a **read cast** from a closed
   vocabulary (`integer`, `bigint`, `decimal`, `timestamp`, `date`, `boolean`).
   The compiler maps that word to the dialect's own `DataType` and builds a
-  `CAST` node, so a column an import typed conservatively is aggregated and
+  `CAST(NULLIF(column, '') AS <type>)` node -- the empty string is read as
+  missing before the cast, so a column carrying `''` rows does not fail the
+  statement -- and so a column an import typed conservatively is aggregated and
   filtered as the type the field declares without rewriting a stored row; the
   schema qualifies the FROM, so a plan never depends on a session
   `search_path`. Without a layout a source is read the way the connection

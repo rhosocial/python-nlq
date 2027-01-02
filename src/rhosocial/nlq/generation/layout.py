@@ -20,7 +20,11 @@ to the dialect's own ``DataType`` and builds the cast with the expression
 layer's ``cast()`` -- a typed node in the plan, not a string spliced into it.
 That is why a conservatively typed ``text`` column can be aggregated as a
 number without rewriting a single row: the plan reads it
-``CAST(column AS DECIMAL)``, and the storage stays as imported.
+``CAST(NULLIF(column, '') AS DECIMAL)``, and the storage stays as imported.
+The ``NULLIF`` is what makes the cast safe on an imported column: an empty
+string is a missing value in such a column, and PostgreSQL refuses to cast
+``''`` to a number, a timestamp or a boolean -- so the empty string is turned
+into NULL before the cast, and aggregates skip that NULL as usual.
 
 ``None`` is a real answer everywhere: a source with no declared schema is read
 through the connection's own resolution, and a column with no declared cast is
